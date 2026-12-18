@@ -1,7 +1,8 @@
 """
 In-app Twitch login on Android: an android.webkit.WebView showing Twitch's own
-login page (core/browser_login.py), polled until the post-login redirect URL
-carries the access token.
+login page (core/browser_login.py). TokenWebViewClient (android_src/, Java)
+records the post-login redirect that carries the access token; this module polls
+it (and, as a fallback, WebView.getUrl()).
 
 The WebView is added on top of the Kivy surface, leaving `bottom_margin` pixels
 free at the bottom so the Kivy "Cancel" button on the LoginScreen stays visible.
@@ -45,7 +46,9 @@ class AndroidWebLogin:
         self._on_token = on_token
         self._bottom_margin = int(bottom_margin)
         self._webview = None
+        self._client = None
         self._last_url = ""
+        self._logged_url = ""
         self._poll_event = None
 
     def open(self) -> None:
@@ -74,8 +77,15 @@ class AndroidWebLogin:
             settings.setDomStorageEnabled(True)
             settings.setUserAgentString(MOBILE_CHROME_UA)
             CookieManager.getInstance().setAcceptCookie(True)
-            # keep navigation inside the WebView instead of opening the external browser
-            webview.setWebViewClient(WebViewClient())
+            # TokenWebViewClient (android_src/) captures the token-carrying redirect at
+            # navigation time; it also keeps navigation inside the WebView.
+            try:
+                package = activity.getPackageName()
+                self._client = autoclass(f"{package}.TokenWebViewClient")()
+            except Exception as exc:
+                logger.warning("[Login] TokenWebViewClient unavailable (%s), polling the URL", exc)
+                self._client = WebViewClient()
+            webview.setWebViewClient(self._client)
             R_id = autoclass("android.R$id")
             content = activity.findViewById(R_id.content)  # area below the status bar
             height = (content.getHeight() if content is not None else 0) - self._bottom_margin
@@ -95,9 +105,30 @@ class AndroidWebLogin:
             except Exception:
                 pass
 
+    def _captured_url(self) -> str:
+        """URL seen by TokenWebViewClient: its getters are thread-safe (volatile fields)."""
+        client = self._client
+        if client is None or not hasattr(client, "getCapturedUrl"):
+            return ""
+        try:
+            captured = client.getCapturedUrl()
+            last = client.getLastUrl() or ""
+            if last and last != self._logged_url:
+                # page-by-page trace in the Logs screen, without the token
+                self._logged_url = last
+                page = last.split("#", 1)[0]
+                try:  # visible on the Logs screen, to diagnose login problems without adb
+                    from kivy.app import App
+                    App.get_running_app().on_print(f"Login page: {page}")
+                except Exception:
+                    logger.info("[Login] page: %s", page)
+            return captured or ""
+        except Exception:
+            return ""
+
     def _poll(self, dt):
         self._read_url()  # async on the UI thread; _last_url is read on the next tick
-        token = extract_token(self._last_url)
+        token = extract_token(self._captured_url()) or extract_token(self._last_url)
         if token:
             logger.info("[Login] access token received")
             self.close()

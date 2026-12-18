@@ -10,13 +10,14 @@ integrity check. ANDROID_APP tokens obtained through the website work.
 
 Flow: open login_url() in a browser (an in-app WebView on Android, see
 ui/webview_login.py), the user logs in on Twitch's own page, Twitch redirects
-to https://www.twitch.tv/#access_token=<token>; extract_token() reads it.
+to https://www.twitch.tv/#access_token=<token> (forwarded to m.twitch.tv for
+mobile browsers); extract_token() reads it.
 The app never sees the password.
 """
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from core.constants import ClientType
 
@@ -38,8 +39,20 @@ def login_url(client_id: str = ClientType.ANDROID_APP.CLIENT_ID) -> str:
 
 
 def extract_token(url: str | None) -> str | None:
-    """The access token from the post-login redirect URL, or None if it isn't there (yet)."""
-    if not url or not url.startswith(REDIRECT_URI):
+    """
+    The access token from the post-login redirect URL, or None if it isn't there (yet).
+
+    Accepts any https twitch.tv host: with a mobile user agent Twitch forwards
+    www.twitch.tv/#access_token=... to m.twitch.tv/?desktop-redirect=true#access_token=...
+    """
+    if not url:
         return None
-    match = _TOKEN_RE.search(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not (host == "twitch.tv" or host.endswith(".twitch.tv")):
+        return None
+    match = _TOKEN_RE.search("#" + parts.fragment)
     return match.group(1) if match else None

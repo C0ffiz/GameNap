@@ -26,5 +26,12 @@ def test_extract_token():
     assert extract_token("https://www.twitch.tv/#scope=&access_token=xyz789") == "xyz789"
     assert extract_token("https://www.twitch.tv/login?client_id=x") is None
     assert extract_token("https://evil.example/#access_token=abc123") is None
+    # mobile user agents are forwarded to m.twitch.tv, token still in the fragment
+    assert extract_token("https://m.twitch.tv/?desktop-redirect=true#access_token=mob42&scope=") == "mob42"
+    assert extract_token("https://twitch.tv/#access_token=bare1") == "bare1"
+    assert extract_token("https://eviltwitch.tv/#access_token=x") is None
+    assert extract_token("https://twitch.tv.evil.example/#access_token=x") is None
+    assert extract_token("http://www.twitch.tv/#access_token=plain") is None
+    assert extract_token("https://www.twitch.tv/?access_token=query_not_fragment") is None
     assert extract_token("") is None
     assert extract_token(None) is None
