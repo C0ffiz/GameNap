@@ -6,7 +6,7 @@ package.domain = io.github.c0ffiz
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt
 
-version = 1.1.0
+version = 1.2.0
 # charset_normalizer is listed by name (underscore) on purpose: as a transitive dependency
 # p4a resolves it to an Android wheel that the build host's pip refuses to install.
 # KivyMD is pinned to the commit the app was developed against (KivyMD master moves fast
@@ -15,12 +15,15 @@ requirements = python3,kivy==2.3.1,https://github.com/kivymd/KivyMD/archive/d668
 
 android.permissions = INTERNET,ACCESS_NETWORK_STATE,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,POST_NOTIFICATIONS,WAKE_LOCK,RECEIVE_BOOT_COMPLETED,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 
-# Background foreground service: keeps mining alive when app is backgrounded.
-# service/main.py sets up startForeground() and the persistent status notification.
-# foregroundServiceType=dataSync makes p4a declare the type on this service's manifest
-# entry (required on Android 14+, otherwise startForeground() throws
-# MissingForegroundServiceTypeException). Started by core/foreground_service.py.
-services = TDMService:service/main.py:foreground:foregroundServiceType=dataSync
+# Java sources compiled into the APK (android_src/io/github/c0ffiz/twitchdropsminer/):
+#  - MiningService: foreground service running in the app's own process, keeping the
+#    mining engine alive in the background (core/foreground_service.py drives it).
+#  - TokenWebViewClient: captures the access token during the website login.
+android.add_src = android_src
+# Declares MiningService in the manifest. p4a's --native-service only writes
+# android:name, so the extra attributes ride along inside the quoted value
+# (foregroundServiceType is mandatory on Android 14+).
+p4a.extra_args = '--native-service=io.github.c0ffiz.twitchdropsminer.MiningService" android:foregroundServiceType="dataSync" android:exported="false'
 
 android.api = 34
 android.minapi = 24
@@ -55,7 +58,7 @@ presplash.filename = %(source.dir)s/assets/presplash.png
 android.presplash_color = #1B0A33
 icon.filename = %(source.dir)s/assets/icon.png
 
-source.exclude_dirs = venv,tools,ci,recipes,tests,.tdm-dev,.github,bin
+source.exclude_dirs = venv,tools,ci,recipes,tests,android_src,.tdm-dev,.github,bin
 source.exclude_patterns = venv/*,tests/*,docs/*,README.md,LICENSE,*.pyc,*.pyo,__pycache__/*,*.log,*.zip,*.tar.gz,*.tar.bz2,*.rar,*.7z,*.dmg,*.exe,*.msi,*.deb,*.rpm,*.pkg,*.apk,*.ipa,*.dSYM/*,*.so,*.dylib,*.dll,*.lib,*.a,*.o,*.obj,*.class,*.jar,*.war,*.ear,*.sar,*.par,*.rar,*.tar,*.gz,*.bz2,*.xz,*.lzma,*.lz,*.lzo,*.lz4,*.snappy,*.zst,*.zstd,*.br,*.bz2,*.gz,*.lzma,*.xz,*.z,*.Z,*.zip,*.7z,*.rar,*.tar.gz,*.tar.bz2,*.tar.xz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br,*.tar.bz2,*.tar.gz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br,*.tar.bz2,*.tar.gz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br
 
 [buildozer]

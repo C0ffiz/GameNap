@@ -3,16 +3,16 @@ core/foreground_service.py — Android foreground service + persistent notificat
 ==========================================================================================
 This module runs on the **activity** (main) side.  It:
 
-  • Starts / stops the p4a background Service (service/main.py) that calls
-    startForeground() to keep our process at foreground priority.
+  • Starts / stops MiningService (android_src/, Java), a foreground service in
+    this same process, which keeps the mining engine at foreground priority.
   • Keeps a PARTIAL_WAKE_LOCK so the CPU stays on when the screen turns off.
   • Creates the same notification channel as the service and updates the
     persistent notification via NotificationManager.notify() with mining status.
   • Requests battery-optimisation exemption (Android ≥ M) so the OS doesn't
     throttle our background network work.
 
-No IPC is needed: the service keeps the process alive; this module drives all
-notification content directly from the activity's callbacks.
+No IPC is needed: the service shares the process with the engine; this module
+drives all notification content directly from the engine's callbacks.
 
 Usage in main.py
 ----------------
@@ -29,7 +29,7 @@ Usage in main.py
 
     # From on_status / on_drop / on_progress callbacks:
     fg.set_status("Fetching channels…")
-    fg.set_drop(game_name, current_mins, total_mins)
+    fg.set_drops([(game_name, drop_name, current_mins, total_mins), ...])
 
     # On app exit (on_stop):
     fg.shutdown()
@@ -38,11 +38,12 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from typing import Optional
 
 logger = logging.getLogger("TwitchDrops")
 
-# Shared constants — must match service/main.py
+# Shared constants — must match android_src/.../MiningService.java
 NOTIFICATION_ID: int = 7001
 CHANNEL_ID: str = "tdm_fg_service"
 CHANNEL_NAME: str = "TwitchDropsMiner"
@@ -82,6 +83,10 @@ class ForegroundServiceManager:
         self._total_mins: int = 0
         # every drop progressing on the watched channel: (game, drop, current, total)
         self._drops: list[tuple[str, str, int, int]] = []
+        # notification update throttling, see _refresh_notification()
+        self._notify_lock = threading.Lock()
+        self._notify_timer: Optional[threading.Timer] = None
+        self._last_notify: float = 0.0
 
     # ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -221,27 +226,23 @@ class ForegroundServiceManager:
 
     # ── Android service lifecycle ─────────────────────────────────────────────
 
-    # buildozer.spec: services = TDMService:service/main.py:foreground:foregroundServiceType=dataSync
-    # p4a generates the Java class "<package>.Service" + name.capitalize() for it.
-    _SERVICE_CLASS_SUFFIX = "ServiceTdmservice"
-
     def _service_class(self):
+        """android_src/.../MiningService.java and the activity, as pyjnius objects."""
         from jnius import autoclass  # type: ignore[import]
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
         activity = PythonActivity.mActivity
-        cls = autoclass(f"{activity.getPackageName()}.{self._SERVICE_CLASS_SUFFIX}")
+        cls = autoclass(f"{activity.getPackageName()}.MiningService")
         return cls, activity
 
     def _start_android_service(self) -> None:
         """
-        Start service/main.py as an Android foreground service.
+        Start the foreground service (MiningService, Java) while mining.
 
-        Uses the *named* p4a service declared in buildozer.spec, whose manifest
-        entry carries android:foregroundServiceType="dataSync". The generic
-        org.kivy.android.PythonService (started by android.AndroidService) has
-        no type in the manifest, and on Android 14+ its startForeground() call
-        throws MissingForegroundServiceTypeException, crashing the app right
-        after mining starts.
+        It runs in the app's own process, the one running the mining engine, so
+        its foreground priority keeps the engine from being frozen or killed in
+        the background. (The previous p4a Python service ran in a separate
+        ":service_TDMService" process and protected nothing.) Its manifest entry
+        declares foregroundServiceType="dataSync", required on Android 14+.
         """
         if not _IS_ANDROID:
             return
@@ -249,20 +250,22 @@ class ForegroundServiceManager:
             return  # already running
         try:
             service_cls, activity = self._service_class()
-            service_cls.start(activity, "")
+            title, body, _ = self._build_notification_text()
+            service_cls.start(activity, title, body)
             self._service = service_cls
-            logger.info("[FG] Android background service started")
+            logger.info("[FG] MiningService started")
         except Exception as exc:
+            # e.g. ForegroundServiceStartNotAllowedException when started from the background
             logger.warning("[FG] _start_android_service failed: %s", exc)
             self._service = None
 
     def _stop_android_service(self) -> None:
-        """Stop the Android Service."""
+        """Stop the foreground service."""
         if self._service is not None:
             try:
                 _, activity = self._service_class()
                 self._service.stop(activity)
-                logger.info("[FG] Android background service stopped")
+                logger.info("[FG] MiningService stopped")
             except Exception as exc:
                 logger.warning("[FG] _stop_android_service failed: %s", exc)
             self._service = None
@@ -285,7 +288,7 @@ class ForegroundServiceManager:
                 builder = Builder(self._context)
 
             Rdrawable = autoclass("android.R$drawable")
-            builder.setSmallIcon(Rdrawable.ic_dialog_info)
+            builder.setSmallIcon(Rdrawable.stat_notify_sync)  # monochrome, same as MiningService
             builder.setContentTitle(title)
             builder.setContentText(text)
             if big_text:
@@ -355,8 +358,27 @@ class ForegroundServiceManager:
 
         return title, body, ""
 
+    _MIN_NOTIFY_INTERVAL = 1.0  # seconds; Android drops updates posted faster than ~5/s
+
     def _refresh_notification(self) -> None:
-        """Re-post the notification with current state."""
+        """Re-post the notification with the current state, at most once per second."""
+        with self._notify_lock:
+            now = time.monotonic()
+            wait = self._last_notify + self._MIN_NOTIFY_INTERVAL - now
+            if wait > 0:
+                if self._notify_timer is None:  # one delayed post carries the latest state
+                    self._notify_timer = threading.Timer(wait, self._flush_notification)
+                    self._notify_timer.daemon = True
+                    self._notify_timer.start()
+                return
+            self._last_notify = now
+        title, body, big_text = self._build_notification_text()
+        self._post_notification(title, body, big_text)
+
+    def _flush_notification(self) -> None:
+        with self._notify_lock:
+            self._notify_timer = None
+            self._last_notify = time.monotonic()
         title, body, big_text = self._build_notification_text()
         self._post_notification(title, body, big_text)
 

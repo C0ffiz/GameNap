@@ -39,6 +39,8 @@ class TwitchDropsMinerApp(MDApp):
         self.logs = []
         self.fg_service = ForegroundServiceManager()
         self.loop = asyncio.new_event_loop()
+        self._ui_lock = threading.Lock()
+        self._ui_pending = {}  # func -> latest args, see _update_ui_latest()
         self.async_thread = threading.Thread(target=self._run_event_loop, daemon=True)
         self.async_thread.start()
         self._setup_exception_handlers()
@@ -208,6 +210,34 @@ class TwitchDropsMinerApp(MDApp):
     def _update_ui(self, func, *args):
         Clock.schedule_once(lambda dt: func(*args))
 
+    def _update_ui_latest(self, func, *args):
+        """
+        Like _update_ui, for idempotent screen refreshes: only the newest call per
+        function runs. While the app is in the background Kivy's clock is paused and
+        the miner keeps reporting; without this every queued refresh would re-render
+        the screens one after another on resume.
+        """
+        with self._ui_lock:
+            already_scheduled = func in self._ui_pending
+            self._ui_pending[func] = args
+        if not already_scheduled:
+            Clock.schedule_once(lambda dt: self._run_latest(func))
+
+    def _run_latest(self, func):
+        with self._ui_lock:
+            args = self._ui_pending.pop(func, None)
+        if args is not None:
+            func(*args)
+
+    def on_pause(self):
+        # Keep running in the background: the miner lives on its own thread and
+        # MiningService keeps the process at foreground priority.
+        logger.info("on_pause() — app in background, mining continues")
+        return True
+
+    def on_resume(self):
+        logger.info("on_resume() — app back in the foreground")
+
     # --- Login callbacks ---
 
     def on_login_success(self):
@@ -241,7 +271,7 @@ class TwitchDropsMinerApp(MDApp):
 
     def on_status(self, status):
         logger.debug("on_status: %r", status)
-        self._update_ui(self.screen_manager.get_screen('app').update_status, status)
+        self._update_ui_latest(self.screen_manager.get_screen('app').update_status, status)
         # Android-specific: mirror status in persistent notification
         self.fg_service.set_status(status)
 
@@ -251,7 +281,7 @@ class TwitchDropsMinerApp(MDApp):
         self.fg_service.update_progress(current, total)
 
     def on_channel(self, channel_name):
-        self._update_ui(self.screen_manager.get_screen('app').update_channel, channel_name)
+        self._update_ui_latest(self.screen_manager.get_screen('app').update_channel, channel_name)
         self.fg_service.set_channel(channel_name)
 
     def on_drop(self, drop):
@@ -262,7 +292,7 @@ class TwitchDropsMinerApp(MDApp):
     def on_drops(self, drops):
         """Every drop currently progressing on the watched channel (can be several)."""
         drops = list(drops or [])
-        self._update_ui(self.screen_manager.get_screen('app').update_drops, drops)
+        self._update_ui_latest(self.screen_manager.get_screen('app').update_drops, drops)
         summary = []
         for drop in drops:
             try:
@@ -273,7 +303,7 @@ class TwitchDropsMinerApp(MDApp):
         self.fg_service.set_drops(summary)
         # the Channels screen shows which drops each channel progresses: keep it current
         if self.screen_manager.current == 'channels' and self.twitch_client is not None:
-            self._update_ui(
+            self._update_ui_latest(
                 self.screen_manager.get_screen('channels').update_channels,
                 dict(self.twitch_client.channels),
             )
@@ -297,7 +327,7 @@ class TwitchDropsMinerApp(MDApp):
         logger.debug("on_inventory: %d campaigns", len(inventory) if inventory else 0)
         # Snapshot: the mining thread keeps mutating the live list while the UI renders it
         snapshot = list(inventory) if inventory else []
-        self._update_ui(self.screen_manager.get_screen('app').update_inventory, snapshot)
+        self._update_ui_latest(self.screen_manager.get_screen('app').update_inventory, snapshot)
 
     def on_channels(self, channels):
         logger.debug("on_channels: %d channels", len(channels) if channels else 0)
@@ -305,7 +335,7 @@ class TwitchDropsMinerApp(MDApp):
         # while the miner adds/removes channels raises "RuntimeError: dictionary changed
         # size during iteration", which kills the Kivy main loop (= app crash).
         snapshot = dict(channels) if channels else {}
-        self._update_ui(self.screen_manager.get_screen('channels').update_channels, snapshot)
+        self._update_ui_latest(self.screen_manager.get_screen('channels').update_channels, snapshot)
 
     def on_login_required(self):
         """The saved token was rejected while mining: go back to the login screen."""

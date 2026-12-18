@@ -989,10 +989,14 @@ class LogsScreen(BaseScreen):
             for widget in list(self.list_view.children[-extra:]):
                 self.list_view.remove_widget(widget)
 
+    _dirty = False
+
     def on_enter(self, *args):
-        # Android-specific: pre-populate from buffered logs if screen is opened for the first time
+        # rebuild from the buffer: messages that arrived while hidden weren't rendered
         logger.debug("LogsScreen.on_enter: %d buffered messages", len(self.app.logs))
-        if not self.list_view.children:
+        if self._dirty or not self.list_view.children:
+            self._dirty = False
+            self.list_view.clear_widgets()
             for msg in list(self.app.logs)[-self.MAX_VISIBLE_LOGS:]:
                 self.list_view.add_widget(self._make_log_label(msg))
             if self.list_view.children:
@@ -1002,6 +1006,9 @@ class LogsScreen(BaseScreen):
                 )
 
     def add_log(self, message):
+        if self.manager is not None and self.manager.current != self.name:
+            self._dirty = True  # rendered from app.logs on the next on_enter
+            return
         item = self._make_log_label(message)
         self.list_view.add_widget(item)
         self._trim()
