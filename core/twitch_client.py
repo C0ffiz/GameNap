@@ -460,9 +460,9 @@ class TwitchClient:
                 raise LoginException("Invalid token: no user data returned")
 
             # Verify the token was issued for our current client ID.
-            # A mismatch means a stale token from a previous client type (e.g. ANDROID_APP
-            # before the switch to SMARTBOX). Raising LoginException here makes the
-            # caller fall back to device login.
+            # A mismatch means a token issued for another client (e.g. a SMARTBOX device
+            # code token, which can't see drop campaigns). Raising LoginException here
+            # makes the caller fall back to the login screen.
             token_client_id = data.get("client_id", "")
             if token_client_id and token_client_id != CLIENT_ID:
                 raise LoginException(
@@ -512,127 +512,19 @@ class TwitchClient:
         """Wait until logged in."""
         await self._logged_in.wait()
 
-    async def start_device_login(self) -> None:
+    async def login_with_token(self, token: str) -> None:
         """
-        OAuth device code flow (Phase 7).
-
-        Fires on_login_code(user_code, verification_uri) when a code is obtained,
-        then polls id.twitch.tv/oauth2/token every `interval` seconds until the
-        user activates the device or the code expires.
-
-        On success: saves oauth_token to settings, validates via login() to fetch
-        user_id/username, then fires on_login_success().
-
-        On code expiry: requests a new device code and fires on_login_code again.
-        Mirrors upstream _AuthState._oauth_login() without tkinter / gui calls.
+        Finish a website login (core/browser_login.py): save the access token,
+        validate it with login() and fire on_login_success.
+        Raises LoginException if Twitch rejects the token.
         """
-        req_headers = {
-            "Accept": "application/json",
-            "Client-Id": CLIENT_ID,
-        }
-        device_payload = {
-            "client_id": CLIENT_ID,
-            "scopes": "",  # no scopes needed
-        }
-
-        # Android-specific: p4a's OpenSSL doesn't trust the system CA store (see _ssl_context)
-        _ssl_ctx = self._ssl_context()
-
-        while True:
-            try:
-                now = datetime.now(timezone.utc)
-
-                # ---- Step 1: request device code ----
-                async with aiohttp.ClientSession(
-                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx),
-                    timeout=self._client_timeout(),
-                ) as auth_session:
-                    async with auth_session.post(
-                        "https://id.twitch.tv/oauth2/device",
-                        headers=req_headers,
-                        data=device_payload,
-                    ) as response:
-                        if response.status != 200:
-                            body = (await response.text())[:200]
-                            raise RuntimeError(
-                                f"device code request failed (HTTP {response.status}): {body}"
-                            )
-                        data: dict = await response.json()
-
-                device_code: str = data["device_code"]
-                user_code: str = data["user_code"]
-                interval: int = data["interval"]
-                verification_uri: str = data["verification_uri"]
-                expires_at = now + timedelta(seconds=data["expires_in"])
-
-                logger.info(
-                    f"Device login: user_code={user_code}, "
-                    f"expires_in={data['expires_in']}s, interval={interval}s"
-                )
-
-                # ---- Step 2: show code in UI ----
-                self._callback("on_login_code", user_code, verification_uri)
-
-                token_payload = {
-                    "client_id": CLIENT_ID,
-                    "device_code": device_code,
-                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                }
-
-                # ---- Step 3: polling loop ----
-                # Use a single session for the entire polling sequence.
-                async with aiohttp.ClientSession(
-                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx),
-                    timeout=self._client_timeout(),
-                ) as auth_session:
-                    code_expired = False
-                    while not code_expired:
-                        # Sleep first — user won't activate that fast.
-                        await asyncio.sleep(interval)
-
-                        if datetime.now(timezone.utc) >= expires_at:
-                            code_expired = True
-                            break
-
-                        try:
-                            async with auth_session.post(
-                                "https://id.twitch.tv/oauth2/token",
-                                headers=req_headers,
-                                data=token_payload,
-                            ) as response:
-                                if response.status == 400:
-                                    # authorization_pending — user hasn't entered code yet
-                                    continue
-                                if response.status != 200:
-                                    logger.warning(
-                                        f"Token poll unexpected HTTP {response.status}"
-                                    )
-                                    continue
-                                token_data: dict = await response.json()
-                        except _RETRYABLE_ERRORS as exc:
-                            # keep the same code on screen; just poll again next interval
-                            logger.warning(f"Token poll connection problem: {exc}")
-                            continue
-
-                        # ---- Step 4: success — save token and validate ----
-                        self.settings.oauth_token = token_data["access_token"]
-                        # Force rebuild of the main session with the new Authorization header.
-                        await self.close_session()
-                        # Validate token; sets settings.user_id, settings.username, _logged_in.
-                        await self.login()
-                        self._callback("on_login_success")
-                        return
-
-                # Code expired — loop back to request a new one.
-                logger.info("Device activation code expired, requesting a new one")
-                self.print("Activation code expired. Requesting a new code...")
-
-            except (LoginException, asyncio.CancelledError):
-                raise
-            except Exception as e:
-                logger.error(f"Device login error: {type(e).__name__}: {e}")
-                self.print(f"Device login error: {e}")
-                await asyncio.sleep(10)
+        self.settings.oauth_token = token
+        self.settings.save()
+        self._logged_in.clear()
+        # rebuild the main session with the new Authorization header
+        await self.close_session()
+        await self.login()
+        self._callback("on_login_success")
 
     # ========================================================================
     # INVENTORY & CAMPAIGNS

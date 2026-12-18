@@ -9,7 +9,7 @@ Usage (from the repository root):
 
     python tools/headless.py                 # log in if needed, then mine for 10 minutes
     python tools/headless.py --minutes 30    # mine for 30 minutes
-    python tools/headless.py --login-only    # only run the device-code login
+    python tools/headless.py --login-only    # only log in (Twitch website login, paste the final URL)
     python tools/headless.py --logout        # forget the saved token
 
 State (settings.json with the OAuth token) is kept in ``TDM_DATA_DIR``
@@ -82,12 +82,7 @@ def main() -> int:
     def show(prefix):
         return lambda *a: print(f"[{prefix}]", *a, flush=True)
 
-    login_done = asyncio.Event()
     callbacks = {
-        "on_login_code": lambda code, uri: print(
-            f"\n===== LOGIN CODE: {code}  →  {uri} =====\n", flush=True
-        ),
-        "on_login_success": lambda: login_done.set(),
         "on_print": show("print"),
         "on_status": show("status"),
         "on_progress": show("progress"),
@@ -104,14 +99,22 @@ def main() -> int:
             try:
                 await client.login()
             except Exception as exc:
-                print(f"Saved token rejected ({exc}); starting device login.")
+                print(f"Saved token rejected ({exc}); log in again.")
                 settings.oauth_token = ""
         if not settings.oauth_token:
-            login_task = asyncio.create_task(client.start_device_login())
-            done_wait = asyncio.create_task(login_done.wait())
-            await asyncio.wait({login_task, done_wait}, return_when=asyncio.FIRST_COMPLETED)
-            if login_task.done() and login_task.exception():
-                raise login_task.exception()
+            from core.browser_login import login_url, extract_token
+            print(
+                "\nOpen this address in a browser and log in to Twitch:\n\n"
+                f"  {login_url()}\n\n"
+                "The browser ends on https://www.twitch.tv/#access_token=...\n"
+                "Paste that full address here (it contains your session token: keep it private).",
+                flush=True,
+            )
+            token = extract_token(input("> ").strip())
+            if not token:
+                print("No access token found in that address.")
+                return 1
+            await client.login_with_token(token)
         print(f"Logged in as {settings.username} (user_id={settings.user_id})", flush=True)
         if args.login_only:
             await client.close_session()

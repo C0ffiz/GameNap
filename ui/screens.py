@@ -731,7 +731,7 @@ class HelpTabScreen(TabScreen):
             halign="center", size_hint_y=None, height=dp(50)
         ))
         help_text = (
-            "1. Log in: the app shows an activation code; enter it at twitch.tv/activate.\n\n"
+            "1. Log in: tap \"Log in with Twitch\" and sign in on Twitch's own page.\n\n"
             "2. Link your game accounts on twitch.tv/drops/campaigns. Only campaigns of "
             "linked accounts are mined.\n\n"
             "3. Mining starts automatically. Twitch counts watch time on one stream at a "
@@ -763,93 +763,103 @@ class HelpTabScreen(TabScreen):
 
 
 class LoginScreen(BaseScreen):
-    """Full-screen login overlay using device code OAuth flow."""
+    """
+    Login through Twitch's own website (OAuth implicit grant, core/browser_login.py).
+    On Android the page opens in an in-app WebView above this screen, leaving the
+    bottom bar (cancel_area_height) visible for the Cancel button.
+    """
+
+    cancel_area_height = dp(88)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.add_toolbar("Login")
-        self._verification_uri = ""
 
         scroll = ScrollView()
-        # MDBoxLayout with adaptive_height expands to fit content inside ScrollView
         content = MDBoxLayout(
-            orientation='vertical', padding=dp(24), spacing=dp(16),
-            adaptive_height=True
+            orientation='vertical', padding=dp(24), spacing=dp(16), adaptive_height=True
         )
-
-        # App title
+        from kivy.uix.anchorlayout import AnchorLayout
+        from kivy.uix.image import Image
+        import os
+        icon_box = AnchorLayout(size_hint_y=None, height=dp(112))
+        icon_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icon.png")
+        if os.path.exists(icon_path):
+            icon_box.add_widget(Image(source=icon_path, size_hint=(None, None), size=(dp(104), dp(104))))
+        content.add_widget(icon_box)
         content.add_widget(MDLabel(
             text="TwitchDropsMiner", font_style="Display", role="small",
-            halign="center", size_hint_y=None, height=dp(64)
+            halign="center", adaptive_height=True,
         ))
-
-        # Instruction — updated once code arrives
-        self.instruction_label = MDLabel(
-            text="Connecting to Twitch\u2026",
-            halign="center", size_hint_y=None, height=dp(56)
-        )
-        content.add_widget(self.instruction_label)
-
-        # Code card — invisible until device code arrives; stays in layout so
-        # show_login_code() only needs to flip opacity (no layout manipulation)
-        self.code_card = MDCard(
-            orientation='vertical', padding=dp(16), spacing=dp(8),
-            size_hint_y=None, height=dp(130)
-        )
-        self.code_card.add_widget(MDLabel(
-            text="Your activation code:",
-            halign="center", size_hint_y=None, height=dp(28)
+        content.add_widget(wrap_label(
+            "Log in with your Twitch account to start mining drops.\n\n"
+            "The login happens on Twitch's own page: your password is never seen by "
+            "this app, which only keeps the session token Twitch gives back.",
+            halign="center",
         ))
-        self.code_label = MDLabel(
-            text="", font_style="Display", role="medium",
-            halign="center", size_hint_y=None, height=dp(66)
-        )
-        self.code_card.add_widget(self.code_label)
-        self.code_card.opacity = 0
-        content.add_widget(self.code_card)
-
-        # Open browser button — invisible until code arrives
-        self.open_btn = Button(
-            text="Open Twitch Website",
+        self.login_btn = Button(
+            text="Log in with Twitch",
             size_hint=(1, None), height=dp(56),
             background_normal='', background_color=(0.40, 0.18, 0.72, 1),
             color=(1, 1, 1, 1), font_size=sp(16),
-            on_release=self._open_browser
+            on_release=lambda *a: self.app.start_browser_login(),
         )
-        self.open_btn.opacity = 0
-        self.open_btn.disabled = True
-        content.add_widget(self.open_btn)
-
-        # Status / waiting / error line
-        self.status_label = MDLabel(
-            text="", halign="center", size_hint_y=None, height=dp(56)
-        )
+        content.add_widget(self.login_btn)
+        # Desktop only: the system browser can't hand the token back, so paste the final URL
+        self.paste_box = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(8))
+        self.paste_field = MDTextField(MDTextFieldHintText(text="https://www.twitch.tv/#access_token=..."), mode="outlined")
+        self.paste_box.add_widget(self.paste_field)
+        paste_ok = MDIconButton(icon="check", style="filled", pos_hint={"center_y": .5})
+        paste_ok.bind(on_release=lambda *a: self._submit_pasted_url())
+        self.paste_box.add_widget(paste_ok)
+        self.paste_box.opacity = 0
+        self.paste_box.disabled = True
+        content.add_widget(self.paste_box)
+        self.status_label = wrap_label("", halign="center", theme_text_color="Secondary")
         content.add_widget(self.status_label)
-
         scroll.add_widget(content)
         self.layout.add_widget(scroll)
 
-    def show_login_code(self, user_code: str, verification_uri: str):
-        """Display the device activation code and enable the browser button."""
-        logger.debug("LoginScreen.show_login_code: code=%r", user_code)
-        self._verification_uri = verification_uri
-        self.instruction_label.text = "Visit the link below and enter the code:"
-        self.code_label.text = user_code
-        self.code_card.opacity = 1
-        self.open_btn.opacity = 1
-        self.open_btn.disabled = False
-        self.status_label.text = "Waiting for activation\u2026"
+        # Bottom bar that stays visible under the login WebView
+        self.cancel_bar = MDBoxLayout(
+            orientation='horizontal', size_hint_y=None, height=self.cancel_area_height,
+            padding=(dp(16), dp(16)), spacing=dp(8),
+        )
+        self.cancel_bar.add_widget(wrap_label(
+            "Logging in on twitch.tv\u2026", pos_hint={"center_y": .5}, theme_text_color="Secondary",
+        ))
+        cancel = MDButton(MDButtonText(text="Cancel"), style="outlined", pos_hint={"center_y": .5})
+        cancel.bind(on_release=lambda *a: self.app.close_browser_login())
+        self.cancel_bar.add_widget(cancel)
+        self.cancel_bar.opacity = 0
+        self.cancel_bar.disabled = True
+        self.layout.add_widget(self.cancel_bar)
+
+    def set_browser_open(self, is_open: bool):
+        self.cancel_bar.opacity = 1 if is_open else 0
+        self.cancel_bar.disabled = not is_open
+        self.login_btn.disabled = is_open
+        if is_open:
+            self.status_label.text = ""
+
+    def show_paste_field(self):
+        self.paste_box.opacity = 1
+        self.paste_box.disabled = False
+
+    def _submit_pasted_url(self):
+        from core.browser_login import extract_token
+        token = extract_token(self.paste_field.text.strip())
+        if not token:
+            self.set_login_status("That address has no access token: it must start with "
+                                  "https://www.twitch.tv/#access_token=")
+            return
+        self.paste_field.text = ""
+        self.app.finish_browser_login(token)
 
     def set_login_status(self, message: str):
-        """Update status label — called by main.py to surface connection errors."""
+        """Update status label — called by main.py to surface login errors."""
         logger.debug("LoginScreen.set_login_status: %r", message)
         self.status_label.text = message
-
-    def _open_browser(self, *args):
-        import webbrowser
-        logger.debug("LoginScreen._open_browser: uri=%r", self._verification_uri)
-        if self._verification_uri:
-            webbrowser.open(self._verification_uri)
 
 
 class ChannelsScreen(BaseScreen):

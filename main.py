@@ -99,8 +99,7 @@ class TwitchDropsMinerApp(MDApp):
         self.screen_manager.add_widget(LogsScreen(name='logs'))
         logger.debug("Screens added to ScreenManager")
         callbacks = {
-            'on_login_code': self.on_login_code,    # device code flow: show code on LoginScreen
-            'on_login_success': self.on_login_success,  # device code flow: navigate to AppScreen
+            'on_login_success': self.on_login_success,  # website login done: navigate to AppScreen
             'on_print': self.on_print,
             'on_status': self.on_status,
             'on_progress': self.on_progress,
@@ -120,22 +119,61 @@ class TwitchDropsMinerApp(MDApp):
             self.screen_manager.current = 'app'
             self._start_login_validation()
         else:
-            logger.debug("build(): no saved token → LoginScreen + device login")
+            logger.debug("build(): no saved token → LoginScreen")
             self.screen_manager.current = 'login'
-            self._start_device_login()
         Window.bind(on_keyboard=self.on_key_back)
         logger.debug("build() complete")
         return self.screen_manager
 
-    def _start_device_login(self):
-        """Kick off the async device code OAuth flow in the background event loop."""
-        logger.debug("_start_device_login() — scheduling coroutine")
-        asyncio.run_coroutine_threadsafe(
-            self.twitch_client.start_device_login(), self.loop
-        )
+    # --- Website login (OAuth implicit grant, see core/browser_login.py) ---
+
+    def start_browser_login(self):
+        """Open Twitch's login page: an in-app WebView on Android, the system browser elsewhere."""
+        from core.browser_login import login_url
+        from ui.webview_login import AndroidWebLogin, IS_ANDROID
+        login_screen = self.screen_manager.get_screen('login')
+        url = login_url()
+        if IS_ANDROID:
+            self.close_browser_login()
+            self._web_login = AndroidWebLogin(
+                url, self.finish_browser_login, bottom_margin=int(login_screen.cancel_area_height)
+            )
+            self._web_login.open()
+            login_screen.set_browser_open(True)
+        else:
+            import webbrowser
+            webbrowser.open(url)
+            login_screen.set_login_status(
+                "Log in in your browser, then paste the address it ends on "
+                "(https://www.twitch.tv/#access_token=...) below."
+            )
+            login_screen.show_paste_field()
+
+    def close_browser_login(self):
+        web_login = getattr(self, '_web_login', None)
+        if web_login is not None:
+            web_login.close()
+            self._web_login = None
+        self.screen_manager.get_screen('login').set_browser_open(False)
+
+    def finish_browser_login(self, token: str):
+        """Called with the access token captured from Twitch's post-login redirect."""
+        self._web_login = None
+        login_screen = self.screen_manager.get_screen('login')
+        login_screen.set_browser_open(False)
+        login_screen.set_login_status("Logging in\u2026")
+
+        async def _finish():
+            try:
+                await self.twitch_client.login_with_token(token)
+            except Exception as exc:
+                logger.warning("finish_browser_login: %s", exc)
+                self._update_ui(login_screen.set_login_status, f"Login failed: {exc}")
+
+        asyncio.run_coroutine_threadsafe(_finish(), self.loop)
 
     def _start_login_validation(self):
-        """Validate the saved token in background; fall back to device login if invalid."""
+        """Validate the saved token in background; fall back to the login screen if invalid."""
         logger.debug("_start_login_validation() — validating saved token")
         async def _validate():
             try:
@@ -144,7 +182,7 @@ class TwitchDropsMinerApp(MDApp):
                 # Token valid — auto-start mining so inventory is fetched immediately
                 Clock.schedule_once(lambda dt: self.start_mining())
             except Exception as e:
-                logger.warning("_validate(): token invalid (%s) — fallback to device login", e)
+                logger.warning("_validate(): token invalid (%s) — back to the login screen", e)
                 # Token invalid or expired — switch to login screen and start fresh
                 Clock.schedule_once(lambda dt: self._switch_to_login())
 
@@ -153,7 +191,6 @@ class TwitchDropsMinerApp(MDApp):
     def _switch_to_login(self):
         logger.debug("_switch_to_login() called")
         self.screen_manager.current = 'login'
-        self._start_device_login()
 
     def on_key_back(self, window, key, *args):
         if key == 27:  # Android back button / Escape
@@ -162,24 +199,19 @@ class TwitchDropsMinerApp(MDApp):
             if current in ('channels', 'logs'):
                 self.screen_manager.current = 'app'
                 return True  # Consumed — don't exit
+            if current == 'login' and getattr(self, '_web_login', None) is not None:
+                self.close_browser_login()
+                return True
             # On 'app' or 'login', allow default (exit) behaviour
         return False
 
     def _update_ui(self, func, *args):
         Clock.schedule_once(lambda dt: func(*args))
 
-    # --- Login callbacks (device code flow) ---
-
-    def on_login_code(self, user_code, verification_uri):
-        """Called by TwitchClient when a new device code is ready; routes to LoginScreen."""
-        logger.debug("on_login_code: code=%r uri=%r", user_code, verification_uri)
-        self._update_ui(
-            self.screen_manager.get_screen('login').show_login_code,
-            user_code, verification_uri
-        )
+    # --- Login callbacks ---
 
     def on_login_success(self):
-        """Called by TwitchClient when the device code polling succeeds; navigate to AppScreen."""
+        """Called by TwitchClient once a website login is validated; navigate to AppScreen."""
         logger.info("on_login_success: navigating to AppScreen and starting mining")
         def _navigate_and_start(dt):
             self.screen_manager.current = 'app'
@@ -200,9 +232,8 @@ class TwitchDropsMinerApp(MDApp):
     def on_print(self, message):
         logger.info(message)
         self._append_log(message)
-        # Surface device-login connection errors on the LoginScreen so the user
-        # can see why the activation code hasn't appeared yet.
-        if 'Device login error' in message:
+        # Surface login errors on the LoginScreen so the user can see why login failed.
+        if 'Login failed' in message or 'Login required' in message:
             short = message[:100] + '\u2026' if len(message) > 100 else message
             self._update_ui(
                 self.screen_manager.get_screen('login').set_login_status, short
@@ -277,7 +308,7 @@ class TwitchDropsMinerApp(MDApp):
         self._update_ui(self.screen_manager.get_screen('channels').update_channels, snapshot)
 
     def on_login_required(self):
-        """The saved token was rejected while mining: go back to the device login screen."""
+        """The saved token was rejected while mining: go back to the login screen."""
         logger.warning("on_login_required: token rejected — back to login")
         def _relogin(dt):
             self.fg_service.stop_mining()
@@ -310,7 +341,9 @@ class TwitchDropsMinerApp(MDApp):
         self.settings.oauth_token = ""
         self.settings.save()
         self.screen_manager.current = 'login'
-        self._start_device_login()
+        # forget the Twitch website session too, so another account can log in
+        from ui.webview_login import clear_web_session
+        clear_web_session()
 
     def on_start(self):
         """Request runtime permissions and set up foreground service / wake lock."""

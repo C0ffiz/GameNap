@@ -251,14 +251,13 @@ class ClientType:
     )
 
 
-# Client used for login (OAuth device code flow) and every GQL request.
-# Twitch's /oauth2/device endpoint now answers the ANDROID_APP client ID with
-# {"status": 400, "message": "invalid client"} (since ~Oct 2026), so new logins
-# with it are impossible. SMARTBOX still supports the device code flow and works
-# with GQL without a Client-Integrity token (same switch as the Kaysharp42 fork).
-# Tokens are bound to the client ID that issued them: changing this forces a
-# one-time re-login (login() detects the client_id mismatch).
-DEFAULT_CLIENT_TYPE: ClientInfo = ClientType.SMARTBOX
+# Client used for login and every GQL request: ANDROID_APP, as upstream.
+# Twitch no longer gives it device codes ("invalid client" since ~Oct 2026), so new
+# logins go through the website (implicit grant, core/browser_login.py). The clients
+# that still accept device codes can't mine: SMARTBOX tokens get `dropCampaigns: null`
+# and the WEB-family clients fail the integrity check. Tokens are bound to the client
+# that issued them; login() rejects a token issued for another client.
+DEFAULT_CLIENT_TYPE: ClientInfo = ClientType.ANDROID_APP
 
 # Backward-compatible shims — kept so existing code importing CLIENT_ID / USER_AGENT
 # directly continues to work until it is updated to use DEFAULT_CLIENT_TYPE.

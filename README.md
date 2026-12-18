@@ -27,7 +27,7 @@ Based on [JourneyDocker/TwitchDropsMiner](https://github.com/JourneyDocker/Twitc
 
 - **Automatic drop mining** — watches eligible channels, claims drops the moment they unlock
 - **Several drops at once** — Twitch counts watch time on one stream at a time, but every campaign that stream is eligible for progresses together; the Main tab and the notification list them all
-- **OAuth device code login** — no password entry; just enter a short code on Twitch's website
+- **Login on Twitch's own page** — in-app web login (OAuth implicit grant, like upstream); the app never sees your password
 - **Inventory tab** — filters (linked accounts, active now, upcoming), game cover, dates, rewards and progress per drop, link-account shortcut, **pause/resume per campaign**
 - **Game exclusion list** — in Settings, or "Never mine" from a campaign
 - **Channels tab** — tracked channels, live status, and which drops each one progresses
@@ -56,7 +56,7 @@ Based on [JourneyDocker/TwitchDropsMiner](https://github.com/JourneyDocker/Twitc
 1. Go to the [**Releases**](https://github.com/C0ffiz/TwitchDropsMiner-Android/releases/latest) page.
 2. Download the latest `TwitchDropsMiner-*.apk`.
 3. On your Android device, enable **Install from unknown sources** (Settings → Apps → Special app access), then open the APK.
-4. Launch **TwitchDropsMiner**, tap **Login with Twitch**, enter the code shown on [https://www.twitch.tv/activate](https://www.twitch.tv/activate).
+4. Launch **TwitchDropsMiner**, tap **Log in with Twitch** and sign in on Twitch's page.
 5. Mining starts automatically once logged in.
 
 ---
@@ -68,11 +68,11 @@ App start
   │
   ├─ Saved token found ──► validate token ──► start mining
   │
-  └─ No token ──► device code login flow
+  └─ No token ──► "Log in with Twitch"
                     │
-                    ├─ Show 8-character code on screen
-                    ├─ Poll Twitch every few seconds
-                    └─ On activation ──► save token ──► start mining
+                    ├─ Twitch login page in an in-app WebView
+                    ├─ Twitch redirects to twitch.tv/#access_token=…
+                    └─ Token captured ──► save token ──► start mining
                               │
                               ▼
                     Mining loop (runs in background)
@@ -109,8 +109,8 @@ python tools/headless.py --minutes 10   # run the mining engine against the real
 ```
 
 `tools/headless.py` runs the exact `core/` code the APK ships, without Kivy: log in
-with the printed activation code, then watch it fetch the inventory, gather channels
-and mine. `tools/ui_preview.py` renders every screen with sample data and saves
+through the printed Twitch address (paste back the final `#access_token=` URL), then
+watch it fetch the inventory, gather channels and mine. `tools/ui_preview.py` renders every screen with sample data and saves
 screenshots (`xvfb-run python tools/ui_preview.py` on a headless machine).
 `tools/make_artwork.py` regenerates the loading screen and icon in `assets/`.
 

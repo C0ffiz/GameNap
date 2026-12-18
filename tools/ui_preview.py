@@ -130,7 +130,8 @@ class PreviewApp(app_main.TwitchDropsMinerApp):
         Clock.schedule_once(lambda dt: self._shoot(0), 1.5)
 
     STEPS = [
-        ("main", lambda app: None),
+        ("login", lambda app: setattr(app.screen_manager, "current", "login")),
+        ("main", lambda app: setattr(app.screen_manager, "current", "app")),
         ("inventory", lambda app: setattr(app.screen_manager.get_screen("app").tab_manager, "current", "inventory")),
         ("inventory_filtered", lambda app: app.screen_manager.get_screen("app").inventory_tab._toggle_filter("linked")),
         ("settings", lambda app: setattr(app.screen_manager.get_screen("app").tab_manager, "current", "settings")),
