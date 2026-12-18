@@ -7,8 +7,11 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt
 
 version = 1.2.0
-# charset_normalizer is listed by name (underscore) on purpose: as a transitive dependency
-# p4a resolves it to an Android wheel that the build host's pip refuses to install.
+# aiohttp, multidict, yarl, frozenlist, propcache and charset_normalizer come from local
+# recipes (recipes/): native C extensions compiled for each Android ABI (or pure Python
+# where that's the upstream default), never the build host's x86_64 wheels. chardet (a
+# Kivy dependency) is built from source as pure Python: tools/build_apk.sh sets
+# PIP_NO_BINARY=chardet.
 # KivyMD is pinned to the commit the app was developed against (KivyMD master moves fast
 # and breaks APIs; it got ~500 commits between March and December 2026).
 requirements = python3,kivy==2.3.1,https://github.com/kivymd/KivyMD/archive/d668d8b2b3d9eb54517892f613ffe34d9914517a.zip,materialyoucolor,asynckivy,asyncgui,pillow,pyjnius,certifi,android,plyer,aiohttp,yarl,aiosignal,frozenlist,multidict,attrs,propcache,idna,aiohappyeyeballs,typing-extensions,charset_normalizer
@@ -27,9 +30,15 @@ p4a.extra_args = '--native-service=io.github.c0ffiz.twitchdropsminer.MiningServi
 
 android.api = 34
 android.minapi = 24
-android.ndk = 25b
+# NDK r28c (p4a's recommended NDK): 16 KB-aligned native libraries by default, required
+# to load on Android 15+ devices that use 16 KB memory pages.
+android.ndk = 28c
 android.ndk_api = 24
-android.archs = arm64-v8a
+# Universal by default; release builds are made per ABI (tools/build_apk.sh ARCH=...,
+# CI matrix) to keep each APK small.
+android.archs = arm64-v8a, armeabi-v7a
+android.debug_artifact = apk
+android.release_artifact = apk
 
 # SDK/NDK/p4a locations: left empty here (= buildozer downloads its own) and filled in
 # by tools/build_apk.sh and the CI through buildozer's APP_<KEY> env overrides, e.g.
@@ -42,7 +51,7 @@ p4a.source_dir =
 # unreleased "rc" (e.g. 38.0.0rc2), which sdkmanager then fails to install.
 android.skip_update = False
 android.accept_sdk_license = True
-# Local recipes (recipes/): aiohttp 3.13 in pure-Python mode, see recipes/aiohttp/__init__.py
+# Local recipes (recipes/): see the comment above the requirements
 p4a.local_recipes = ./recipes
 # Fallback when p4a.source_dir is empty; tools/ and CI use a patched clone of tag v2026.05.09
 p4a.branch = master

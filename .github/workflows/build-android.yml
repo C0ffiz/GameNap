@@ -1,246 +1,150 @@
 name: Build TwitchDropsMiner APK
 
+# Tags (v1.2.0, ...) build every APK and publish a GitHub release with:
+#   TwitchDropsMiner-<version>-arm64-v8a.apk    (release, 64-bit phones: most devices since ~2017)
+#   TwitchDropsMiner-<version>-armeabi-v7a.apk  (release, older 32-bit phones)
+#   TwitchDropsMiner-<version>-debug.apk        (debug, both ABIs, for testing)
+# Manual runs (Actions → Run workflow) build the same APKs as artifacts only.
+#
+# Release signing: add these repository secrets (Settings → Secrets and variables →
+# Actions) so every release is signed with the same key and installs as an update:
+#   ANDROID_KEYSTORE_BASE64   base64 of the .jks/.keystore file
+#   ANDROID_KEYSTORE_PASSWORD keystore password
+#   ANDROID_KEY_ALIAS         key alias
+#   ANDROID_KEY_PASSWORD      key password
+# Without them the release APKs are signed with a throwaway debug key (they install,
+# but each release then needs an uninstall first).
+
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*.*.*'
 
+permissions:
+  contents: write
+
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    name: APK (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: arm64-v8a
+            arch: arm64-v8a
+            mode: release
+          - label: armeabi-v7a
+            arch: armeabi-v7a
+            mode: release
+          - label: debug
+            arch: ''          # every ABI in buildozer.spec
+            mode: debug
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Use Python 3.10
-        uses: actions/setup-python@v4
-        with:
-          python-version: '3.10'
-
-      - name: Install system packages
+      - name: Free disk space
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential git wget unzip zip curl ca-certificates \
-            python3-dev python3-venv python3-pip pkg-config \
-            libffi-dev libssl-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libglu1-mesa-dev \
-            cmake ninja-build libtool libltdl-dev automake autoconf \
-            openjdk-17-jdk
-          sudo update-alternatives --set java /usr/lib/jvm/java-17-openjdk-amd64/bin/java
-          python3 -m pip install --upgrade pip setuptools wheel
-        shell: bash
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
 
-      - name: Cache Android SDK and NDK
-        id: cache-android-sdk
+      - name: Cache Android SDK/NDK
         uses: actions/cache@v4
         with:
           path: ~/android-sdk
-          key: android-sdk-v1-api34-ndk25.1.8937393
+          key: android-sdk-v2-api34-bt34-ndk28.2.13676358
 
-      - name: Setup Android SDK cmdline-tools
-        if: steps.cache-android-sdk.outputs.cache-hit != 'true'
-        run: |
-          export ANDROID_HOME="${HOME}/android-sdk"
-          export ANDROID_SDK_ROOT="${HOME}/android-sdk"
-          mkdir -p "${ANDROID_HOME}"
-          cd "${ANDROID_HOME}"
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-8512546_latest.zip -O cmdline-tools.zip
-          unzip -q cmdline-tools.zip -d cmdline-tools-tmp
-          mkdir -p cmdline-tools/latest
-          mv cmdline-tools-tmp/cmdline-tools/* cmdline-tools/latest/ || true
-          rm -rf cmdline-tools.zip cmdline-tools-tmp
-          export PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
-          yes 2>/dev/null | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses || true
-          sdkmanager --sdk_root="${ANDROID_HOME}" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;25.1.8937393" "cmake;3.22.1"
-          # Create legacy sdkmanager symlink for Buildozer
-          mkdir -p "${ANDROID_HOME}/tools/bin"
-          ln -sf "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "${ANDROID_HOME}/tools/bin/sdkmanager"
-          ln -sf "${ANDROID_HOME}/cmdline-tools/latest/bin/avdmanager" "${ANDROID_HOME}/tools/bin/avdmanager"
-        shell: bash
-
-      - name: Set Android SDK environment variables
-        run: |
-          echo "ANDROID_HOME=${HOME}/android-sdk" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=${HOME}/android-sdk" >> $GITHUB_ENV
-          echo "ANDROID_NDK_HOME=${HOME}/android-sdk/ndk/25.1.8937393" >> $GITHUB_ENV
-          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64" >> $GITHUB_ENV
-          echo "${HOME}/android-sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "${HOME}/android-sdk/platform-tools" >> $GITHUB_PATH
-        shell: bash
-
-      - name: Cache pip (shared across runs)
+      - name: Cache pip
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: pip-${{ runner.os }}-${{ hashFiles('requirements.txt', '.github/workflows/build-android.yml') }}
-          restore-keys: pip-${{ runner.os }}-
+          key: pip-v2-${{ runner.os }}-${{ hashFiles('tools/setup_android_build.sh') }}
 
-      - name: Cache virtualenv
-        id: cache-venv
-        uses: actions/cache@v4
-        with:
-          path: .venv
-          key: venv-v1-${{ runner.os }}-${{ hashFiles('requirements.txt', '.github/workflows/build-android.yml') }}
-          restore-keys: venv-v1-${{ runner.os }}-
-
-      - name: Create and activate virtualenv
-        if: steps.cache-venv.outputs.cache-hit != 'true'
-        run: |
-          python3 -m venv .venv
-          source .venv/bin/activate
-          pip install --upgrade pip
-          pip install "buildozer>=1.5.0" "cython==0.29.37"
-          pip install "python-for-android>=2023.9.0,<2025.0.0"
-        shell: bash
-
-      - name: Cache .buildozer platform artifacts
-        id: cache-buildozer
+      - name: Cache python-for-android builds
         uses: actions/cache@v4
         with:
           path: .buildozer
-          key: buildozer-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec', 'requirements.txt', 'ci/patch_p4a.py') }}
-          restore-keys: buildozer-v3-${{ runner.os }}-
+          # recipes rebuild whenever the spec, the local recipes or the p4a patch change
+          key: buildozer-v4-${{ matrix.label }}-${{ hashFiles('buildozer.spec', 'recipes/**', 'ci/patch_p4a.py') }}
 
-      - name: Print environment (debug)
-        run: |
-          echo "ANDROID_HOME=${ANDROID_HOME}"
-          echo "JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64"
-          java -version || true
-          python -V
-          .venv/bin/python -m pip freeze | sed -n '1,200p' || true
-        shell: bash
+      - name: Install the toolchain (JDK, SDK, NDK, python-for-android, buildozer)
+        run: bash tools/setup_android_build.sh
 
-      - name: Build clean previous state
-        if: steps.cache-buildozer.outputs.cache-hit != 'true'
+      - name: Configure release signing
+        if: matrix.mode == 'release'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          source .venv/bin/activate
-          buildozer --version || true
-          buildozer android clean || true
-        shell: bash
-        continue-on-error: true
-
-      - name: Clone and patch python-for-android
-        run: |
-          P4A_DIR="${HOME}/p4a"
-          # Pinned release (keep in sync with tools/setup_android_build.sh): cloning
-          # master made every build silently pick up new Python/recipe versions.
-          git clone --depth=1 --branch v2026.05.09 https://github.com/kivy/python-for-android.git "${P4A_DIR}"
-          source .venv/bin/activate
-          python3 ci/patch_p4a.py "${P4A_DIR}"
-          echo "P4A_SOURCE_DIR=${P4A_DIR}" >> $GITHUB_ENV
-        shell: bash
-
-      - name: Build run Buildozer (debug)
-        run: |
-          set -x
-          source .venv/bin/activate
-          export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-          export ANDROID_HOME="${HOME}/android-sdk"
-          export ANDROID_SDK_ROOT="${HOME}/android-sdk"
-          export ANDROID_NDK_HOME="${HOME}/android-sdk/ndk/25.1.8937393"
-          # The SDK is pre-installed above; buildozer's auto-update would try to install
-          # the newest build-tools even when it is an unreleased "rc" and fail.
-          export APP_ANDROID_SKIP_UPDATE=True
-          # Inject SDK/NDK paths into the [app] section of buildozer.spec.
-          # Done via an external script to avoid the bash-heredoc / YAML
-          # literal-block-scalar incompatibility (a heredoc closing delimiter
-          # at column 0 terminates the YAML run: block prematurely).
-          python3 ci/inject_sdk_paths.py
-          buildozer -v android debug 2>&1 | tee buildozer_output.log
-        shell: bash
-        timeout-minutes: 90
-
-      - name: Collect combined logs
-        if: always()
-        run: |
-          echo "==== tail buildozer_output.log ====" > combined_logs.txt
-          if [ -f buildozer_output.log ]; then
-            tail -n 2000 buildozer_output.log >> combined_logs.txt || true
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: release APKs get a throwaway debug key"
+            exit 0
           fi
-          if [ -d .buildozer ]; then
-            find .buildozer -type f \( -iname "*.log" -o -iname "*.txt" -o -iname "*.out" \) -print0 | while IFS= read -r -d '' f; do
-              echo "==== FILE: $f ====" >> combined_logs.txt
-              sed -n '1,500p' "$f" >> combined_logs.txt || true
-              echo >> combined_logs.txt
-            done
-          fi
-          echo "==== Listing possible outputs ====" >> combined_logs.txt
-          ls -la bin || true >> combined_logs.txt 2>&1
-          for d in .buildozer/android/platform/build-* ; do
-            if [ -d "$d" ]; then
-              echo "==== DIR: $d ====" >> combined_logs.txt
-              ls -la "$d" || true >> combined_logs.txt 2>&1
-              ls -la "$d"/outputs || true >> combined_logs.txt 2>&1
-            fi
-          done || true
-          zip -r build_debug_combined.zip combined_logs.txt || true
-        shell: bash
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          {
+            echo "P4A_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore"
+            echo "P4A_RELEASE_KEYSTORE_PASSWD=$KEYSTORE_PASSWORD"
+            echo "P4A_RELEASE_KEYALIAS=$KEY_ALIAS"
+            echo "P4A_RELEASE_KEYALIAS_PASSWD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
 
-      - name: Upload combined build logs
-        if: always()
+      - name: Build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash tools/build_apk.sh ${{ matrix.mode }}
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: build-debug-combined
-          path: build_debug_combined.zip
+          name: apk-${{ matrix.label }}
+          path: dist/*.apk
+          if-no-files-found: error
 
-      - name: Find and copy APKs into bin/
-        if: always()
-        run: |
-          set -euo pipefail
-          mkdir -p bin
-          echo "Searching for APKs..."
-          mapfile -t apks < <(find . -type f -name "*.apk" -print)
-          if [ ${#apks[@]} -eq 0 ]; then
-            echo "No APK files found to copy."
-          else
-            i=0
-            for p in "${apks[@]}"; do
-              i=$((i+1))
-              fn=$(basename "$p")
-              cp "$p" "bin/${i}_${fn}"
-              echo "Copied: $p -> bin/${i}_${fn}"
-            done
-            echo "Final bin/ contents:"
-            ls -la bin || true
-          fi
-        shell: bash
-
-      - name: Upload APK (if created)
-        if: always()
+      - name: Upload build log
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: |
-            bin/*.apk
-            ./.buildozer/android/platform/build-*/outputs/**/*.apk
-            ./.buildozer/android/platform/build-*/outputs/apk/**/*.apk
-          if-no-files-found: warn
+          name: build-log-${{ matrix.label }}
+          path: buildozer_*.log
+
+  release:
+    name: GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
+          path: apks
+          merge-multiple: true
 
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: TwitchDropsMiner Android ${{ github.ref_name }}
+          files: apks/*.apk
+          fail_on_unmatched_files: true
           body: |
             ## TwitchDropsMiner Android ${{ github.ref_name }}
 
+            ### Which APK?
+            - **`…-arm64-v8a.apk`** — most phones (64-bit, roughly every phone since 2017). Try this first.
+            - **`…-armeabi-v7a.apk`** — older 32-bit phones, if the one above says "App not installed" / incompatible.
+            - **`…-debug.apk`** — debug build with both architectures, for testing and bug reports.
+
             ### Install
-            1. Download the APK below.
-            2. Enable **Install from unknown sources** on your Android device.
-            3. Open the APK and install.
-            4. Launch the app, tap **Login with Twitch**, enter the code at https://www.twitch.tv/activate.
+            1. Download the APK for your phone.
+            2. Allow **Install unknown apps** for your browser/file manager when asked.
+            3. Open the APK, then launch the app and tap **Log in with Twitch**.
 
             ### Requirements
             - Android 7.0+ (API 24)
-            - arm64-v8a device (64-bit)
-
-            ### What's included
-            - Automatic drop mining with foreground service
-            - OAuth device code login (no password)
-            - Inventory, Channels, and Logs screens
-            - Auto-claim toggle
-          files: bin/*.apk
-          fail_on_unmatched_files: false
+            - Twitch account with linked game accounts (twitch.tv/drops/campaigns)

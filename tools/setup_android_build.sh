@@ -18,7 +18,7 @@ P4A_DIR="${P4A_DIR:-$HOME/p4a}"
 TDM_VENV="${TDM_VENV:-$HOME/.venv-buildozer}"
 # Keep these in sync with buildozer.spec and .github/workflows/build-android.yml
 P4A_REF="v2026.05.09"
-NDK_VERSION="25.1.8937393"   # buildozer.spec: android.ndk = 25b
+NDK_VERSION="28.2.13676358"  # buildozer.spec: android.ndk = 28c
 API_LEVEL="34"
 BUILD_TOOLS="34.0.0"
 CMDLINE_TOOLS_ZIP="commandlinetools-linux-11076708_latest.zip"

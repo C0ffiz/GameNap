@@ -44,7 +44,7 @@ Based on [JourneyDocker/TwitchDropsMiner](https://github.com/JourneyDocker/Twitc
 | | |
 |---|---|
 | **Android** | 7.0 Nougat (API 24) or higher |
-| **Architecture** | `arm64-v8a` (64-bit) |
+| **Architecture** | `arm64-v8a` (64-bit, most phones) or `armeabi-v7a` (older 32-bit phones) |
 | **Internet** | Required (Twitch API + WebSocket) |
 
 > Tested on **Samsung Galaxy S23 FE** running Android 14 (One UI 6.1).
@@ -54,8 +54,9 @@ Based on [JourneyDocker/TwitchDropsMiner](https://github.com/JourneyDocker/Twitc
 ## Install
 
 1. Go to the [**Releases**](https://github.com/C0ffiz/TwitchDropsMiner-Android/releases/latest) page.
-2. Download the latest `TwitchDropsMiner-*.apk`.
-3. On your Android device, enable **Install from unknown sources** (Settings → Apps → Special app access), then open the APK.
+2. Download `TwitchDropsMiner-<version>-arm64-v8a.apk` (most phones). On an older
+   32-bit phone, use `…-armeabi-v7a.apk`. `…-debug.apk` is a debug build with both.
+3. On your Android device, allow **Install unknown apps** for your browser / file manager, then open the APK.
 4. Launch **TwitchDropsMiner**, tap **Log in with Twitch** and sign in on Twitch's page.
 5. Mining starts automatically once logged in.
 
@@ -90,15 +91,27 @@ App start
 **Requirements:** Linux (Ubuntu/Debian; or WSL2 on Windows), Python 3.10+.
 
 ```bash
-tools/setup_android_build.sh   # JDK, Android SDK/NDK, pinned python-for-android, buildozer
-tools/build_apk.sh             # → bin/twitchdropsminer-*.apk
+tools/setup_android_build.sh                       # JDK, Android SDK + NDK r28c, pinned python-for-android, buildozer
+tools/build_apk.sh                                 # debug APK, both ABIs  → dist/TwitchDropsMiner-<version>-debug.apk
+ARCH=arm64-v8a tools/build_apk.sh release          # → dist/TwitchDropsMiner-<version>-arm64-v8a.apk
+ARCH=armeabi-v7a tools/build_apk.sh release        # → dist/TwitchDropsMiner-<version>-armeabi-v7a.apk
 ```
+
+Release APKs are signed with the keystore given in `P4A_RELEASE_KEYSTORE`,
+`P4A_RELEASE_KEYSTORE_PASSWD`, `P4A_RELEASE_KEYALIAS` and `P4A_RELEASE_KEYALIAS_PASSWD`
+(otherwise with the local debug key). Android only installs an update signed with
+the same key as the installed app: keep the keystore and its passwords safe.
 
 On networks where GitHub `/archive/` downloads are blocked but `git clone` works,
 run `tools/fetch_p4a_sources.sh` once before building.
 
-Or trigger the GitHub Actions workflow manually:
-**Actions → Build TwitchDropsMiner APK → Run workflow**
+### Releases
+
+Pushing a tag `vX.Y.Z` makes the GitHub Actions workflow build the arm64-v8a and
+armeabi-v7a release APKs plus the debug APK and publish them as a GitHub release.
+For releases signed with your key, add the repository secrets
+`ANDROID_KEYSTORE_BASE64` (base64 of the keystore file), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` (Settings → Secrets and variables → Actions).
 
 ### Development without a device
 

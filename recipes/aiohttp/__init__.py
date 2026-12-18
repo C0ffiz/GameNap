@@ -1,26 +1,35 @@
 """
-Local python-for-android recipe for aiohttp (buildozer.spec: p4a.local_recipes).
+Local python-for-android recipe (buildozer.spec: p4a.local_recipes).
 
-p4a's own aiohttp recipe is pinned to aiohttp 3.8.3 (2022), whose pre-generated
-C extensions don't compile against Python 3.14 (removed CPython internals such
-as PyLongObject.ob_digit). This builds a current aiohttp in pure-Python mode
-(AIOHTTP_NO_EXTENSIONS=1): no cross-compiled C code, same API, ample speed for
-the handful of requests per minute the miner makes. Its dependencies (multidict,
-yarl, frozenlist, propcache, aiosignal, aiohappyeyeballs, attrs) are listed in
-buildozer.spec and fall back to their pure-Python implementations as well.
+aiohttp with its C extensions (HTTP parser, websocket reader) cross-compiled
+for Android. p4a's own recipe pins aiohttp 3.8.3 (2022), whose generated C
+code doesn't compile for Python 3.14. 3.14.x is the first series aware of
+Android (sys_platform markers) and accepts multidict 7.
 """
 from pythonforandroid.recipe import PyProjectRecipe
 
 
-class AiohttpPurePythonRecipe(PyProjectRecipe):
-    version = "3.13.5"
+class AiohttpRecipe(PyProjectRecipe):
+    version = "3.14.5"
     url = "https://files.pythonhosted.org/packages/source/a/aiohttp/aiohttp-{version}.tar.gz"
     name = "aiohttp"
+    # link C extensions against the target libpython, not the build host's
+    call_hostpython_via_targetpython = False
+
+    def check_prebuilt(self, arch, msg=""):
+        # PyPI has no Android wheels for it, only pure-Python (py3-none-any) ones, which
+        # p4a's prebuilt lookup would happily pick: always compile the C extensions.
+        return False
 
     def get_recipe_env(self, arch, **kwargs):
         env = super().get_recipe_env(arch, **kwargs)
-        env["AIOHTTP_NO_EXTENSIONS"] = "1"
+        # target CPython headers first: the build host's pyconfig.h is x86_64 and
+        # would be wrong for arm (pointer sizes differ on armeabi-v7a)
+        include = " -I" + self.ctx.python_recipe.include_root(arch.arch)
+        env["CFLAGS"] += include
+        env["CPPFLAGS"] = env.get("CPPFLAGS", "") + include
+        env["LDSHARED"] = env["CC"] + " -shared"
         return env
 
 
-recipe = AiohttpPurePythonRecipe()
+recipe = AiohttpRecipe()

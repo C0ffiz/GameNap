@@ -199,6 +199,17 @@ These are design choices already made. Do NOT reverse or re-debate them.
 | Per-campaign pause = `settings.paused_campaigns` (campaign IDs) | Checked in GAMES_UPDATE, CHANNELS_FETCH, `can_watch`, `get_active_campaign`; toggled from the Inventory tab via `App.run_in_miner()` (thread-safe) |
 | UI gets snapshots (`dict(channels)`, `list(inventory)`) | Iterating the live dict on the Kivy thread while the miner mutates it raises `RuntimeError` and kills the app |
 
+### December 2026 decisions, part 2 (login fix, background, native builds, releases)
+
+| Decision | Rationale |
+|---|---|
+| Token accepted on any https `twitch.tv` host; `TokenWebViewClient` (Java, `android_src/`) captures it at navigation time | With a mobile user agent Twitch forwards `www.twitch.tv/#access_token=…` to `m.twitch.tv/?desktop-redirect=true#access_token=…`; the old www-only check left the login stuck on "Logging in on twitch.tv…" |
+| Foreground service = `MiningService` (Java) in the app process, declared via `p4a.extra_args --native-service` with `foregroundServiceType="dataSync"` | p4a Python services always run in a separate `:service_<name>` process, so the old TDMService protected nothing; the engine runs in the app process |
+| aiohttp 3.14.5, multidict 7.3.0, yarl, frozenlist, propcache compiled natively by local `PyProjectRecipe`s (`check_prebuilt` returns False) | p4a otherwise pip-installs the build host's x86_64 wheels (fall back to slow pure Python on the phone); PyPI has no Android wheels for them and p4a's prebuilt lookup would pick the pure `py3-none-any` ones. aiohttp 3.13 required multidict < 7 |
+| chardet via `PIP_NO_BINARY=chardet` (pure Python from source), not a recipe | Kivy lists chardet in `python_depends`; a recipe with the same name trips p4a's "recipe and python module" assertion |
+| NDK r28c | p4a's recommended NDK for Python 3.14; 16 KB-aligned native libraries for Android 15+ devices with 16 KB pages |
+| Release APKs per ABI (`arm64-v8a`, `armeabi-v7a`) + universal debug; CI matrix publishes them on `v*` tags; signing from repository secrets | One release key across versions so updates install over the previous version |
+
 ## Current File Status
 
 State of each file in `TwitchDropsMiner-Android/core/` as of the last completed session.
