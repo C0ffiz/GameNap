@@ -43,8 +43,8 @@ clone jpeg libjpeg-turbo/libjpeg-turbo 2.0.1
 clone png pnggroup/libpng v1.6.37
 clone pillow python-pillow/Pillow 11.3.0
 clone pyjnius kivy/pyjnius 1.7.0
-# buildozer.spec pins kivy==2.3.0 (the recipe default is 2.3.1)
-clone kivy kivy/kivy 2.3.0
+# buildozer.spec pins kivy==2.3.1 (the recipe default; 2.3.0 needs Cython 3.0.0, too old for Python 3.14)
+clone kivy kivy/kivy 2.3.1
 
 # KivyMD: same commit as the zip URL in buildozer.spec
 KIVYMD_REF="$(grep -o 'KivyMD/archive/[0-9a-f]\{40\}' "$(dirname "$0")/../buildozer.spec" | cut -d/ -f3)"

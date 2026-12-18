@@ -28,7 +28,7 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
 echo "==> System packages"
 PKGS=(openjdk-17-jdk-headless build-essential git zip unzip pkg-config autoconf automake
-      libtool cmake ninja-build libffi-dev libssl-dev zlib1g-dev python3-venv python3-dev)
+      libtool libltdl-dev cmake ninja-build libffi-dev libssl-dev zlib1g-dev python3-venv python3-dev)
 MISSING=()
 for p in "${PKGS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
 if [ "${#MISSING[@]}" -gt 0 ]; then
