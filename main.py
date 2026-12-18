@@ -1,6 +1,7 @@
 """TwitchDropsMiner Android - Main Application"""
 import asyncio
 import logging
+import os
 import sys
 import traceback
 import threading
@@ -15,6 +16,14 @@ from core.foreground_service import ForegroundServiceManager
 from ui.screens import LoginScreen, AppScreen, ChannelsScreen, LogsScreen
 
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s [%(name)s] %(levelname)s - %(message)s')
+
+# p4a's OpenSSL doesn't use the Android CA store: point Python's default SSL context
+# (urllib, used by Kivy's AsyncImage for the game box art) at certifi's bundle.
+try:
+    import certifi
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+except Exception:
+    pass
 logger = logging.getLogger("TwitchDrops")
 
 
@@ -101,6 +110,7 @@ class TwitchDropsMinerApp(MDApp):
             'on_channels': self.on_channels,
             'on_notify': self.on_notify,
             'on_login_required': self.on_login_required,  # saved token rejected while mining
+            'on_drops': self.on_drops,  # every drop progressing on the watched channel
         }
         self.twitch_client = TwitchClient(self.settings, callbacks)
         logger.debug("TwitchClient created")
@@ -214,19 +224,43 @@ class TwitchDropsMinerApp(MDApp):
         self.fg_service.set_channel(channel_name)
 
     def on_drop(self, drop):
-        self._update_ui(self.screen_manager.get_screen('app').update_drop, drop)
-        # Android-specific: extract drop details for the persistent notification
-        if drop is not None:
+        # The Main tab and the notification are driven by on_drops (every drop being
+        # mined); TwitchClient.update_drop() always follows this with on_drops.
+        pass
+
+    def on_drops(self, drops):
+        """Every drop currently progressing on the watched channel (can be several)."""
+        drops = list(drops or [])
+        self._update_ui(self.screen_manager.get_screen('app').update_drops, drops)
+        summary = []
+        for drop in drops:
             try:
                 game_name = drop.campaign.game.name
             except Exception:
                 game_name = ''
-            drop_name = getattr(drop, 'name', '')
-            current_mins = getattr(drop, 'current_minutes', 0)
-            total_mins = getattr(drop, 'required_minutes', 0)
-            self.fg_service.set_drop(game_name, drop_name, current_mins, total_mins)
-        else:
-            self.fg_service.set_drop('', '', 0, 0)
+            summary.append((game_name, drop.name, drop.current_minutes, drop.required_minutes))
+        self.fg_service.set_drops(summary)
+        # the Channels screen shows which drops each channel progresses: keep it current
+        if self.screen_manager.current == 'channels' and self.twitch_client is not None:
+            self._update_ui(
+                self.screen_manager.get_screen('channels').update_channels,
+                dict(self.twitch_client.channels),
+            )
+
+    def run_in_miner(self, func, *args):
+        """Run func(*args) on the mining event loop thread (thread-safe, from the UI)."""
+        self.loop.call_soon_threadsafe(func, *args)
+
+    def set_campaign_paused(self, campaign_id: str, paused: bool):
+        if self.twitch_client is not None:
+            self.run_in_miner(self.twitch_client.set_campaign_paused, campaign_id, paused)
+
+    def set_excluded_games(self, games):
+        """Replace the game exclusion list (Settings tab) and re-evaluate what to mine."""
+        self.settings.exclude = set(games)
+        self.settings.save()
+        if self.twitch_client is not None:
+            self.run_in_miner(self.twitch_client.request_games_update)
 
     def on_inventory(self, inventory):
         logger.debug("on_inventory: %d campaigns", len(inventory) if inventory else 0)

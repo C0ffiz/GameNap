@@ -184,6 +184,21 @@ These are design choices already made. Do NOT reverse or re-debate them.
 
 ---
 
+### December 2026 decisions (Twitch API changes + multi-drop UI)
+
+| Decision | Rationale |
+|---|---|
+| `DEFAULT_CLIENT_TYPE = ClientType.SMARTBOX` (reverses the ANDROID_APP decision above) | Twitch's `/oauth2/device` now answers the ANDROID_APP client ID with `{"status":400,"message":"invalid client"}`; SMARTBOX still supports the device code flow and GQL without Client-Integrity (same as the Kaysharp42 fork). Saved ANDROID_APP tokens trigger the client-mismatch re-login |
+| All HTTP goes through `TwitchClient.request()` with retries | Mirrors upstream: connection resets, timeouts, TLS errors (`[SSL: APPLICATION_DATA_AFTER_CLOSE_NOTIFY]`), truncated payloads and 5xx are retried with back-off instead of crashing the mining loop |
+| Watch method = playlist GET + segment HEAD every 20 s (`Channel.send_watch`) | Upstream switched in Oct 2026; Spade kept as `_send_watch_spade` |
+| Foreground service = named p4a service `TDMService` with `foregroundServiceType=dataSync` in `buildozer.spec` | The generic `org.kivy.android.PythonService` has no type in the manifest: `startForeground()` throws `MissingForegroundServiceTypeException` on Android 14+. The old CI manifest/Java patches no longer matched p4a and were removed |
+| Local p4a recipe `recipes/aiohttp` = aiohttp 3.13 pure Python | p4a's recipe pins aiohttp 3.8.3 whose C code doesn't compile for Python 3.14 |
+| p4a pinned to `v2026.05.09`, KivyMD pinned to commit `d668d8b` | Cloning master made builds pick up new Python/KivyMD versions silently |
+| `orientation = portrait` (not `android.orientation`) | buildozer ignores `android.orientation`; default landscape made the loading screen landscape |
+| One stream at a time; several drops in parallel | Twitch credits watch time to one stream per account (upstream warns watching another stream breaks mining), but every eligible campaign of that stream progresses. `TwitchClient.get_active_drops()` + `on_drops` callback; `refresh_progress()` re-reads Inventory minutes every 5 min |
+| Per-campaign pause = `settings.paused_campaigns` (campaign IDs) | Checked in GAMES_UPDATE, CHANNELS_FETCH, `can_watch`, `get_active_campaign`; toggled from the Inventory tab via `App.run_in_miner()` (thread-safe) |
+| UI gets snapshots (`dict(channels)`, `list(inventory)`) | Iterating the live dict on the Kivy thread while the miner mutates it raises `RuntimeError` and kills the app |
+
 ## Current File Status
 
 State of each file in `TwitchDropsMiner-Android/core/` as of the last completed session.

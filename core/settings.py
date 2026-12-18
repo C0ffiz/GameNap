@@ -35,6 +35,8 @@ class SettingsFile(TypedDict):
     background_mining: bool       # Android-specific: keep miner alive as a foreground service
     keep_screen_on: bool          # Android-specific: acquire wake-lock while actively watching
     mobile_data_allowed: bool     # Android-specific: allow mining over cellular data
+    paused_campaigns: set[str]    # Android-specific: campaign IDs paused from the Inventory tab
+    inventory_filters: set[str]   # Android-specific: Inventory filter chips ("linked", "active", "upcoming")
 
 
 _default_settings: SettingsFile = {
@@ -61,6 +63,8 @@ _default_settings: SettingsFile = {
     "background_mining": True,    # Android-specific
     "keep_screen_on": False,      # Android-specific
     "mobile_data_allowed": True,  # Android-specific
+    "paused_campaigns": set(),    # Android-specific
+    "inventory_filters": set(),   # Android-specific
 }
 
 

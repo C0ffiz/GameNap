@@ -26,10 +26,12 @@ Based on [JourneyDocker/TwitchDropsMiner](https://github.com/JourneyDocker/Twitc
 ## Features
 
 - **Automatic drop mining** — watches eligible channels, claims drops the moment they unlock
+- **Several drops at once** — Twitch counts watch time on one stream at a time, but every campaign that stream is eligible for progresses together; the Main tab and the notification list them all
 - **OAuth device code login** — no password entry; just enter a short code on Twitch's website
-- **Inventory tab** — browse all active campaigns and track your progress
-- **Channels tab** — see which channels are being watched and their live status
-- **Logs tab** — real-time log output straight from the mining engine
+- **Inventory tab** — filters (linked accounts, active now, upcoming), game cover, dates, rewards and progress per drop, link-account shortcut, **pause/resume per campaign**
+- **Game exclusion list** — in Settings, or "Never mine" from a campaign
+- **Channels tab** — tracked channels, live status, and which drops each one progresses
+- **Logs tab** — real-time engine log; tap a line to copy it, or copy everything
 - **Foreground service** — keeps mining alive when the app is backgrounded or the screen is off
 - **Wake lock** — prevents the CPU from sleeping mid-watch
 - **Auto-claim** — configurable toggle in Settings
@@ -85,47 +87,41 @@ App start
 
 ## Build from source
 
-**Requirements:** Linux (or WSL2 on Windows), Python 3.10+, Android SDK / NDK (handled automatically by the CI).
+**Requirements:** Linux (Ubuntu/Debian; or WSL2 on Windows), Python 3.10+.
 
 ```bash
-# Install dependencies
-pip install "buildozer>=1.5.0" "cython==0.29.37"
-pip install "python-for-android>=2023.9.0,<2025.0.0"
-
-# Build debug APK
-buildozer android debug
-# → bin/twitchdropsminer-*.apk
+tools/setup_android_build.sh   # JDK, Android SDK/NDK, pinned python-for-android, buildozer
+tools/build_apk.sh             # → bin/twitchdropsminer-*.apk
 ```
+
+On networks where GitHub `/archive/` downloads are blocked but `git clone` works,
+run `tools/fetch_p4a_sources.sh` once before building.
 
 Or trigger the GitHub Actions workflow manually:
 **Actions → Build TwitchDropsMiner APK → Run workflow**
 
-### Local dev / desktop testing
-
-```bat
-:: Windows
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-python main.py
-```
+### Development without a device
 
 ```bash
-# Linux / macOS
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python main.py
+pip install aiohttp certifi pytest
+python -m pytest tests/ -q              # offline tests (network retries, multi-drop logic)
+python tools/headless.py --minutes 10   # run the mining engine against the real Twitch API
 ```
+
+`tools/headless.py` runs the exact `core/` code the APK ships, without Kivy: log in
+with the printed activation code, then watch it fetch the inventory, gather channels
+and mine. `tools/ui_preview.py` renders every screen with sample data and saves
+screenshots (`xvfb-run python tools/ui_preview.py` on a headless machine).
+`tools/make_artwork.py` regenerates the loading screen and icon in `assets/`.
 
 ---
 
 ## Roadmap
 
 - [ ] Language selection in Settings
-- [ ] More detailed drop info in the Inventory tab
-- [ ] Filters and sorting in the Inventory tab
-- [ ] Game priority and exclusion lists
+- [x] More detailed drop info in the Inventory tab
+- [x] Filters in the Inventory tab
+- [x] Game exclusion list (priority list still to do)
 - [ ] Test and verify compatibility across more Android devices and manufacturers
 
 ---

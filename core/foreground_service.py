@@ -80,6 +80,8 @@ class ForegroundServiceManager:
         self._drop_name: str = ""
         self._current_mins: int = 0
         self._total_mins: int = 0
+        # every drop progressing on the watched channel: (game, drop, current, total)
+        self._drops: list[tuple[str, str, int, int]] = []
 
     # ── Setup ─────────────────────────────────────────────────────────────────
 
@@ -265,7 +267,7 @@ class ForegroundServiceManager:
                 logger.warning("[FG] _stop_android_service failed: %s", exc)
             self._service = None
 
-    def _build_notification(self, title: str, text: str):
+    def _build_notification(self, title: str, text: str, big_text: str = ""):
         """Return a new android.app.Notification or None on failure."""
         if not self._initialized or self._context is None:
             return None
@@ -286,6 +288,10 @@ class ForegroundServiceManager:
             builder.setSmallIcon(Rdrawable.ic_dialog_info)
             builder.setContentTitle(title)
             builder.setContentText(text)
+            if big_text:
+                # expanded notification: one line per drop being mined
+                BigTextStyle = autoclass("android.app.Notification$BigTextStyle")
+                builder.setStyle(BigTextStyle().bigText(big_text))
             builder.setOngoing(True)          # user cannot swipe it away
             builder.setOnlyAlertOnce(True)    # no repeat sound/vibration on updates
             if sdk_int >= 21:
@@ -299,11 +305,11 @@ class ForegroundServiceManager:
             logger.warning("[FG] _build_notification failed: %s", exc)
             return None
 
-    def _post_notification(self, title: str, text: str) -> None:
+    def _post_notification(self, title: str, text: str, big_text: str = "") -> None:
         """Push an updated notification to the Android notification shade."""
         if not self._initialized or self._nm is None:
             return
-        notif = self._build_notification(title, text)
+        notif = self._build_notification(title, text, big_text)
         if notif is None:
             return
         try:
@@ -320,10 +326,20 @@ class ForegroundServiceManager:
 
     # ── Notification text helpers ─────────────────────────────────────────────
 
-    def _build_notification_text(self) -> tuple[str, str]:
-        """Return (title, body) for the current mining state."""
+    def _build_notification_text(self) -> tuple[str, str, str]:
+        """Return (title, body, expanded body) for the current mining state."""
         if not self._mining:
-            return CHANNEL_NAME, "Idle"
+            return CHANNEL_NAME, "Idle", ""
+
+        if len(self._drops) > 1:
+            # several drops progress together on the watched channel
+            games = sorted({game for game, _, _, _ in self._drops if game})
+            title = f"Mining {len(self._drops)} drops" + (f" • {', '.join(games)}" if games else "")
+            lines = [
+                f"{name} • {cur}/{total} min" if total > 0 else name
+                for _, name, cur, total in self._drops
+            ]
+            return title, lines[0], "\n".join(lines)
 
         if self._game:
             title = f"Watching: {self._game}"
@@ -337,12 +353,12 @@ class ForegroundServiceManager:
             title = CHANNEL_NAME
             body = self._status or "Fetching…"
 
-        return title, body
+        return title, body, ""
 
     def _refresh_notification(self) -> None:
         """Re-post the notification with current state."""
-        title, body = self._build_notification_text()
-        self._post_notification(title, body)
+        title, body, big_text = self._build_notification_text()
+        self._post_notification(title, body, big_text)
 
     # ── Public API (called from main.py callbacks) ────────────────────────────
 
@@ -363,6 +379,7 @@ class ForegroundServiceManager:
         self._mining = False
         self._game = ""
         self._drop_name = ""
+        self._drops = []
         self._refresh_notification()
         self._release_wake_lock()
         # Delay service stop slightly so the "Idle" notification renders first.
@@ -391,6 +408,15 @@ class ForegroundServiceManager:
         self._drop_name = drop_name
         self._current_mins = current_mins
         self._total_mins = total_mins
+        self._refresh_notification()
+
+    def set_drops(self, drops: list[tuple[str, str, int, int]]) -> None:
+        """Update from the on_drops callback: every drop currently progressing."""
+        self._drops = list(drops)
+        if drops:
+            self._game, self._drop_name, self._current_mins, self._total_mins = drops[0]
+        else:
+            self._game, self._drop_name, self._current_mins, self._total_mins = "", "", 0, 0
         self._refresh_notification()
 
     def update_progress(self, current: int, total: int) -> None:

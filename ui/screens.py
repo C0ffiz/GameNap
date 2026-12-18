@@ -1,5 +1,6 @@
 """UI Screens for TwitchDropsMiner Android - KivyMD 2.0"""
 import logging
+import re
 from kivy.clock import Clock
 from kivy.uix.screenmanager import Screen
 from kivy.uix.boxlayout import BoxLayout
@@ -16,8 +17,81 @@ from kivymd.uix.progressindicator import MDLinearProgressIndicator
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager
 from kivymd.uix.selectioncontrol import MDSwitch
+from kivymd.uix.button import MDButton, MDButtonText, MDButtonIcon, MDIconButton
+from kivymd.uix.dialog import (
+    MDDialog, MDDialogHeadlineText, MDDialogContentContainer, MDDialogButtonContainer,
+)
+from kivymd.uix.textfield import MDTextField, MDTextFieldHintText
+from kivymd.uix.list import MDListItemTertiaryText, MDListItemLeadingIcon
+from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.image import AsyncImage
+from kivy.uix.widget import Widget
 
 logger = logging.getLogger("TwitchDrops.UI")
+
+# Status badge colours (RGBA)
+_GREEN = (0.18, 0.62, 0.34, 1)
+_BLUE = (0.20, 0.45, 0.85, 1)
+_GREY = (0.40, 0.40, 0.45, 1)
+_ORANGE = (0.85, 0.50, 0.12, 1)
+_PURPLE = (0.55, 0.30, 0.90, 1)
+
+
+def wrap_label(text: str, **kwargs) -> MDLabel:
+    """MDLabel that wraps to its width and grows in height to fit the text."""
+    label = MDLabel(text=text, adaptive_height=True, **kwargs)
+    label.bind(width=lambda inst, width: setattr(inst, "text_size", (width, None)))
+    return label
+
+
+def badge(text: str, color) -> MDLabel:
+    """Small coloured status pill."""
+    return MDLabel(
+        text=text, adaptive_size=True, padding=(dp(6), dp(2)),
+        md_bg_color=color, radius=[dp(4)],
+        theme_text_color="Custom", text_color=(1, 1, 1, 1),
+        font_style="Label", role="small", bold=True,
+    )
+
+
+def fmt_dt(dt) -> str:
+    """Local, compact date/time (e.g. '18 Dec 14:00')."""
+    try:
+        return dt.astimezone().strftime("%d %b %H:%M")
+    except Exception:
+        return "?"
+
+
+def boxart_url(url: str, width: int = 144, height: int = 192) -> str:
+    """Twitch box art URLs accept a -<w>x<h> size suffix; request a small one."""
+    if not url:
+        return ""
+    return re.sub(r"(\.(?:jpg|jpeg|png))$", f"-{width}x{height}\\1", url, flags=re.I)
+
+
+def image_or_icon(url: str, size, icon: str):
+    """
+    Remote image over a placeholder icon: the icon stays visible while loading,
+    when the URL is empty or when the download fails.
+    """
+    from kivy.uix.relativelayout import RelativeLayout
+    from kivymd.uix.label import MDIcon
+    box = RelativeLayout(size_hint=(None, None), size=size)
+    box.add_widget(MDIcon(icon=icon, pos_hint={"center_x": .5, "center_y": .5}, theme_text_color="Secondary"))
+    if url:
+        # hidden until the real image arrived (hides Kivy's loading/error images)
+        image = AsyncImage(source=url, fit_mode="contain", opacity=0)
+        image.bind(on_load=lambda inst, *a: setattr(inst, "opacity", 1))
+        image.bind(on_error=lambda inst, *a: setattr(inst, "opacity", 0))
+        box.add_widget(image)
+    return box
+
+
+def drop_rewards(drop) -> str:
+    try:
+        return drop.rewards_text() or drop.name
+    except Exception:
+        return getattr(drop, "name", "")
 
 
 class BaseScreen(Screen):
@@ -108,17 +182,19 @@ class MainTabScreen(TabScreen):
         status_card.add_widget(self.channel_label)
         content.add_widget(status_card)
 
-        # Active drop card
+        # Drops being mined: every campaign the watched stream progresses (can be several)
         drop_card = MDCard(
-            orientation='vertical', padding=dp(16), spacing=dp(8),
-            size_hint_y=None, height=dp(120)
+            orientation='vertical', padding=dp(16), spacing=dp(8), size_hint_y=None,
         )
-        drop_card.add_widget(MDLabel(text="Current Drop", font_style="Label", role="small"))
-        self.drop_label = MDLabel(text="No active drop", size_hint_y=None, height=dp(32))
-        drop_card.add_widget(self.drop_label)
-        self.progress_bar = MDLinearProgressIndicator(size_hint_y=None, height=dp(8), value=0)
-        drop_card.add_widget(self.progress_bar)
+        drop_card.bind(minimum_height=drop_card.setter('height'))
+        self.drops_title = MDLabel(
+            text="Mining now", font_style="Label", role="small", adaptive_height=True
+        )
+        drop_card.add_widget(self.drops_title)
+        self.drops_box = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(12))
+        drop_card.add_widget(self.drops_box)
         content.add_widget(drop_card)
+        self.update_drops([])
 
         # Single mining toggle button — text synced with real mining state in on_enter()
         self._mining_btn = Button(
@@ -138,7 +214,7 @@ class MainTabScreen(TabScreen):
         tc = self.app.twitch_client
         if tc is None:
             return
-        self.update_drop(tc.current_drop)
+        self.update_drops(tc.get_active_drops())
         ch = tc.watching_channel.get_with_default(None)
         self.update_channel(ch.display_name if ch else "")
         self._set_mining_btn(tc._running)  # sync toggle text with actual mining state
@@ -167,56 +243,308 @@ class MainTabScreen(TabScreen):
         self.channel_label.text = channel_name or "None"
 
     def update_drop(self, drop):
-        if drop:
-            self.drop_label.text = str(drop)
-            self.progress_bar.value = (
-                min(drop.current_minutes / drop.required_minutes, 1.0) * 100
-                if drop.required_minutes > 0 else 0
-            )
-        else:
-            self.drop_label.text = "No active drop"
-            self.progress_bar.value = 0
+        self.update_drops([drop] if drop else [])
+
+    def update_drops(self, drops):
+        """Show every drop progressing on the watched channel, each with its progress."""
+        self.drops_box.clear_widgets()
+        drops = list(drops or [])
+        self.drops_title.text = (
+            f"Mining now \u2014 {len(drops)} drops in parallel" if len(drops) > 1 else "Mining now"
+        )
+        if not drops:
+            self.drops_box.add_widget(wrap_label("No active drop", theme_text_color="Secondary"))
+            return
+        for drop in drops:
+            row = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(4))
+            try:
+                game = drop.campaign.game.name
+            except Exception:
+                game = ""
+            row.add_widget(wrap_label(
+                f"[b]{drop_rewards(drop)}[/b]", markup=True, font_style="Body", role="large"
+            ))
+            row.add_widget(wrap_label(
+                f"{game} \u2022 {drop.campaign.name}", font_style="Body", role="small",
+                theme_text_color="Secondary",
+            ))
+            total = drop.required_minutes
+            current = min(drop.current_minutes, total) if total else 0
+            row.add_widget(MDLinearProgressIndicator(
+                size_hint_y=None, height=dp(6), value=(current / total * 100) if total else 0
+            ))
+            remaining = max(total - current, 0)
+            row.add_widget(wrap_label(
+                f"{current}/{total} min \u2022 {remaining} min left", font_style="Label", role="small",
+                theme_text_color="Secondary",
+            ))
+            self.drops_box.add_widget(row)
 
     def update_progress(self, current: int, total: int):
-        if total > 0:
-            self.progress_bar.value = (current / total) * 100
+        pass  # progress is rendered per drop by update_drops()
+
+
+class CampaignCard(MDCard):
+    """
+    One drop campaign: game cover, name, dates, status, progress, actions;
+    tap to show every drop with its rewards and progress.
+    """
+
+    def __init__(self, campaign, *, paused: bool, expanded: bool, screen, **kwargs):
+        super().__init__(
+            orientation='vertical', padding=dp(12), spacing=dp(8), size_hint_y=None, **kwargs
+        )
+        self.bind(minimum_height=self.setter('height'))
+        self.campaign = campaign
+        self._screen = screen
+
+        top = MDBoxLayout(orientation='horizontal', spacing=dp(12), adaptive_height=True)
+        top.add_widget(image_or_icon(
+            boxart_url(getattr(campaign, "image_url", "")), (dp(66), dp(88)), "gamepad-variant-outline"
+        ))
+        info = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(3))
+        info.add_widget(wrap_label(f"[b]{campaign.name}[/b]", markup=True, font_style="Body", role="large"))
+        info.add_widget(wrap_label(campaign.game.name, font_style="Body", role="small", theme_text_color="Secondary"))
+        badges = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(4))
+        for text, color in self._badges(campaign, paused):
+            badges.add_widget(badge(text, color))
+        badges.add_widget(Widget())
+        info.add_widget(badges)
+        info.add_widget(wrap_label(
+            f"{fmt_dt(campaign.starts_at)} \u2013 {fmt_dt(campaign.ends_at)}",
+            font_style="Label", role="medium", theme_text_color="Secondary",
+        ))
+        top.add_widget(info)
+        self.add_widget(top)
+
+        total = campaign.total_drops
+        claimed = campaign.claimed_drops
+        self.add_widget(MDLinearProgressIndicator(
+            size_hint_y=None, height=dp(6), value=campaign.progress * 100 if total else 0
+        ))
+        self.add_widget(wrap_label(
+            f"{claimed}/{total} drops claimed \u2022 {int(campaign.progress * 100)}% \u2022 "
+            f"{'tap to hide' if expanded else 'tap for drops & rewards'}",
+            font_style="Label", role="small", theme_text_color="Secondary",
+        ))
+
+        actions = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(8))
+        if not campaign.linked and getattr(campaign, "link_url", ""):
+            actions.add_widget(self._button("link-variant", "Link account", self._open_link))
+        if campaign.linked and campaign.active and not campaign.finished:
+            if paused:
+                actions.add_widget(self._button("play", "Resume", lambda *a: screen.set_paused(campaign, False), filled=True))
+            else:
+                actions.add_widget(self._button("pause", "Pause", lambda *a: screen.set_paused(campaign, True)))
+        if actions.children:
+            actions.add_widget(Widget())
+            self.add_widget(actions)
+
+        if expanded:
+            self.add_widget(self._drops_details(campaign))
+
+    @staticmethod
+    def _badges(campaign, paused: bool):
+        if campaign.finished:
+            yield "COMPLETED", _GREY
+        elif campaign.active:
+            yield "ACTIVE NOW", _GREEN
+        elif campaign.upcoming:
+            yield "UPCOMING", _BLUE
+        else:
+            yield "EXPIRED", _GREY
+        if campaign.linked:
+            yield "LINKED", _PURPLE
+        else:
+            yield "NOT LINKED", _ORANGE
+        if paused:
+            yield "PAUSED", _ORANGE
+
+    @staticmethod
+    def _button(icon: str, text: str, callback, filled: bool = False) -> MDButton:
+        btn = MDButton(
+            MDButtonIcon(icon=icon), MDButtonText(text=text),
+            style="filled" if filled else "outlined",
+        )
+        btn.bind(on_release=callback)
+        return btn
+
+    def _open_link(self, *args):
+        import webbrowser
+        webbrowser.open(self.campaign.link_url)
+
+    def _drops_details(self, campaign) -> MDBoxLayout:
+        box = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(10), padding=(0, dp(4)))
+        for drop in sorted(campaign.drops, key=lambda d: (d.required_minutes, d.starts_at)):
+            row = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(10))
+            image_url = drop.benefits[0].image_url if drop.benefits else ""
+            row.add_widget(image_or_icon(image_url, (dp(40), dp(40)), "gift-outline"))
+            col = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(2))
+            col.add_widget(wrap_label(f"[b]{drop_rewards(drop)}[/b]", markup=True, font_style="Body", role="medium"))
+            total = drop.required_minutes
+            current = min(drop.current_minutes, total) if total else 0
+            if drop.is_claimed:
+                state = "Claimed"
+            elif drop.can_claim:
+                state = "Ready to claim"
+            elif not drop.preconditions_met:
+                state = "Locked \u2014 requires a previous drop"
+            else:
+                state = f"{current}/{total} min watched"
+            details = f"{total} min required \u2022 {state}"
+            if (drop.starts_at, drop.ends_at) != (campaign.starts_at, campaign.ends_at):
+                details += f"\n{fmt_dt(drop.starts_at)} \u2013 {fmt_dt(drop.ends_at)}"
+            col.add_widget(wrap_label(details, font_style="Label", role="small", theme_text_color="Secondary"))
+            if total and not drop.is_claimed:
+                col.add_widget(MDLinearProgressIndicator(
+                    size_hint_y=None, height=dp(4), value=current / total * 100
+                ))
+            row.add_widget(col)
+            box.add_widget(row)
+        exclude = self._button(
+            "cancel", f"Never mine {self.campaign.game.name}",
+            lambda *a: self._screen.exclude_game(self.campaign.game.name),
+        )
+        box.add_widget(exclude)
+        return box
+
+    def on_release(self, *args):
+        self._screen.toggle_expanded(self.campaign)
 
 
 class InventoryTabScreen(TabScreen):
-    """Tab 2 — Scrollable list of drop campaigns with status."""
+    """Tab 2 — Drop campaigns with filters, details, per-campaign pause."""
+
+    FILTERS = (
+        ("linked", "Linked", "link-variant"),
+        ("active", "Active now", "play-circle-outline"),
+        ("upcoming", "Upcoming", "calendar-clock"),
+    )
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._inventory: list = []
+        self._expanded: set[str] = set()
+        self._dirty = False
         toolbar = MDTopAppBar()
         toolbar.add_widget(MDTopAppBarTitle(text="Inventory"))
         self.layout.add_widget(toolbar)
+        self.chips = MDBoxLayout(
+            orientation='horizontal', adaptive_height=True, spacing=dp(6),
+            padding=(dp(12), dp(8), dp(12), 0),
+        )
+        self.layout.add_widget(self.chips)
+        self.count_label = MDLabel(
+            text="", adaptive_height=True, padding=(dp(16), dp(4)),
+            font_style="Label", role="small", theme_text_color="Secondary",
+        )
+        self.layout.add_widget(self.count_label)
         scroll = ScrollView()
-        self.list_view = MDList()
+        self.list_view = MDBoxLayout(
+            orientation='vertical', adaptive_height=True, spacing=dp(10),
+            padding=(dp(12), dp(4), dp(12), dp(16)),
+        )
         scroll.add_widget(self.list_view)
         self.layout.add_widget(scroll)
+        Clock.schedule_once(lambda dt: self._build_chips())
 
+    # ---- filters ----
+    def _filters(self) -> set:
+        settings = getattr(self.app, "settings", None)
+        return set(getattr(settings, "inventory_filters", set()) or set()) if settings else set()
+
+    def _build_chips(self):
+        self.chips.clear_widgets()
+        active = self._filters()
+        for key, text, icon in self.FILTERS:
+            btn = MDButton(
+                MDButtonIcon(icon="check" if key in active else icon), MDButtonText(text=text),
+                style="filled" if key in active else "outlined",
+            )
+            btn.bind(on_release=lambda inst, k=key: self._toggle_filter(k))
+            self.chips.add_widget(btn)
+
+    def _toggle_filter(self, key: str):
+        filters = self._filters()
+        filters ^= {key}
+        self.app.settings.inventory_filters = filters
+        self.app.settings.save()
+        self._build_chips()
+        self._render()
+
+    def _matches(self, campaign, filters: set) -> bool:
+        if "linked" in filters and not campaign.linked:
+            return False
+        wanted_status = filters & {"active", "upcoming"}
+        if wanted_status:
+            return ("active" in wanted_status and campaign.active) or (
+                "upcoming" in wanted_status and campaign.upcoming
+            )
+        return True
+
+    # ---- actions (called by CampaignCard) ----
+    def toggle_expanded(self, campaign):
+        self._expanded ^= {campaign.id}
+        self._render()
+
+    def set_paused(self, campaign, paused: bool):
+        self.app.set_campaign_paused(campaign.id, paused)
+        # the setting is written on the miner thread; reflect it immediately here
+        current = set(self.app.settings.paused_campaigns)
+        current = current | {campaign.id} if paused else current - {campaign.id}
+        self.app.settings.paused_campaigns = current
+        self._render()
+
+    def exclude_game(self, game_name: str):
+        self.app.set_excluded_games(set(self.app.settings.exclude) | {game_name})
+        self.app.on_notify("Excluded", f"{game_name} won't be mined (Settings to undo)")
+        self._render()
+
+    # ---- rendering ----
     def on_enter(self, *args):
-        # Android-specific: refresh on enter in case the callback fired before this tab was visible
         logger.debug("InventoryTabScreen.on_enter")
         tc = self.app.twitch_client
         if tc is None:
             return
+        self._build_chips()
         self.update_inventory(list(tc.inventory))
 
     def update_inventory(self, inventory):
         logger.debug("update_inventory: %d campaigns", len(inventory) if inventory else 0)
-        self.list_view.clear_widgets()
-        if not inventory:
-            item = MDListItem()
-            item.add_widget(MDListItemHeadlineText(text="No campaigns available"))
-            self.list_view.add_widget(item)
+        self._inventory = list(inventory or [])
+        # building the cards is costly: only render while this tab is visible
+        if self.manager is not None and self.manager.current != self.name:
+            self._dirty = True
             return
-        for campaign in inventory:
-            item = MDListItem()
-            item.add_widget(MDListItemHeadlineText(text=str(campaign.name)))
-            supporting = f"{campaign.game.name} \u2014 {campaign.status_text}"
-            item.add_widget(MDListItemSupportingText(text=supporting))
-            self.list_view.add_widget(item)
+        self._render()
+
+    def on_pre_enter(self, *args):
+        if self._dirty:
+            self._dirty = False
+            self._render()
+
+    def _render(self):
+        self.list_view.clear_widgets()
+        filters = self._filters()
+        settings = self.app.settings
+        paused = set(getattr(settings, "paused_campaigns", set()) or set())
+        excluded = set(getattr(settings, "exclude", set()) or set())
+        shown = [c for c in self._inventory if self._matches(c, filters)]
+        self.count_label.text = (
+            f"Showing {len(shown)} of {len(self._inventory)} campaigns"
+            + (f" \u2022 {len(excluded)} excluded games" if excluded else "")
+        )
+        if not shown:
+            self.list_view.add_widget(wrap_label(
+                "No campaigns match the selected filters" if self._inventory else "No campaigns available",
+                halign="center", theme_text_color="Secondary",
+            ))
+            return
+        for campaign in shown:
+            self.list_view.add_widget(CampaignCard(
+                campaign, paused=campaign.id in paused,
+                expanded=campaign.id in self._expanded, screen=self,
+            ))
 
 
 class SettingsTabScreen(TabScreen):
@@ -253,6 +581,30 @@ class SettingsTabScreen(TabScreen):
         notif_row.add_widget(self.notif_switch)
         content.add_widget(notif_row)
 
+        # Game exclusion list (settings.exclude): campaigns of these games are never mined
+        content.add_widget(MDLabel(
+            text="Excluded games", font_style="Title", role="small", adaptive_height=True
+        ))
+        content.add_widget(wrap_label(
+            "Drops of these games are never mined. Add from your inventory or type a name.",
+            font_style="Body", role="small", theme_text_color="Secondary",
+        ))
+        self.exclude_box = MDBoxLayout(orientation='vertical', adaptive_height=True, spacing=dp(2))
+        content.add_widget(self.exclude_box)
+        add_row = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(8))
+        self.exclude_field = MDTextField(MDTextFieldHintText(text="Game name"), mode="outlined")
+        add_row.add_widget(self.exclude_field)
+        add_btn = MDIconButton(icon="plus", style="filled", pos_hint={"center_y": .5})
+        add_btn.bind(on_release=lambda *a: self._add_typed_game())
+        add_row.add_widget(add_btn)
+        content.add_widget(add_row)
+        pick_btn = MDButton(
+            MDButtonIcon(icon="format-list-bulleted"), MDButtonText(text="Pick from inventory"),
+            style="outlined",
+        )
+        pick_btn.bind(on_release=lambda *a: self._open_game_picker())
+        content.add_widget(pick_btn)
+
         logout_btn = Button(
             text="Logout",
             size_hint=(1, None), height=dp(52),
@@ -276,6 +628,73 @@ class SettingsTabScreen(TabScreen):
         self.auto_claim_switch.active = getattr(settings, 'auto_claim', True)
         self.notif_switch.active = getattr(settings, 'notifications_enabled', True)
         self._loading = False
+        self._refresh_excluded()
+
+    # ---- game exclusion list ----
+    def _refresh_excluded(self):
+        self.exclude_box.clear_widgets()
+        games = sorted(getattr(self.app.settings, 'exclude', set()) or set(), key=str.lower)
+        if not games:
+            self.exclude_box.add_widget(wrap_label(
+                "No excluded games", font_style="Body", role="medium", theme_text_color="Secondary"
+            ))
+            return
+        for game in games:
+            row = MDBoxLayout(orientation='horizontal', adaptive_height=True, spacing=dp(8))
+            row.add_widget(wrap_label(game, font_style="Body", role="large", pos_hint={"center_y": .5}))
+            remove = MDIconButton(icon="close", pos_hint={"center_y": .5})
+            remove.bind(on_release=lambda inst, g=game: self._set_excluded(
+                set(self.app.settings.exclude) - {g}
+            ))
+            row.add_widget(remove)
+            self.exclude_box.add_widget(row)
+
+    def _set_excluded(self, games):
+        self.app.set_excluded_games(games)
+        self._refresh_excluded()
+
+    def _add_typed_game(self):
+        name = self.exclude_field.text.strip()
+        if not name:
+            return
+        # match the inventory's spelling when possible (exclusion compares exact names)
+        tc = self.app.twitch_client
+        for campaign in (list(tc.inventory) if tc else []):
+            if campaign.game.name.lower() == name.lower():
+                name = campaign.game.name
+                break
+        self.exclude_field.text = ""
+        self._set_excluded(set(self.app.settings.exclude) | {name})
+
+    def _open_game_picker(self):
+        tc = self.app.twitch_client
+        excluded = set(self.app.settings.exclude)
+        games = sorted(
+            {c.game.name for c in (list(tc.inventory) if tc else [])} - excluded, key=str.lower
+        )
+        game_list = MDList()
+        dialog = None
+
+        def pick(game):
+            self._set_excluded(set(self.app.settings.exclude) | {game})
+            dialog.dismiss()
+
+        if not games:
+            game_list.add_widget(wrap_label("No other games in your inventory", theme_text_color="Secondary"))
+        for game in games:
+            item = MDListItem(MDListItemHeadlineText(text=game))
+            item.bind(on_release=lambda inst, g=game: pick(g))
+            game_list.add_widget(item)
+        scroll = ScrollView(size_hint_y=None, height=dp(320))
+        scroll.add_widget(game_list)
+        cancel = MDButton(MDButtonText(text="Cancel"), style="text")
+        dialog = MDDialog(
+            MDDialogHeadlineText(text="Exclude a game"),
+            MDDialogContentContainer(scroll, orientation="vertical"),
+            MDDialogButtonContainer(Widget(), cancel, spacing=dp(8)),
+        )
+        cancel.bind(on_release=lambda *a: dialog.dismiss())
+        dialog.open()
 
     def _on_auto_claim_change(self, instance, value):
         if self._loading:
@@ -312,19 +731,20 @@ class HelpTabScreen(TabScreen):
             halign="center", size_hint_y=None, height=dp(50)
         ))
         help_text = (
-            "1. The app starts the Twitch device code login flow automatically.\n"
-            "   Enter the code shown on your Twitch account page.\n\n"
-            "2. Once logged in, the app searches for channels\n"
-            "   with active Drop campaigns and watches them.\n\n"
-            "3. Enable Auto Claim in Settings to automatically\n"
-            "   collect drops when they complete.\n\n"
-            "4. Use the Inventory tab to track drop progress.\n\n"
-            "5. Tap the icons in the Main tab toolbar to view\n"
-            "   active channels or the event log."
+            "1. Log in: the app shows an activation code; enter it at twitch.tv/activate.\n\n"
+            "2. Link your game accounts on twitch.tv/drops/campaigns. Only campaigns of "
+            "linked accounts are mined.\n\n"
+            "3. Mining starts automatically. Twitch counts watch time on one stream at a "
+            "time, but every campaign that stream is eligible for progresses together: "
+            "the Main tab lists all drops being mined.\n\n"
+            "4. Inventory: filter by Linked / Active now / Upcoming, tap a campaign to see "
+            "its drops, rewards and dates, and Pause or Resume it.\n\n"
+            "5. Settings: exclude games you never want to mine; enable Auto Claim to "
+            "collect drops automatically.\n\n"
+            "6. Toolbar icons on the Main tab open the Channels list and the Logs. "
+            "Tap a log line to copy it, or use the copy icon to copy everything."
         )
-        content.add_widget(MDLabel(
-            text=help_text, size_hint_y=None, adaptive_height=True
-        ))
+        content.add_widget(wrap_label(help_text))
         github_btn = Button(
             text="Open on GitHub",
             size_hint=(1, None), height=dp(52),
@@ -456,11 +876,59 @@ class ChannelsScreen(BaseScreen):
             item.add_widget(MDListItemHeadlineText(text="No channels loaded"))
             self.list_view.add_widget(item)
             return
-        for channel in list(channels.values()):
+        tc = self.app.twitch_client
+        watching = tc.watching_channel.get_with_default(None) if tc else None
+        inventory = list(tc.inventory) if tc else []
+        paused = set(getattr(self.app.settings, "paused_campaigns", set()) or set())
+        items = list(channels.values())
+        items.sort(key=lambda ch: (
+            watching is None or ch.id != watching.id, not ch.online, -(ch.viewers or 0)
+        ))
+        online = sum(1 for ch in items if ch.online)
+        header = MDBoxLayout(orientation='vertical', adaptive_height=True, padding=(dp(16), dp(12)), spacing=dp(4))
+        header.add_widget(wrap_label(
+            f"[b]{online} online \u2022 {len(items)} tracked[/b]", markup=True, font_style="Body", role="large"
+        ))
+        header.add_widget(wrap_label(
+            "Twitch counts watch time on one stream at a time; every drop "
+            "that stream is eligible for progresses together.",
+            font_style="Body", role="small", theme_text_color="Secondary",
+        ))
+        self.list_view.add_widget(header)
+        for channel in items:
+            is_watching = watching is not None and channel.id == watching.id
+            # campaigns (and their next drop) this channel's watch time would progress
+            drops = []
+            for campaign in inventory:
+                if campaign.id in paused:
+                    continue
+                try:
+                    if not campaign.can_earn(channel):
+                        continue
+                except Exception:
+                    continue
+                drop = campaign.first_drop
+                drops.append(drop_rewards(drop) if drop else campaign.name)
             item = MDListItem()
-            item.add_widget(MDListItemHeadlineText(text=channel.display_name))
+            icon = "play-circle" if is_watching else ("circle-medium" if channel.online else "circle-off-outline")
+            item.add_widget(MDListItemLeadingIcon(icon=icon))
+            name = channel.display_name + ("  \u2022  WATCHING" if is_watching else "")
+            item.add_widget(MDListItemHeadlineText(text=name))
             item.add_widget(MDListItemSupportingText(text=channel.status_text))
+            if drops:
+                label = f"{len(drops)} drops: " if len(drops) > 1 else "Drop: "
+                item.add_widget(MDListItemTertiaryText(text=label + ", ".join(drops)))
             self.list_view.add_widget(item)
+
+
+class _CopyableLabel(ButtonBehavior, MDLabel):
+    """Log line: a tap copies its text to the clipboard."""
+
+    def on_release(self):
+        from kivy.core.clipboard import Clipboard
+        from kivy.app import App
+        Clipboard.copy(self.text)
+        App.get_running_app().on_notify("Logs", "Log line copied to the clipboard")
 
 
 class LogsScreen(BaseScreen):
@@ -492,10 +960,9 @@ class LogsScreen(BaseScreen):
     # to add a widget forever (growing memory use and slower layouts).
     MAX_VISIBLE_LOGS = 300
 
-    @staticmethod
-    def _make_log_label(message: str) -> MDLabel:
-        """Multi-line label: long messages (errors, tracebacks) wrap instead of being cut off."""
-        label = MDLabel(
+    def _make_log_label(self, message: str) -> MDLabel:
+        """Multi-line label (errors and tracebacks wrap); tap it to copy the message."""
+        label = _CopyableLabel(
             text=message,
             adaptive_height=True,
             font_style="Body",
@@ -605,6 +1072,9 @@ class AppScreen(Screen):
 
     def update_drop(self, drop):
         self.main_tab.update_drop(drop)
+
+    def update_drops(self, drops):
+        self.main_tab.update_drops(drops)
 
     def update_progress(self, current: int, total: int):
         self.main_tab.update_progress(current, total)

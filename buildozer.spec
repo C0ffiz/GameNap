@@ -6,7 +6,7 @@ package.domain = io.github.c0ffiz
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt
 
-version = 1.0.0
+version = 1.1.0
 # charset_normalizer is listed by name (underscore) on purpose: as a transitive dependency
 # p4a resolves it to an Android wheel that the build host's pip refuses to install.
 # KivyMD is pinned to the commit the app was developed against (KivyMD master moves fast
@@ -45,7 +45,15 @@ p4a.local_recipes = ./recipes
 p4a.branch = master
 
 fullscreen = 0
-android.orientation = portrait
+# buildozer reads "orientation" (the old "android.orientation" key is ignored and the
+# default is landscape, which made the loading screen show up in landscape).
+orientation = portrait
+
+# Loading screen and launcher icon (regenerate with: python tools/make_artwork.py).
+# presplash_color must match the background colour of assets/presplash.png.
+presplash.filename = %(source.dir)s/assets/presplash.png
+android.presplash_color = #1B0A33
+icon.filename = %(source.dir)s/assets/icon.png
 
 source.exclude_dirs = venv,tools,ci,recipes,tests,.tdm-dev,.github,bin
 source.exclude_patterns = venv/*,tests/*,docs/*,README.md,LICENSE,*.pyc,*.pyo,__pycache__/*,*.log,*.zip,*.tar.gz,*.tar.bz2,*.rar,*.7z,*.dmg,*.exe,*.msi,*.deb,*.rpm,*.pkg,*.apk,*.ipa,*.dSYM/*,*.so,*.dylib,*.dll,*.lib,*.a,*.o,*.obj,*.class,*.jar,*.war,*.ear,*.sar,*.par,*.rar,*.tar,*.gz,*.bz2,*.xz,*.lzma,*.lz,*.lzo,*.lz4,*.snappy,*.zst,*.zstd,*.br,*.bz2,*.gz,*.lzma,*.xz,*.z,*.Z,*.zip,*.7z,*.rar,*.tar.gz,*.tar.bz2,*.tar.xz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br,*.tar.bz2,*.tar.gz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br,*.tar.bz2,*.tar.gz,*.tar.lzma,*.tar.lz,*.tar.lz4,*.tar.snappy,*.tar.zst,*.tar.zstd,*.tar.br

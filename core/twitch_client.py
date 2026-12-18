@@ -116,6 +116,7 @@ class TwitchClient:
         self._ssl_ctx: Optional[ssl.SSLContext] = None
         # time of the last drop progress update (PubSub/GQL); see _progress_stalled()
         self._last_progress: float = 0.0
+        self._last_progress_refresh: float = time()  # see refresh_progress()
 
     # ========================================================================
     # CALLBACKS
@@ -162,10 +163,62 @@ class TwitchClient:
         """Update current drop in UI."""
         self.current_drop = drop  # Android-specific: keep current_drop in sync for HomeScreen.on_enter re-sync
         self._callback('on_drop', drop)
+        self.update_active_drops()
 
     def update_inventory(self):
         """Update inventory in UI."""
         self._callback('on_inventory', self.inventory)
+
+    # ---- Multiple drops / per-campaign pause (Android-specific) ----------------
+
+    def is_paused(self, campaign: DropsCampaign) -> bool:
+        """True if the user paused this campaign from the Inventory tab."""
+        return campaign.id in self.settings.paused_campaigns
+
+    def get_active_drops(self, channel: Optional[Channel] = None) -> list[TimedDrop]:
+        """
+        Every drop that progresses while watching `channel` (default: the watched one).
+
+        Twitch credits watch time on one stream at a time per account, but that time
+        counts for every campaign the stream is eligible for, so several drops (e.g.
+        two campaigns of the same game) can progress together.
+        """
+        watching = channel if channel is not None else self.watching_channel.get_with_default(None)
+        if watching is None:
+            return []
+        drops: list[TimedDrop] = []
+        for campaign in self.inventory:
+            if self.is_paused(campaign) or not campaign.can_earn(watching):
+                continue
+            drop = campaign.first_drop
+            if drop is not None:
+                drops.append(drop)
+        drops.sort(key=lambda d: d.remaining_minutes)
+        return drops
+
+    def update_active_drops(self) -> None:
+        """Push the list of drops currently being mined to the UI / notification."""
+        self._callback('on_drops', self.get_active_drops())
+
+    def request_games_update(self) -> None:
+        """
+        Re-evaluate what to mine after a settings change (pause, exclusion list).
+        Must be called on the miner's event loop thread.
+        """
+        if self._running and self.state not in (State.EXIT, State.INVENTORY_FETCH):
+            self.change_state(State.GAMES_UPDATE)
+        self.update_active_drops()
+
+    def set_campaign_paused(self, campaign_id: str, paused: bool) -> None:
+        """Pause/resume mining of a campaign. Must be called on the miner's loop thread."""
+        current = set(self.settings.paused_campaigns)
+        if paused:
+            current.add(campaign_id)
+        else:
+            current.discard(campaign_id)
+        self.settings.paused_campaigns = current
+        self.settings.save()
+        self.request_games_update()
 
     def update_channels(self) -> None:
         """Update channels in UI."""
@@ -719,7 +772,9 @@ class TwitchClient:
         watching = self.watching_channel.get_with_default(channel)
         if watching is None:
             return None
-        available = [c for c in self.inventory if c.can_earn(watching)]
+        available = [
+            c for c in self.inventory if c.can_earn(watching) and not self.is_paused(c)
+        ]
         if not available:
             return None
         priority_mode = self.settings.priority_mode
@@ -894,6 +949,8 @@ class TwitchClient:
         if not channel.online:
             return False
         for campaign in self.inventory:
+            if self.is_paused(campaign):
+                continue
             if campaign.can_earn(channel) and (
                 channel.game is not None
                 and channel.drops_enabled
@@ -920,6 +977,7 @@ class TwitchClient:
         """Set the channel being watched."""
         self.watching_channel.set(channel)
         self.update_channel(channel.display_name)
+        self.update_active_drops()
         if update_status:
             self.print(f"Watching: {channel.name}")
             self.update_status(f"Watching: {channel.name}")
@@ -1063,6 +1121,31 @@ class TwitchClient:
         with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._watching_restart.wait(), timeout=delay)
 
+    async def refresh_progress(self) -> None:
+        """
+        Android-specific: update the minutes of every in-progress drop from the
+        Inventory query. PubSub/CurrentDrop only ever report one drop, while
+        several campaigns can progress at the same time on the watched channel.
+        """
+        response = await self.gql_request(GQL_OPERATIONS["Inventory"])
+        inventory = response["data"]["currentUser"]["inventory"]
+        changed = False
+        for campaign_data in inventory["dropCampaignsInProgress"] or []:
+            for drop_data in campaign_data.get("timeBasedDrops") or []:
+                drop = self._drops.get(drop_data["id"])
+                drop_self = drop_data.get("self") or {}
+                if drop is None or drop.is_claimed or "currentMinutesWatched" not in drop_self:
+                    continue
+                minutes = min(int(drop_self["currentMinutesWatched"]), drop.required_minutes)
+                if minutes != drop.real_current_minutes:
+                    drop.real_current_minutes = minutes
+                    drop.extra_current_minutes = 0
+                    changed = True
+        self._last_progress_refresh = time()
+        if changed:
+            self.update_active_drops()
+            self.update_inventory()
+
     def _progress_stalled(self) -> bool:
         """
         Android-specific replacement for upstream gui.progress.minute_almost_done():
@@ -1138,6 +1221,14 @@ class TwitchClient:
                     else:
                         logger.log(CALL, "No active drop could be determined")
                 self._mark_progress()
+            if time() - self._last_progress_refresh >= 5 * 60:
+                try:
+                    await self.refresh_progress()
+                except (asyncio.CancelledError, LoginException):
+                    raise
+                except Exception as exc:
+                    logger.log(CALL, f"Progress refresh failed: {exc}")
+                    self._last_progress_refresh = time()
             await self._watch_sleep(interval - min(time() - last_sent, interval))
 
     # ========================================================================
@@ -1221,6 +1312,7 @@ class TwitchClient:
                         and (not priority or game.name in priority)  # Android-specific: empty priority = all games
                         and campaign.eligible
                         and campaign.can_earn_within(next_hour)
+                        and not self.is_paused(campaign)  # Android-specific: Inventory pause
                     ):
                         self.wanted_games.append(game)
                 full_cleanup = True
@@ -1270,6 +1362,7 @@ class TwitchClient:
                     if (
                         campaign.game in self.wanted_games
                         and campaign.can_earn_within(next_hour)
+                        and not self.is_paused(campaign)
                     ):
                         if campaign.allowed_channels:
                             acl_channels.update(campaign.allowed_channels)
