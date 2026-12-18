@@ -1,6 +1,7 @@
 """Websocket client for Twitch PubSub"""
 from __future__ import annotations
 
+import ssl
 import json
 import asyncio
 import logging
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
     from core.constants import JsonType, WebsocketTopic
 
 WSMsgType = aiohttp.WSMsgType
+# Connection-level failures (resets, TLS errors like "[SSL: APPLICATION_DATA_AFTER_CLOSE_NOTIFY]")
+# that should trigger a reconnect instead of propagating out of the websocket task.
+_CONNECTION_ERRORS = (aiohttp.ClientConnectionError, ssl.SSLError, ConnectionError)
 logger = logging.getLogger("TwitchDrops")
 ws_logger = logging.getLogger("TwitchDrops.websocket")
 
@@ -105,7 +109,7 @@ class Websocket:
                 async with session.ws_connect(ws_url, proxy=proxy) as websocket:
                     yield websocket
                     backoff.reset()
-            except (asyncio.TimeoutError, aiohttp.ClientResponseError, aiohttp.ClientConnectionError):
+            except (asyncio.TimeoutError, aiohttp.ClientResponseError, *_CONNECTION_ERRORS):
                 ws_logger.info(f"Websocket[{self._idx}] connection problem (sleep: {round(delay)}s)")
                 await asyncio.sleep(delay)
             except RuntimeError:
@@ -199,7 +203,11 @@ class Websocket:
         ws = self._ws.get_with_default(None)
         assert ws is not None
         while True:
-            raw_message: aiohttp.WSMessage = await ws.receive(timeout=timeout)
+            try:
+                raw_message: aiohttp.WSMessage = await ws.receive(timeout=timeout)
+            except _CONNECTION_ERRORS:
+                # upstream d7446a7/c5e6286: a reset must not crash the app, just reconnect
+                raise WebsocketClosed(received=False)
             ws_logger.debug(f"Websocket[{self._idx}] received: {raw_message}")
             if raw_message.type is WSMsgType.TEXT:
                 messages.append(json.loads(raw_message.data))
@@ -263,7 +271,10 @@ class Websocket:
         assert ws is not None
         if message["type"] != "PING":
             message["nonce"] = create_nonce(CHARS_ASCII, 30)
-        await ws.send_json(message, dumps=json_minify)
+        try:
+            await ws.send_json(message, dumps=json_minify)
+        except _CONNECTION_ERRORS:
+            raise WebsocketClosed(received=False)
         ws_logger.debug(f"Websocket[{self._idx}] sent: {message}")
 
 

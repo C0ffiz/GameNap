@@ -201,7 +201,7 @@ class InventoryTabScreen(TabScreen):
         tc = self.app.twitch_client
         if tc is None:
             return
-        self.update_inventory(tc.inventory)
+        self.update_inventory(list(tc.inventory))
 
     def update_inventory(self, inventory):
         logger.debug("update_inventory: %d campaigns", len(inventory) if inventory else 0)
@@ -444,7 +444,7 @@ class ChannelsScreen(BaseScreen):
     def on_enter(self, *args):
         # Android-specific: rebuild on enter in case user opens screen before push callback fires
         logger.debug("ChannelsScreen.on_enter")
-        channels = self.app.twitch_client.channels if self.app.twitch_client else {}
+        channels = dict(self.app.twitch_client.channels) if self.app.twitch_client else {}
         self.update_channels(channels)
 
     def update_channels(self, channels):
@@ -456,7 +456,7 @@ class ChannelsScreen(BaseScreen):
             item.add_widget(MDListItemHeadlineText(text="No channels loaded"))
             self.list_view.add_widget(item)
             return
-        for channel in channels.values():
+        for channel in list(channels.values()):
             item = MDListItem()
             item.add_widget(MDListItemHeadlineText(text=channel.display_name))
             item.add_widget(MDListItemSupportingText(text=channel.status_text))
@@ -474,6 +474,9 @@ class LogsScreen(BaseScreen):
         leading.add_widget(back_btn)
         toolbar.add_widget(leading)
         trailing = MDTopAppBarTrailingButtonContainer()
+        copy_btn = MDActionTopAppBarButton(icon="content-copy")
+        copy_btn.bind(on_release=self.copy_logs)
+        trailing.add_widget(copy_btn)
         clear_btn = MDActionTopAppBarButton(icon="delete")
         clear_btn.bind(on_release=self.clear_logs)
         trailing.add_widget(clear_btn)
@@ -485,14 +488,36 @@ class LogsScreen(BaseScreen):
         scroll.add_widget(self.list_view)
         self.layout.add_widget(scroll)
 
+    # Keep the widget count bounded: the miner runs for days and every message used
+    # to add a widget forever (growing memory use and slower layouts).
+    MAX_VISIBLE_LOGS = 300
+
+    @staticmethod
+    def _make_log_label(message: str) -> MDLabel:
+        """Multi-line label: long messages (errors, tracebacks) wrap instead of being cut off."""
+        label = MDLabel(
+            text=message,
+            adaptive_height=True,
+            font_style="Body",
+            role="small",
+            padding=(dp(12), dp(4)),
+        )
+        label.bind(width=lambda inst, width: setattr(inst, "text_size", (width, None)))
+        return label
+
+    def _trim(self) -> None:
+        extra = len(self.list_view.children) - self.MAX_VISIBLE_LOGS
+        if extra > 0:
+            # children[-1] is the oldest widget in Kivy
+            for widget in list(self.list_view.children[-extra:]):
+                self.list_view.remove_widget(widget)
+
     def on_enter(self, *args):
         # Android-specific: pre-populate from buffered logs if screen is opened for the first time
         logger.debug("LogsScreen.on_enter: %d buffered messages", len(self.app.logs))
         if not self.list_view.children:
-            for msg in self.app.logs:
-                item = MDListItem()
-                item.add_widget(MDListItemHeadlineText(text=msg))
-                self.list_view.add_widget(item)
+            for msg in list(self.app.logs)[-self.MAX_VISIBLE_LOGS:]:
+                self.list_view.add_widget(self._make_log_label(msg))
             if self.list_view.children:
                 # children[0] is the last-added widget in Kivy — scroll to newest entry
                 Clock.schedule_once(
@@ -500,11 +525,18 @@ class LogsScreen(BaseScreen):
                 )
 
     def add_log(self, message):
-        item = MDListItem()
-        item.add_widget(MDListItemHeadlineText(text=message))
+        item = self._make_log_label(message)
         self.list_view.add_widget(item)
+        self._trim()
         # Android-specific: scroll to newest entry after layout pass
-        Clock.schedule_once(lambda dt, i=item: self.scroll_view.scroll_to(i))
+        Clock.schedule_once(lambda dt, i=item: self.scroll_view.scroll_to(i) if i.parent else None)
+
+    def copy_logs(self, *args):
+        """Copy every buffered message to the clipboard, so full errors can be shared."""
+        from kivy.core.clipboard import Clipboard
+        text = "\n".join(self.app.logs)
+        Clipboard.copy(text)
+        self.app.on_notify("Logs", f"{len(self.app.logs)} lines copied to the clipboard")
 
     def clear_logs(self, *args):
         self.list_view.clear_widgets()

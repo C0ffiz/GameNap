@@ -70,7 +70,7 @@ class ForegroundServiceManager:
         self._nm = None                # android.app.NotificationManager
         self._pending_intent = None    # PendingIntent → re-open the app
         self._wake_lock = None         # PowerManager.WakeLock (PARTIAL)
-        self._service = None           # android.AndroidService handle
+        self._service = None           # p4a-generated service Java class, while running
         self._initialized: bool = False
 
         # Current notification state
@@ -219,32 +219,36 @@ class ForegroundServiceManager:
 
     # ── Android service lifecycle ─────────────────────────────────────────────
 
+    # buildozer.spec: services = TDMService:service/main.py:foreground:foregroundServiceType=dataSync
+    # p4a generates the Java class "<package>.Service" + name.capitalize() for it.
+    _SERVICE_CLASS_SUFFIX = "ServiceTdmservice"
+
+    def _service_class(self):
+        from jnius import autoclass  # type: ignore[import]
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        activity = PythonActivity.mActivity
+        cls = autoclass(f"{activity.getPackageName()}.{self._SERVICE_CLASS_SUFFIX}")
+        return cls, activity
+
     def _start_android_service(self) -> None:
         """
-        Start service/main.py as an Android Foreground Service.
+        Start service/main.py as an Android foreground service.
 
-        The CI build applies two prerequisite patches automatically:
-          • AndroidManifest.tmpl.xml — android:foregroundServiceType="dataSync"
-          • PythonService.java        — 3-arg startForeground() on API 29+
-        Both are in ci/patch_p4a_android14.py which runs before every buildozer
-        invocation in the GitHub Actions workflow.
-
-        Having a real OS-level foreground service raises the process to
-        IMPORTANCE_FOREGROUND in Android's OOM killer priority list, which
-        means Android will not kill the process even under memory pressure —
-        essential for weeks-long background mining.
+        Uses the *named* p4a service declared in buildozer.spec, whose manifest
+        entry carries android:foregroundServiceType="dataSync". The generic
+        org.kivy.android.PythonService (started by android.AndroidService) has
+        no type in the manifest, and on Android 14+ its startForeground() call
+        throws MissingForegroundServiceTypeException, crashing the app right
+        after mining starts.
         """
         if not _IS_ANDROID:
             return
         if self._service is not None:
             return  # already running
         try:
-            from android import AndroidService  # type: ignore[import]  # p4a built-in
-            self._service = AndroidService(
-                "TwitchDropsMiner",
-                "Mining drops in background",
-            )
-            self._service.start("none")
+            service_cls, activity = self._service_class()
+            service_cls.start(activity, "")
+            self._service = service_cls
             logger.info("[FG] Android background service started")
         except Exception as exc:
             logger.warning("[FG] _start_android_service failed: %s", exc)
@@ -254,13 +258,12 @@ class ForegroundServiceManager:
         """Stop the Android Service."""
         if self._service is not None:
             try:
-                self._service.stop()
+                _, activity = self._service_class()
+                self._service.stop(activity)
                 logger.info("[FG] Android background service stopped")
             except Exception as exc:
                 logger.warning("[FG] _stop_android_service failed: %s", exc)
             self._service = None
-
-    # ── Notification ─────────────────────────────────────────────────────────
 
     def _build_notification(self, title: str, text: str):
         """Return a new android.app.Notification or None on failure."""

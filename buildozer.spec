@@ -7,14 +7,18 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt
 
 version = 1.0.0
-requirements = python3,kivy==2.3.0,https://github.com/kivymd/KivyMD/archive/master.zip,materialyoucolor,asynckivy,asyncgui,pillow,pyjnius,certifi,android,plyer,aiohttp,yarl,aiosignal,frozenlist,multidict,attrs,propcache,idna,aiohappyeyeballs,typing-extensions,async-timeout,charset-normalizer==2.1.1
+# KivyMD is pinned to the commit the app was developed against (KivyMD master moves fast
+# and breaks APIs; it got ~500 commits between March and December 2026).
+requirements = python3,kivy==2.3.0,https://github.com/kivymd/KivyMD/archive/d668d8b2b3d9eb54517892f613ffe34d9914517a.zip,materialyoucolor,asynckivy,asyncgui,pillow,pyjnius,certifi,android,plyer,aiohttp,yarl,aiosignal,frozenlist,multidict,attrs,propcache,idna,aiohappyeyeballs,typing-extensions,async-timeout,charset-normalizer==2.1.1
 
 android.permissions = INTERNET,ACCESS_NETWORK_STATE,FOREGROUND_SERVICE,FOREGROUND_SERVICE_DATA_SYNC,POST_NOTIFICATIONS,WAKE_LOCK,RECEIVE_BOOT_COMPLETED,REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 
 # Background foreground service: keeps mining alive when app is backgrounded.
 # service/main.py sets up startForeground() and the persistent status notification.
-# :foreground makes p4a add android:foregroundServiceType="dataSync" to the manifest.
-services = TDMService:service/main.py:foreground
+# foregroundServiceType=dataSync makes p4a declare the type on this service's manifest
+# entry (required on Android 14+, otherwise startForeground() throws
+# MissingForegroundServiceTypeException). Started by core/foreground_service.py.
+services = TDMService:service/main.py:foreground:foregroundServiceType=dataSync
 
 android.api = 34
 android.minapi = 24
@@ -22,8 +26,18 @@ android.ndk = 25b
 android.ndk_api = 24
 android.archs = arm64-v8a
 
-# android.sdk_path and android.ndk_path intentionally omitted — CI sets ANDROID_HOME env var
-# p4a is pinned via pip install in the workflow; branch=master is the fallback
+# SDK/NDK/p4a locations: left empty here (= buildozer downloads its own) and filled in
+# by tools/build_apk.sh and the CI through buildozer's APP_<KEY> env overrides, e.g.
+# APP_ANDROID_SDK_PATH. buildozer only applies an override to a key present in this file.
+android.sdk_path =
+android.ndk_path =
+p4a.source_dir =
+# The local build and CI pre-install the SDK and set APP_ANDROID_SKIP_UPDATE=True:
+# buildozer's auto-update picks the newest build-tools even when it is an
+# unreleased "rc" (e.g. 38.0.0rc2), which sdkmanager then fails to install.
+android.skip_update = False
+android.accept_sdk_license = True
+# Fallback when p4a.source_dir is empty; tools/ and CI use a patched clone of tag v2026.05.09
 p4a.branch = master
 
 fullscreen = 0

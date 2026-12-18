@@ -1,6 +1,7 @@
 """Constants for TwitchDropsMiner Android"""
 from __future__ import annotations
 
+import os
 import random
 import logging
 from copy import deepcopy
@@ -72,7 +73,7 @@ DEFAULT_LANG = "English"
 PING_INTERVAL = timedelta(minutes=3)    # upstream value (was 4 min — corrected)
 PING_TIMEOUT = timedelta(seconds=10)
 ONLINE_DELAY = timedelta(seconds=120)
-WATCH_INTERVAL = timedelta(seconds=59)  # upstream value: matches Twitch's 1-min drop window (was 20s)
+WATCH_INTERVAL = timedelta(seconds=20)  # upstream value since the playlist-HEAD watch method (Oct 2026)
 
 # ---------------------------------------------------------------------------
 # Endpoints
@@ -126,8 +127,13 @@ def get_app_paths() -> dict[str, Path]:  # Android-specific
             raise RuntimeError("Kivy App not initialized — call get_app_paths() after on_start")
         base = Path(app.user_data_dir)
     except (ImportError, RuntimeError):
-        import tempfile
-        base = Path(tempfile.gettempdir()) / "twitchdropsminer"
+        # Desktop / headless dev runs (tools/headless.py): TDM_DATA_DIR overrides the location
+        env_dir = os.environ.get("TDM_DATA_DIR")
+        if env_dir:
+            base = Path(env_dir)
+        else:
+            import tempfile
+            base = Path(tempfile.gettempdir()) / "twitchdropsminer"
     return {
         "data_dir": base,
         "log":      base / "twitch_drops.log",
@@ -207,31 +213,31 @@ class ClientType:
         [
             (
                 "Dalvik/2.1.0 (Linux; U; Android 16; SM-S911B Build/TP1A.220624.014) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; U; Android 16; SM-S938B Build/BP2A.250605.031) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; Android 16; SM-X716N Build/UP1A.231005.007) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; U; Android 15; SM-G990B Build/AP3A.240905.015.A2) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; U; Android 15; SM-G970F Build/AP3A.241105.008) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; U; Android 15; SM-A566E Build/AP3A.240905.015.A2) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
             (
                 "Dalvik/2.1.0 (Linux; U; Android 14; SM-X306B Build/UP1A.231005.007) "
-                "tv.twitch.android.app/25.3.0/2503006"
+                "tv.twitch.android.app/31.8.0/3108006"
             ),
         ],
     )
@@ -240,15 +246,19 @@ class ClientType:
         "ue6666qo983tsx6so1t0vnawi233wa",
         (
             "Mozilla/5.0 (Linux; Android 7.1; Smart Box C1) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
         ),
     )
 
 
-# Android-specific: use WEB client type so user OAuth tokens (from twitchtokengenerator.com)
-# are accepted by Twitch GQL. ANDROID_APP client ID is an official Twitch app and rejects
-# third-party user tokens with 401. WEB client ID matches the upstream TwitchDropsMiner.
-DEFAULT_CLIENT_TYPE: ClientInfo = ClientType.ANDROID_APP  # Device code OAuth; matches upstream; no Client-Integrity required
+# Client used for login (OAuth device code flow) and every GQL request.
+# Twitch's /oauth2/device endpoint now answers the ANDROID_APP client ID with
+# {"status": 400, "message": "invalid client"} (since ~Oct 2026), so new logins
+# with it are impossible. SMARTBOX still supports the device code flow and works
+# with GQL without a Client-Integrity token (same switch as the Kaysharp42 fork).
+# Tokens are bound to the client ID that issued them: changing this forces a
+# one-time re-login (login() detects the client_id mismatch).
+DEFAULT_CLIENT_TYPE: ClientInfo = ClientType.SMARTBOX
 
 # Backward-compatible shims — kept so existing code importing CLIENT_ID / USER_AGENT
 # directly continues to work until it is updated to use DEFAULT_CLIENT_TYPE.
@@ -352,7 +362,7 @@ GQL_OPERATIONS: dict[str, GQLOperation] = {
     # returns all in-progress campaigns
     "Inventory": GQLOperation(
         "Inventory",
-        "d86775d0ef16a63a33ad52e80eaff963b2d5b72fada7c991504a57496e1d8e4b",
+        "8337eb8541b314040b0edde0c09c5c7a2783ba1960aa9edfbf3bac16d0fec404",
         variables={
             "fetchRewardCampaigns": False,
         },
@@ -369,7 +379,7 @@ GQL_OPERATIONS: dict[str, GQLOperation] = {
     # returns all available campaigns
     "Campaigns": GQLOperation(
         "ViewerDropsDashboard",
-        "5a4da2ab3d5b47c9f9ce864e727b2cb346af1e3ea8b897fe8f704a97ff017619",
+        "c16bb890cc8ce7647a96ee69cd313d423a378a3dedadf630a1017cde18975feb",
         variables={
             "fetchRewardCampaigns": False,
         },
@@ -407,7 +417,7 @@ GQL_OPERATIONS: dict[str, GQLOperation] = {
     # returns live channels for a particular game
     "GameDirectory": GQLOperation(
         "DirectoryPage_Game",
-        "76cb069d835b8a02914c08dc42c421d0dafda8af5b113a3f19141824b901402f",
+        "86bcceb4e8b1a51256ff8eed8bd8aae4acacf80d737efe904f84f3aeadf8cafd",
         variables={
             "limit": 30,  # limit of channels returned
             "slug": ...,  # game slug

@@ -63,6 +63,21 @@ class TwitchDropsMinerApp(MDApp):
 
         self.loop.set_exception_handler(_asyncio_excepthook)
 
+        # Mirror engine warnings/errors (with tracebacks) on the Logs screen, so problems
+        # like connection retries are visible without adb logcat.
+        app = self
+
+        class _LogsScreenHandler(logging.Handler):
+            def emit(self, record):
+                try:
+                    app._append_log(self.format(record))
+                except Exception:
+                    pass
+
+        handler = _LogsScreenHandler(level=logging.WARNING)
+        handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s: %(message)s', '%H:%M:%S'))
+        logging.getLogger("TwitchDrops").addHandler(handler)
+
     def build(self):
         logger.debug("build() start")
         self.settings = Settings()  # Android-specific: deferred — App must be running for get_app_paths()
@@ -85,6 +100,7 @@ class TwitchDropsMinerApp(MDApp):
             'on_inventory': self.on_inventory,
             'on_channels': self.on_channels,
             'on_notify': self.on_notify,
+            'on_login_required': self.on_login_required,  # saved token rejected while mining
         }
         self.twitch_client = TwitchClient(self.settings, callbacks)
         logger.debug("TwitchClient created")
@@ -162,13 +178,18 @@ class TwitchDropsMinerApp(MDApp):
 
     # --- Mining state callbacks ---
 
-    def on_print(self, message):
-        logger.info(message)
+    def _append_log(self, message):
+        """Buffer a message and show it on the Logs screen (thread-safe)."""
         self.logs.append(message)
         if len(self.logs) > 500:
             self.logs.pop(0)
         # Android-specific: always buffer — LogsScreen shows all messages whenever entered
-        self._update_ui(self.screen_manager.get_screen('logs').add_log, message)
+        if self.screen_manager is not None:
+            self._update_ui(self.screen_manager.get_screen('logs').add_log, message)
+
+    def on_print(self, message):
+        logger.info(message)
+        self._append_log(message)
         # Surface device-login connection errors on the LoginScreen so the user
         # can see why the activation code hasn't appeared yet.
         if 'Device login error' in message:
@@ -209,12 +230,27 @@ class TwitchDropsMinerApp(MDApp):
 
     def on_inventory(self, inventory):
         logger.debug("on_inventory: %d campaigns", len(inventory) if inventory else 0)
-        self._update_ui(self.screen_manager.get_screen('app').update_inventory, inventory)
+        # Snapshot: the mining thread keeps mutating the live list while the UI renders it
+        snapshot = list(inventory) if inventory else []
+        self._update_ui(self.screen_manager.get_screen('app').update_inventory, snapshot)
 
     def on_channels(self, channels):
         logger.debug("on_channels: %d channels", len(channels) if channels else 0)
-        # Android-specific: push channel list to ChannelsScreen on main thread when fetch completes
-        self._update_ui(self.screen_manager.get_screen('channels').update_channels, channels)
+        # Snapshot taken on the mining thread: iterating the live dict on the UI thread
+        # while the miner adds/removes channels raises "RuntimeError: dictionary changed
+        # size during iteration", which kills the Kivy main loop (= app crash).
+        snapshot = dict(channels) if channels else {}
+        self._update_ui(self.screen_manager.get_screen('channels').update_channels, snapshot)
+
+    def on_login_required(self):
+        """The saved token was rejected while mining: go back to the device login screen."""
+        logger.warning("on_login_required: token rejected — back to login")
+        def _relogin(dt):
+            self.fg_service.stop_mining()
+            self.settings.oauth_token = ""
+            self.settings.save()
+            self._switch_to_login()
+        Clock.schedule_once(_relogin)
 
     def on_notify(self, title, message):
         logger.debug("on_notify: title=%r msg=%r", title, message)

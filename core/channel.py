@@ -385,38 +385,60 @@ class Channel:
         if needs_display:
             self.display()
 
-    async def _send_watch(self) -> bool:
+    async def send_watch(self) -> bool:
+        """
+        Simulate watching the stream: fetch the current media playlist and send a
+        HEAD request for every segment listed in it (no video data is downloaded).
+        Mirrors upstream "Change the mining method to playlist HEAD requests" (Oct 2026).
+        Meant to be called every ~20 seconds (WATCH_INTERVAL).
+        """
         if self._stream is None:
             return False
         stream_url = await self._stream.get_stream_url()
         if stream_url is None:
             return False
+        # The CDN forcibly disconnects shortly after serving the list, so close the
+        # connection ourselves instead of leaving a dead keep-alive in the pool
+        # (a reused dead TLS connection is what produces "[SSL: ...]" errors).
         async with self._twitch.request(
             "GET", stream_url, headers={"Connection": "close"}
         ) as chunks_response:
             if chunks_response.status >= 400:
+                # if the stream goes OFFLINE, trying to get a list of chunks returns a 404
+                # the cached playlist URL can also expire: drop it so it's fetched again
+                self._stream._stream_url = None
                 return False
             available_chunks: str = await chunks_response.text()
+        # the response may contain some invalid JSON with duplicate double quotes
+        # in the value strings: get rid of them by removing the "url" key entirely
         available_chunks = re.sub(r'"url": ?".+}",', '', available_chunks)
         try:
             available_json: JsonType = json.loads(available_chunks)
         except json.JSONDecodeError:
-            pass
+            pass  # No JSON: this is the expected path
         else:
             if isinstance(available_json, list):
                 available_json = available_json[0]
             if "error" in available_json:
                 logger.error(f"Send watch error: \"{available_json['error']}\"")
             return False
-        chunks_list: list[str] = available_chunks.strip().split("\n")
-        selected_chunk: str = chunks_list[-1]
-        if selected_chunk == "#EXT-X-ENDLIST":
-            selected_chunk = chunks_list[-2]
-        stream_chunk_url: URLType = URLType(selected_chunk)
-        async with self._twitch.request("HEAD", stream_chunk_url) as head_response:
-            return head_response.status == 200
+        # the list contains ~15 chunks of the stream at ~2s intervals
+        chunks_list: list[URLType] = [
+            URLType(chunk)
+            for chunk in available_chunks.strip().split("\n")
+            if chunk.startswith("http")
+        ]
+        if not chunks_list:
+            return False
+        for stream_chunk_url in chunks_list:
+            # sending a HEAD request is enough to advance the drops
+            async with self._twitch.request("HEAD", stream_chunk_url) as head_response:
+                if head_response.status != 200:
+                    return False
+        return True
 
-    async def send_watch(self) -> bool:
+    async def _send_watch_spade(self) -> bool:
+        """Previous watch method (Spade "minute-watched" event). Currently unused, kept as fallback."""
         if self._stream is None:
             return False
         if self._spade_url is None:

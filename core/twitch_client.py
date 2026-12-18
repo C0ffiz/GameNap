@@ -17,7 +17,7 @@ from core.constants import (
     State, PriorityMode, WATCH_INTERVAL, WebsocketTopic, MAX_CHANNELS,
 )
 from core.exceptions import (
-    MinerException, LoginException, GQLException,
+    MinerException, LoginException, GQLException, RequestException,
 )
 from core.utils import (
     timestamp, Game, AwaitableValue,
@@ -34,6 +34,18 @@ from core.inventory import DropsCampaign, TimedDrop
 from core.channel import Channel
 
 logger = logging.getLogger("TwitchDrops")
+
+# Network errors worth retrying. aiohttp wraps most socket/TLS problems in
+# ClientConnectionError (incl. ClientOSError "[Errno 1] [SSL: ...]" and
+# ServerDisconnectedError); raw ssl.SSLError / ConnectionError can still leak
+# out of the transport on some Python/aiohttp combinations, so list them too.
+_RETRYABLE_ERRORS = (
+    aiohttp.ClientConnectionError,
+    aiohttp.ClientPayloadError,
+    asyncio.TimeoutError,
+    ssl.SSLError,
+    ConnectionError,
+)
 
 
 class _NotificationsShim:
@@ -101,6 +113,9 @@ class TwitchClient:
         # Mirrors upstream _AuthState.device_id / session_id which Twitch checks for integrity.
         self._device_id: str = create_nonce(CHARS_HEX_LOWER, 32)
         self._session_id: str = create_nonce(CHARS_HEX_LOWER, 16)
+        self._ssl_ctx: Optional[ssl.SSLContext] = None
+        # time of the last drop progress update (PubSub/GQL); see _progress_stalled()
+        self._last_progress: float = 0.0
 
     # ========================================================================
     # CALLBACKS
@@ -170,8 +185,24 @@ class TwitchClient:
             return token[len('oauth:'):]
         return token
 
+    def _ssl_context(self) -> ssl.SSLContext:
+        """
+        Android-specific: p4a's OpenSSL doesn't use the Android system CA store,
+        so certifi's bundle is supplied explicitly for every HTTPS/WSS connection.
+        Built once and shared by every session (main, websocket and login).
+        """
+        if self._ssl_ctx is None:
+            self._ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        return self._ssl_ctx
+
+    def _client_timeout(self) -> aiohttp.ClientTimeout:
+        """Request timeouts, scaled by settings.connection_quality (mirrors upstream)."""
+        quality = self.settings.connection_quality or 1
+        quality = min(max(int(quality), 1), 6)
+        return aiohttp.ClientTimeout(sock_connect=5 * quality, total=10 * quality)
+
     async def get_session(self) -> aiohttp.ClientSession:
-        """Get or create aiohttp session."""
+        """Get or create the aiohttp session."""
         if self._session is None or self._session.closed:
             headers = {
                 'Accept': '*/*',
@@ -186,12 +217,10 @@ class TwitchClient:
             }
             if self.settings.oauth_token:
                 headers['Authorization'] = f'OAuth {self._clean_token(self.settings.oauth_token)}'
-
-            # Android-specific: p4a's OpenSSL doesn't use the Android system CA store;
-            # supply certifi's bundle explicitly so all HTTPS/WSS connections succeed.
-            _ssl_ctx = ssl.create_default_context(cafile=certifi.where())
-            _connector = aiohttp.TCPConnector(ssl=_ssl_ctx)
-            self._session = aiohttp.ClientSession(connector=_connector, headers=headers)
+            connector = aiohttp.TCPConnector(ssl=self._ssl_context(), limit=50)
+            self._session = aiohttp.ClientSession(
+                connector=connector, headers=headers, timeout=self._client_timeout()
+            )
         return self._session
 
     async def close_session(self):
@@ -203,12 +232,57 @@ class TwitchClient:
     @asynccontextmanager
     async def request(self, method: str, url, **kwargs):
         """
-        Async context manager for HTTP requests.
-        Android-specific: wraps aiohttp session so Channel can call self._twitch.request(...)
+        Async context manager for HTTP requests, with automatic retries.
+
+        Mirrors upstream Twitch.request(): connection problems (resets, timeouts,
+        TLS errors such as "[SSL: APPLICATION_DATA_AFTER_CLOSE_NOTIFY]", truncated
+        payloads) and 5xx answers are retried with exponential back-off instead of
+        crashing the mining loop. The body is pre-read so that the caller can use
+        the response safely after the connection is released.
         """
-        session = await self.get_session()
-        async with session.request(method, url, **kwargs) as response:
+        method = method.upper()
+        if self.settings.proxy and "proxy" not in kwargs:
+            kwargs["proxy"] = self.settings.proxy
+        backoff = ExponentialBackoff(maximum=3 * 60)
+        response: Optional[aiohttp.ClientResponse] = None
+        for delay in backoff:
+            try:
+                session = await self.get_session()
+                response = await session.request(method, url, **kwargs)
+                logger.debug(f"Response: {response.status}: {method} {url}")
+                if response.status < 500:
+                    # pre-read the response to avoid getting errors outside of the context manager
+                    await response.read()
+                    break
+                logger.warning(
+                    f"{method} {url} answered HTTP {response.status}, retrying in {round(delay)}s"
+                )
+            except aiohttp.ClientConnectorCertificateError:
+                # certificate validation failures are not transient: don't retry
+                raise
+            except _RETRYABLE_ERRORS as exc:
+                # connection problems, retry. Quick retries are only logged at debug level.
+                level = logging.WARNING if backoff.steps > 1 else logging.DEBUG
+                logger.log(
+                    level, f"Connection problem ({type(exc).__name__}: {exc}) for "
+                    f"{method} {url}, retrying in {round(delay)}s"
+                )
+            except BaseException:
+                if response is not None:
+                    response.release()
+                raise
+            if response is not None:
+                response.release()
+                response = None
+            if self._stop_event.is_set():
+                raise RequestException("Request aborted: the miner is stopping")
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+        assert response is not None
+        try:
             yield response
+        finally:
+            response.release()
 
     # ========================================================================
     # GQL REQUESTS
@@ -218,12 +292,14 @@ class TwitchClient:
         self, ops: "GQLOperation | list[GQLOperation]"
     ) -> "JsonType | list[JsonType]":
         """
-        Make a GQL request with exponential backoff retry.
-        # Android-specific: uses _gql_limiter; no GUI wait; retries network errors
+        Make a GQL request; mirrors upstream Twitch.gql_request() error handling.
+        # Android-specific: uses _gql_limiter; no GUI wait
         """
         backoff = ExponentialBackoff(maximum=60)
+        # retry the request a single time, if a specific set of errors is encountered
         single_retry: bool = True
-        max_retries: int = 5  # Android-specific: cap forced retries to avoid infinite loop
+        # Android-specific: cap retries of transient GQL errors (upstream retries forever)
+        max_retries: int = 8
         retry_count: int = 0
         # Android-specific: normalize GQLOperation (dict subclass) to plain dict/list
         # so aiohttp's JSON encoder always receives a standard serializable type
@@ -239,19 +315,23 @@ class TwitchClient:
         }
         for delay in backoff:
             async with self._gql_limiter:
-                session = await self.get_session()
                 logger.debug(f"GQL request payload: {payload}")
-                async with session.post(GQL_URL, json=payload, headers=gql_headers) as response:
+                async with self.request("POST", GQL_URL, json=payload, headers=gql_headers) as response:
                     if response.status == 401:
                         raise LoginException("Authentication failed")
-                    response_json = await response.json()
-            if isinstance(response_json, list):
-                response_list = response_json
-            else:
-                response_list = [response_json]
-            force_retry: bool = False
-            for item in response_list:
-                if "errors" in item:
+                    try:
+                        response_json = await response.json()
+                    except (aiohttp.ContentTypeError, ValueError) as exc:
+                        # HTML error page or garbage instead of JSON: treat as transient
+                        logger.warning(f"GQL answered non-JSON (HTTP {response.status}): {exc}")
+                        response_json = None
+            logger.debug(f"GQL response: {response_json}")
+            force_retry: bool = response_json is None
+            if response_json is not None:
+                response_list = response_json if isinstance(response_json, list) else [response_json]
+                for item in response_list:
+                    if "errors" not in item:
+                        continue
                     for error_dict in item["errors"]:
                         msg = error_dict.get("message", "")
                         if single_retry and msg in ("service error", "PersistedQueryNotFound"):
@@ -259,19 +339,42 @@ class TwitchClient:
                                 f"Retrying a {msg} for "
                                 f"{item.get('extensions', {}).get('operationName', '?')}"
                             )
+                            single_retry = False
+                            # overwrite the delay if too short
+                            delay = max(delay, 5)
                             force_retry = True
                             break
-                        raise GQLException(msg)
+                        elif msg == "server error" and item.get("data") is not None:
+                            # nullify the key the error path points to
+                            data_dict = item["data"]
+                            path: list = error_dict.get("path", [])
+                            with suppress(KeyError, IndexError, TypeError):
+                                for key in path[:-1]:
+                                    data_dict = data_dict[key]
+                                data_dict[path[-1]] = None
+                            break
+                        elif msg in (
+                            "service timeout",
+                            "request cancelled",
+                            "service unavailable",
+                            "context deadline exceeded",
+                        ):
+                            force_retry = True
+                            break
+                    else:
+                        raise GQLException(item["errors"])
                     if force_retry:
                         break
-            if force_retry:
-                retry_count += 1
-                if retry_count >= max_retries:  # Android-specific: cap retries; ExponentialBackoff never stops
-                    raise MinerException("GQL request failed after retries")
-                single_retry = False
-                continue
-            return response_json
-        raise MinerException("GQL request failed after retries")
+            if not force_retry:
+                return response_json
+            retry_count += 1
+            if retry_count >= max_retries:
+                raise GQLException("GQL request failed after retries")
+            if self._stop_event.is_set():
+                raise RequestException("Request aborted: the miner is stopping")
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+        raise GQLException("GQL request failed after retries")  # unreachable
 
     # ========================================================================
     # AUTHENTICATION
@@ -288,8 +391,8 @@ class TwitchClient:
         try:
             token = self._clean_token(self.settings.oauth_token)
 
-            session = await self.get_session()
-            async with session.get(
+            async with self.request(
+                "GET",
                 "https://id.twitch.tv/oauth2/validate",
                 headers={
                     'Authorization': f'OAuth {token}',
@@ -304,8 +407,9 @@ class TwitchClient:
                 raise LoginException("Invalid token: no user data returned")
 
             # Verify the token was issued for our current client ID.
-            # A mismatch means a stale token from a previous client type (e.g. WEB vs ANDROID_APP).
-            # Raising LoginException here causes the caller to fall back to device login.
+            # A mismatch means a stale token from a previous client type (e.g. ANDROID_APP
+            # before the switch to SMARTBOX). Raising LoginException here makes the
+            # caller fall back to device login.
             token_client_id = data.get("client_id", "")
             if token_client_id and token_client_id != CLIENT_ID:
                 raise LoginException(
@@ -321,20 +425,16 @@ class TwitchClient:
             self.print(f"Logged in as: {self.settings.username}")
             self.update_status(f"Logged in: {self.settings.username}")
 
-            # Visit the Twitch website to establish a proper cookie session.
-            # Mirrors upstream _AuthState._validate() which visits CLIENT_URL and extracts
-            # the `unique_id` cookie for use as device_id in X-Device-Id headers.
-            # Without a real Twitch-assigned device_id the integrity check fails for
-            # some GQL operations (e.g. ViewerDropsDashboard / Campaigns).
+            # Visit the client's website to obtain the Twitch-assigned `unique_id` cookie,
+            # used as device_id in X-Device-Id headers. Mirrors upstream _AuthState._validate().
             try:
-                async with session.get(CLIENT_URL) as page_response:
+                async with self.request("GET", CLIENT_URL) as page_response:
                     await page_response.read()
-                # Extract Twitch-assigned unique_id and use it as device_id
-                for cookie in session.cookie_jar:
-                    if cookie.key == "unique_id":
-                        self._device_id = cookie.value
-                        logger.debug("Got Twitch-assigned device_id from cookie")
-                        break
+                session = await self.get_session()
+                cookie = session.cookie_jar.filter_cookies(CLIENT_URL).get("unique_id")
+                if cookie is not None and cookie.value:
+                    self._device_id = cookie.value
+                    logger.debug("Got Twitch-assigned device_id from cookie")
             except Exception as e:
                 logger.warning(f"Could not establish Twitch cookie session: {e}")
 
@@ -382,9 +482,8 @@ class TwitchClient:
             "scopes": "",  # no scopes needed
         }
 
-        # Android-specific: p4a's OpenSSL doesn't trust the system CA store;
-        # supply certifi's bundle so HTTPS connections to id.twitch.tv succeed.
-        _ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+        # Android-specific: p4a's OpenSSL doesn't trust the system CA store (see _ssl_context)
+        _ssl_ctx = self._ssl_context()
 
         while True:
             try:
@@ -392,7 +491,8 @@ class TwitchClient:
 
                 # ---- Step 1: request device code ----
                 async with aiohttp.ClientSession(
-                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx)
+                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx),
+                    timeout=self._client_timeout(),
                 ) as auth_session:
                     async with auth_session.post(
                         "https://id.twitch.tv/oauth2/device",
@@ -400,8 +500,9 @@ class TwitchClient:
                         data=device_payload,
                     ) as response:
                         if response.status != 200:
-                            raise LoginException(
-                                f"Device code request failed (HTTP {response.status})"
+                            body = (await response.text())[:200]
+                            raise RuntimeError(
+                                f"device code request failed (HTTP {response.status}): {body}"
                             )
                         data: dict = await response.json()
 
@@ -428,7 +529,8 @@ class TwitchClient:
                 # ---- Step 3: polling loop ----
                 # Use a single session for the entire polling sequence.
                 async with aiohttp.ClientSession(
-                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx)
+                    connector=aiohttp.TCPConnector(ssl=_ssl_ctx),
+                    timeout=self._client_timeout(),
                 ) as auth_session:
                     code_expired = False
                     while not code_expired:
@@ -439,20 +541,25 @@ class TwitchClient:
                             code_expired = True
                             break
 
-                        async with auth_session.post(
-                            "https://id.twitch.tv/oauth2/token",
-                            headers=req_headers,
-                            data=token_payload,
-                        ) as response:
-                            if response.status == 400:
-                                # authorization_pending — user hasn't entered code yet
-                                continue
-                            if response.status != 200:
-                                logger.warning(
-                                    f"Token poll unexpected HTTP {response.status}"
-                                )
-                                continue
-                            token_data: dict = await response.json()
+                        try:
+                            async with auth_session.post(
+                                "https://id.twitch.tv/oauth2/token",
+                                headers=req_headers,
+                                data=token_payload,
+                            ) as response:
+                                if response.status == 400:
+                                    # authorization_pending — user hasn't entered code yet
+                                    continue
+                                if response.status != 200:
+                                    logger.warning(
+                                        f"Token poll unexpected HTTP {response.status}"
+                                    )
+                                    continue
+                                token_data: dict = await response.json()
+                        except _RETRYABLE_ERRORS as exc:
+                            # keep the same code on screen; just poll again next interval
+                            logger.warning(f"Token poll connection problem: {exc}")
+                            continue
 
                         # ---- Step 4: success — save token and validate ----
                         self.settings.oauth_token = token_data["access_token"]
@@ -470,9 +577,9 @@ class TwitchClient:
             except (LoginException, asyncio.CancelledError):
                 raise
             except Exception as e:
-                logger.error(f"Device login error: {e}")
+                logger.error(f"Device login error: {type(e).__name__}: {e}")
                 self.print(f"Device login error: {e}")
-                await asyncio.sleep(5)
+                await asyncio.sleep(10)
 
     # ========================================================================
     # INVENTORY & CAMPAIGNS
@@ -636,7 +743,7 @@ class TwitchClient:
         # Android-specific: no GUI progress; uses logger only
         """
         now = datetime.now(timezone.utc)
-        next_period = now + timedelta(minutes=5)
+        next_period = now + timedelta(hours=1)  # upstream value (was 5 minutes)
         while True:
             now = datetime.now(timezone.utc)
             if now >= next_period:
@@ -911,6 +1018,7 @@ class TwitchClient:
         # drop-progress
         if drop is not None and drop.can_earn(watching):
             drop.update_minutes(message["data"]["current_progress_min"])
+            self._mark_progress()
             logger.log(
                 CALL,
                 f"{drop.campaign.game} | {drop.name}: "
@@ -955,12 +1063,21 @@ class TwitchClient:
         with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(self._watching_restart.wait(), timeout=delay)
 
+    def _progress_stalled(self) -> bool:
+        """
+        Android-specific replacement for upstream gui.progress.minute_almost_done():
+        True when no drop progress update (PubSub or GQL) arrived for ~a minute.
+        """
+        return time() - self._last_progress >= 60
+
+    def _mark_progress(self) -> None:
+        self._last_progress = time()
+
     @task_wrapper(critical=True)
     async def _watch_loop(self) -> NoReturn:
         """
-        Main watch loop: sends watch payload every WATCH_INTERVAL seconds,
-        with GQL-based minute recovery when PubSub progress stalls.
-        # Android-specific: no GUI progress check; uses time-based fallback
+        Main watch loop: sends the watch requests every WATCH_INTERVAL seconds,
+        with GQL-based minute recovery when PubSub progress stalls (mirrors upstream).
         """
         interval: float = WATCH_INTERVAL.total_seconds()
         while True:
@@ -968,46 +1085,59 @@ class TwitchClient:
             if not channel.online:
                 self.stop_watching()
                 continue
-            succeeded: bool = await channel.send_watch()
             last_sent: float = time()
+            try:
+                succeeded: bool = await channel.send_watch()
+            except (asyncio.CancelledError, LoginException):
+                raise
+            except Exception as exc:
+                # a failed watch request must never kill the (critical) watch loop
+                logger.warning(f"Watch request error for {channel.name}: {type(exc).__name__}: {exc}")
+                succeeded = False
             if not succeeded:
                 logger.log(CALL, f"Watch request failed for channel: {channel.name}")
-            # wait ~20 seconds for a PubSub progress update
-            await asyncio.sleep(20)
-            # Android-specific: check for stalled progress using elapsed time
-            # rather than GUI progress bar
-            handled: bool = False
-            try:
-                context = await self.gql_request(
-                    GQL_OPERATIONS["CurrentDrop"].with_variables(
-                        {"channelID": str(channel.id)}
+            # wait ~15 seconds for a PubSub progress update
+            await asyncio.sleep(15 - min(time() - last_sent, 15))
+            if self._progress_stalled():
+                # Twitch temporarily stopped reporting the drop's progress over PubSub.
+                # Solution 1: query GQL for the currently mined drop status.
+                handled: bool = False
+                try:
+                    context = await self.gql_request(
+                        GQL_OPERATIONS["CurrentDrop"].with_variables(
+                            {"channelID": str(channel.id)}
+                        )
                     )
-                )
-                drop_data = context["data"]["currentUser"]["dropCurrentSession"]
-            except GQLException:
-                drop_data = None
-            if drop_data is not None:
-                gql_drop = self._drops.get(drop_data["dropID"])
-                if gql_drop is not None and gql_drop.can_earn(channel):
-                    gql_drop.update_minutes(drop_data["currentMinutesWatched"])
-                    self.update_drop(gql_drop)
-                    logger.log(
-                        CALL,
-                        f"{gql_drop.campaign.game} | {gql_drop.name}: "
-                        f"{gql_drop.current_minutes}/{gql_drop.required_minutes}"
-                    )
-                    handled = True
-            if not handled:
-                active_campaign = self.get_active_campaign(channel)
-                if active_campaign is not None:
-                    active_campaign.bump_minutes(channel)
-                    active_drop = active_campaign.first_drop
-                    if active_drop is not None:
-                        active_drop.display()
-                        self.update_drop(active_drop)
-                    logger.log(CALL, f"Drop progress from active search: {active_campaign.game}")
-                else:
-                    logger.log(CALL, "No active drop could be determined")
+                    drop_data = context["data"]["currentUser"]["dropCurrentSession"]
+                except (asyncio.CancelledError, LoginException):
+                    raise
+                except Exception as exc:
+                    logger.log(CALL, f"CurrentDrop GQL failed: {exc}")
+                    drop_data = None
+                if drop_data is not None:
+                    gql_drop = self._drops.get(drop_data["dropID"])
+                    if gql_drop is not None and gql_drop.can_earn(channel):
+                        gql_drop.update_minutes(drop_data["currentMinutesWatched"])
+                        self.update_drop(gql_drop)
+                        logger.log(
+                            CALL,
+                            f"Drop progress from GQL: {gql_drop.campaign.game} | {gql_drop.name}: "
+                            f"{gql_drop.current_minutes}/{gql_drop.required_minutes}"
+                        )
+                        handled = True
+                # Solution 2: guess the campaign being mined and bump its minutes.
+                if not handled:
+                    active_campaign = self.get_active_campaign(channel)
+                    if active_campaign is not None:
+                        active_campaign.bump_minutes(channel)
+                        active_drop = active_campaign.first_drop
+                        if active_drop is not None:
+                            active_drop.display()
+                            self.update_drop(active_drop)
+                        logger.log(CALL, f"Drop progress from active search: {active_campaign.game}")
+                    else:
+                        logger.log(CALL, "No active drop could be determined")
+                self._mark_progress()
             await self._watch_sleep(interval - min(time() - last_sent, interval))
 
     # ========================================================================
@@ -1229,6 +1359,7 @@ class TwitchClient:
 
     async def _teardown(self) -> None:
         """Cancel pending tasks and close connections. Used by stop() and crash-restart."""
+        self.stop_watching()
         if self._watch_task is not None:
             self._watch_task.cancel()
             with suppress(asyncio.CancelledError, Exception):
@@ -1272,9 +1403,21 @@ class TwitchClient:
                 # Force session rebuild with confirmed token before each mining run
                 await self.close_session()
                 await self._run()
-                # _run() returned normally — EXIT state was reached (stop() was called)
-                break
+                if not self._running:
+                    # _run() returned normally because stop() was called
+                    break
+                # EXIT was reached without stop(): a critical task (watch loop, websocket,
+                # maintenance) failed and requested an exit. Restart instead of silently
+                # leaving the miner dead while the UI still shows it as running.
+                raise MinerException("A critical mining task stopped unexpectedly")
             except asyncio.CancelledError:
+                break
+            except LoginException as e:
+                # the saved token is no longer valid: retrying won't help
+                logger.error("Mining stopped, login required: %s", e)
+                self.print(f"Login required: {e}")
+                self.update_status("Login expired \u2014 please log in again")
+                self._callback('on_login_required')
                 break
             except Exception as e:
                 if not self._running:
@@ -1308,6 +1451,7 @@ class TwitchClient:
                 self.update_status("Restarting\u2026")
                 self.state = State.IDLE
                 self._state_change.clear()
+        self._running = False
 
     async def stop(self):
         """Stop the miner cleanly."""
