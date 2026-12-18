@@ -66,6 +66,8 @@ def sample_campaign(cid, name, game_id, game, *, linked=True, start=-2, end=5, d
     }
 
 
+EXTRA = int(os.environ.get("TDM_PREVIEW_CAMPAIGNS", "0"))  # stress test: add N campaigns
+
 CAMPAIGNS = [
     sample_campaign("c1", "Winter Event Drops", 1001, "Space Miners", drops=[
         ("Frost Pickaxe Skin", 60, 60, True, False),
@@ -98,7 +100,9 @@ class PreviewApp(app_main.TwitchDropsMinerApp):
     def on_start(self):
         tc = self.twitch_client
         self.settings.username = "preview_user"
-        tc.inventory = [DropsCampaign(tc, data, {}) for data in CAMPAIGNS]
+        extra = [sample_campaign(f"x{i}", f"Campaign {i}", 2000 + i, f"Game {i}", linked=i % 5 == 0,
+                                 drops=[("Reward", 60, 0, False, False)] * 3) for i in range(EXTRA)]
+        tc.inventory = [DropsCampaign(tc, data, {}) for data in CAMPAIGNS + extra]
         tc._campaigns = {c.id: c for c in tc.inventory}
         game = {"id": "1001", "displayName": "Space Miners"}
         channels = []
@@ -132,12 +136,21 @@ class PreviewApp(app_main.TwitchDropsMinerApp):
     STEPS = [
         ("login", lambda app: setattr(app.screen_manager, "current", "login")),
         ("main", lambda app: setattr(app.screen_manager, "current", "app")),
-        ("inventory", lambda app: setattr(app.screen_manager.get_screen("app").tab_manager, "current", "inventory")),
+        ("inventory", lambda app: app._timed_inventory()),
         ("inventory_filtered", lambda app: app.screen_manager.get_screen("app").inventory_tab._toggle_filter("linked")),
         ("settings", lambda app: setattr(app.screen_manager.get_screen("app").tab_manager, "current", "settings")),
         ("channels", lambda app: setattr(app.screen_manager, "current", "channels")),
         ("logs", lambda app: setattr(app.screen_manager, "current", "logs")),
     ]
+
+    def _timed_inventory(self):
+        import time
+        app_screen = self.screen_manager.get_screen("app")
+        app_screen.tab_manager.current = "inventory"
+        t0 = time.perf_counter()
+        app_screen.inventory_tab._inventory = list(self.twitch_client.inventory)
+        app_screen.inventory_tab._render()
+        print(f"inventory render: {time.perf_counter() - t0:.2f}s for {len(self.twitch_client.inventory)} campaigns", flush=True)
 
     def _shoot(self, index):
         if index >= len(self.STEPS):

@@ -17,7 +17,7 @@ from kivymd.uix.progressindicator import MDLinearProgressIndicator
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.screenmanager import MDScreenManager
 from kivymd.uix.selectioncontrol import MDSwitch
-from kivymd.uix.button import MDButton, MDButtonText, MDButtonIcon, MDIconButton
+from kivymd.uix.button import MDIconButton
 from kivymd.uix.dialog import (
     MDDialog, MDDialogHeadlineText, MDDialogContentContainer, MDDialogButtonContainer,
 )
@@ -44,14 +44,20 @@ def wrap_label(text: str, **kwargs) -> MDLabel:
     return label
 
 
-def badge(text: str, color) -> MDLabel:
-    """Small coloured status pill."""
-    return MDLabel(
-        text=text, adaptive_size=True, padding=(dp(6), dp(2)),
-        md_bg_color=color, radius=[dp(4)],
-        theme_text_color="Custom", text_color=(1, 1, 1, 1),
-        font_style="Label", role="small", bold=True,
+def badge(text: str, color):
+    """Small coloured status pill (plain Kivy Label + canvas: cheap and always coloured)."""
+    from kivy.graphics import Color, RoundedRectangle
+    from kivy.uix.label import Label
+    label = Label(
+        text=text, bold=True, font_size=sp(11), color=(1, 1, 1, 1),
+        size_hint=(None, None), padding=(dp(6), dp(2)),
     )
+    label.bind(texture_size=lambda inst, ts: setattr(inst, 'size', (ts[0], ts[1])))
+    with label.canvas.before:
+        Color(*color)
+        rect = RoundedRectangle(radius=[dp(4)])
+    label.bind(pos=lambda inst, v: setattr(rect, 'pos', v), size=lambda inst, v: setattr(rect, 'size', v))
+    return label
 
 
 def fmt_dt(dt) -> str:
@@ -67,6 +73,27 @@ def boxart_url(url: str, width: int = 144, height: int = 192) -> str:
     if not url:
         return ""
     return re.sub(r"(\.(?:jpg|jpeg|png))$", f"-{width}x{height}\\1", url, flags=re.I)
+
+
+_BTN_PURPLE = (0.40, 0.18, 0.72, 1)
+_BTN_DARK = (0.22, 0.20, 0.27, 1)
+
+
+def small_button(text: str, callback, *, active: bool = False, expand: bool = False) -> Button:
+    """
+    Plain Kivy button: much cheaper to build than KivyMD's MDButton (which also
+    mis-sized itself on some phones) and sized to its text unless expand=True.
+    """
+    btn = Button(
+        text=text, size_hint=(1 if expand else None, None), height=dp(38),
+        background_normal='', background_down='',
+        background_color=_BTN_PURPLE if active else _BTN_DARK,
+        color=(1, 1, 1, 1), font_size=sp(14), padding=(dp(14), 0),
+    )
+    if not expand:
+        btn.bind(texture_size=lambda b, ts: setattr(b, 'width', ts[0] + dp(28)))
+    btn.bind(on_release=callback)
+    return btn
 
 
 def image_or_icon(url: str, size, icon: str):
@@ -361,13 +388,8 @@ class CampaignCard(MDCard):
             yield "PAUSED", _ORANGE
 
     @staticmethod
-    def _button(icon: str, text: str, callback, filled: bool = False) -> MDButton:
-        btn = MDButton(
-            MDButtonIcon(icon=icon), MDButtonText(text=text),
-            style="filled" if filled else "outlined",
-        )
-        btn.bind(on_release=callback)
-        return btn
+    def _button(icon: str, text: str, callback, filled: bool = False) -> Button:
+        return small_button(text, callback, active=filled)
 
     def _open_link(self, *args):
         import webbrowser
@@ -421,11 +443,14 @@ class InventoryTabScreen(TabScreen):
         ("upcoming", "Upcoming", "calendar-clock"),
     )
 
+    PAGE_SIZE = 20  # cards built per page: building all of them froze the UI for seconds
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._inventory: list = []
         self._expanded: set[str] = set()
         self._dirty = False
+        self._limit = self.PAGE_SIZE
         toolbar = MDTopAppBar()
         toolbar.add_widget(MDTopAppBarTitle(text="Inventory"))
         self.layout.add_widget(toolbar)
@@ -457,18 +482,17 @@ class InventoryTabScreen(TabScreen):
         self.chips.clear_widgets()
         active = self._filters()
         for key, text, icon in self.FILTERS:
-            btn = MDButton(
-                MDButtonIcon(icon="check" if key in active else icon), MDButtonText(text=text),
-                style="filled" if key in active else "outlined",
-            )
-            btn.bind(on_release=lambda inst, k=key: self._toggle_filter(k))
-            self.chips.add_widget(btn)
+            label = ("\u2713 " + text) if key in active else text
+            self.chips.add_widget(small_button(
+                label, lambda inst, k=key: self._toggle_filter(k), active=key in active, expand=True,
+            ))
 
     def _toggle_filter(self, key: str):
         filters = self._filters()
         filters ^= {key}
         self.app.settings.inventory_filters = filters
         self.app.settings.save()
+        self._limit = self.PAGE_SIZE
         self._build_chips()
         self._render()
 
@@ -530,6 +554,8 @@ class InventoryTabScreen(TabScreen):
         paused = set(getattr(settings, "paused_campaigns", set()) or set())
         excluded = set(getattr(settings, "exclude", set()) or set())
         shown = [c for c in self._inventory if self._matches(c, filters)]
+        # what can be mined first: linked + active, then linked, then the rest
+        shown.sort(key=lambda c: (not c.linked, not c.active))
         self.count_label.text = (
             f"Showing {len(shown)} of {len(self._inventory)} campaigns"
             + (f" \u2022 {len(excluded)} excluded games" if excluded else "")
@@ -540,11 +566,21 @@ class InventoryTabScreen(TabScreen):
                 halign="center", theme_text_color="Secondary",
             ))
             return
-        for campaign in shown:
+        for campaign in shown[:self._limit]:
             self.list_view.add_widget(CampaignCard(
                 campaign, paused=campaign.id in paused,
                 expanded=campaign.id in self._expanded, screen=self,
             ))
+        remaining = len(shown) - self._limit
+        if remaining > 0:
+            self.list_view.add_widget(small_button(
+                f"Show {min(remaining, self.PAGE_SIZE)} more ({remaining} left)",
+                lambda *a: self._show_more(), expand=True,
+            ))
+
+    def _show_more(self):
+        self._limit += self.PAGE_SIZE
+        self._render()
 
 
 class SettingsTabScreen(TabScreen):
@@ -598,12 +634,13 @@ class SettingsTabScreen(TabScreen):
         add_btn.bind(on_release=lambda *a: self._add_typed_game())
         add_row.add_widget(add_btn)
         content.add_widget(add_row)
-        pick_btn = MDButton(
-            MDButtonIcon(icon="format-list-bulleted"), MDButtonText(text="Pick from inventory"),
-            style="outlined",
-        )
-        pick_btn.bind(on_release=lambda *a: self._open_game_picker())
-        content.add_widget(pick_btn)
+        content.add_widget(small_button("Pick from inventory", lambda *a: self._open_game_picker()))
+
+        # Developer testing: the token lets an automated test session run the engine on this
+        # account (stored as a network secret of the cloud environment, see CLAUDE.md)
+        content.add_widget(small_button(
+            "Copy session token (developer testing)", lambda *a: self._copy_token(), expand=True,
+        ))
 
         logout_btn = Button(
             text="Logout",
@@ -629,6 +666,15 @@ class SettingsTabScreen(TabScreen):
         self.notif_switch.active = getattr(settings, 'notifications_enabled', True)
         self._loading = False
         self._refresh_excluded()
+
+    def _copy_token(self):
+        from kivy.core.clipboard import Clipboard
+        token = getattr(self.app.settings, 'oauth_token', '') or ''
+        if not token:
+            self.app.on_notify("Token", "Not logged in")
+            return
+        Clipboard.copy(f"OAuth {token}")
+        self.app.on_notify("Token", "Copied. Anyone with it can use this Twitch account: keep it private")
 
     # ---- game exclusion list ----
     def _refresh_excluded(self):
@@ -687,7 +733,7 @@ class SettingsTabScreen(TabScreen):
             game_list.add_widget(item)
         scroll = ScrollView(size_hint_y=None, height=dp(320))
         scroll.add_widget(game_list)
-        cancel = MDButton(MDButtonText(text="Cancel"), style="text")
+        cancel = small_button("Cancel", lambda *a: None)
         dialog = MDDialog(
             MDDialogHeadlineText(text="Exclude a game"),
             MDDialogContentContainer(scroll, orientation="vertical"),
@@ -828,8 +874,8 @@ class LoginScreen(BaseScreen):
         self.cancel_bar.add_widget(wrap_label(
             "Logging in on twitch.tv\u2026", pos_hint={"center_y": .5}, theme_text_color="Secondary",
         ))
-        cancel = MDButton(MDButtonText(text="Cancel"), style="outlined", pos_hint={"center_y": .5})
-        cancel.bind(on_release=lambda *a: self.app.close_browser_login())
+        cancel = small_button("Cancel", lambda *a: self.app.close_browser_login())
+        cancel.pos_hint = {"center_y": .5}
         self.cancel_bar.add_widget(cancel)
         self.cancel_bar.opacity = 0
         self.cancel_bar.disabled = True

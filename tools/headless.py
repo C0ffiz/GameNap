@@ -60,6 +60,12 @@ def main() -> int:
     parser.add_argument("--login-only", action="store_true", help="only log in, then exit")
     parser.add_argument("--logout", action="store_true", help="forget the saved OAuth token and exit")
     parser.add_argument("--debug", action="store_true", help="verbose logging (GQL payloads, websocket)")
+    parser.add_argument(
+        "--proxy-token", action="store_true",
+        help="cloud sessions: the Twitch token is injected by the network proxy (an environment "
+             "network secret 'Authorization: OAuth <token>' for gql.twitch.tv and id.twitch.tv); "
+             "send a placeholder and never store a token locally",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -73,6 +79,9 @@ def main() -> int:
     from core.twitch_client import TwitchClient
 
     settings = Settings()
+    if args.proxy_token:
+        settings.oauth_token = "proxy-injected"  # replaced by the proxy, never saved
+        settings.save = lambda *a, **k: None  # type: ignore[method-assign]
     if args.logout:
         settings.oauth_token = ""
         settings.save()
