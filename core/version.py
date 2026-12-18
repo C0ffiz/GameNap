@@ -5,10 +5,10 @@
 # buildozer.spec controls the APK versionName/versionCode independently.
 
 # PEP-440 version string
-__version__: str = "1.2.1-android"
+__version__: str = "1.2.2-android"
 
 # Tuple form for programmatic comparisons: (major, minor, patch)
-VERSION_TUPLE: tuple[int, int, int] = (1, 2, 1)
+VERSION_TUPLE: tuple[int, int, int] = (1, 2, 2)
 
 # Short human-readable alias — matches __version__
 VERSION: str = __version__

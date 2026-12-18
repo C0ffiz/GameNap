@@ -117,6 +117,7 @@ class TwitchClient:
         # time of the last drop progress update (PubSub/GQL); see _progress_stalled()
         self._last_progress: float = 0.0
         self._last_progress_refresh: float = time()  # see refresh_progress()
+        self._channels_update_pending: bool = False  # see update_channels()
 
     # ========================================================================
     # CALLBACKS
@@ -221,8 +222,23 @@ class TwitchClient:
         self.request_games_update()
 
     def update_channels(self) -> None:
-        """Update channels in UI."""
-        self._callback('on_channels', self.channels)  # Android-specific: push channel dict to ChannelsScreen
+        """
+        Update channels in UI, at most once per second: it is called for every channel
+        added during "Gathering channels" and on every viewer-count message (a live
+        run produced 326 calls in 3 minutes), each one re-rendering the list on the phone.
+        """
+        if self._channels_update_pending:
+            return
+        self._channels_update_pending = True
+
+        def fire():
+            self._channels_update_pending = False
+            self._callback('on_channels', self.channels)  # Android-specific: push channel dict to ChannelsScreen
+
+        try:
+            asyncio.get_running_loop().call_later(1.0, fire)
+        except RuntimeError:  # no running loop (tests, shutdown): deliver now
+            fire()
 
     def notify(self, title: str, message: str):
         """Show notification."""

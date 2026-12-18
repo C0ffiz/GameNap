@@ -98,3 +98,18 @@ def test_set_campaign_paused_updates_settings_and_requests_reload():
     assert [d.campaign.id for d in events["drops"][-1]] == ["b"]
     tc.set_campaign_paused("a", False)
     assert tc.settings.paused_campaigns == set()
+
+
+def test_channel_updates_are_coalesced():
+    import asyncio
+
+    async def main():
+        calls = []
+        tc = TwitchClient(Settings(), callbacks={"on_channels": lambda chs: calls.append(len(chs))})
+        for _ in range(50):  # e.g. 50 channels added while gathering
+            tc.update_channels()
+        assert calls == []
+        await asyncio.sleep(1.1)
+        assert len(calls) == 1
+
+    asyncio.run(main())

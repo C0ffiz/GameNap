@@ -610,6 +610,13 @@ class SettingsTabScreen(TabScreen):
         auto_claim_row.add_widget(self.auto_claim_switch)
         content.add_widget(auto_claim_row)
 
+        badges_row = BoxLayout(size_hint_y=None, height=dp(50))
+        badges_row.add_widget(MDLabel(text="Mine badge & emote drops"))
+        self.badges_switch = MDSwitch()
+        self.badges_switch.bind(active=self._on_badges_change)
+        badges_row.add_widget(self.badges_switch)
+        content.add_widget(badges_row)
+
         notif_row = BoxLayout(size_hint_y=None, height=dp(50))
         notif_row.add_widget(MDLabel(text="Notifications"))
         self.notif_switch = MDSwitch()
@@ -664,6 +671,7 @@ class SettingsTabScreen(TabScreen):
         self.username_label.text = f"Logged in as: {username}" if username else "Not logged in"
         self.auto_claim_switch.active = getattr(settings, 'auto_claim', True)
         self.notif_switch.active = getattr(settings, 'notifications_enabled', True)
+        self.badges_switch.active = getattr(settings, 'enable_badges_emotes', False)
         self._loading = False
         self._refresh_excluded()
 
@@ -747,6 +755,15 @@ class SettingsTabScreen(TabScreen):
             return
         self.app.settings.auto_claim = value
         self.app.settings.save()
+
+    def _on_badges_change(self, instance, value):
+        """Campaigns whose rewards are only Twitch badges/emotes (upstream default: off)."""
+        if self._loading:
+            return
+        self.app.settings.enable_badges_emotes = value
+        self.app.settings.save()
+        if self.app.twitch_client is not None:
+            self.app.run_in_miner(self.app.twitch_client.request_games_update)
 
     def _on_notifications_change(self, instance, value):
         if self._loading:
