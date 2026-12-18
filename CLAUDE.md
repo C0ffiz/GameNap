@@ -27,7 +27,11 @@ added by the user in the environment settings (the app's Settings → "Copy sess
 `OAuth <token>`). GQL rejects `Bearer`. PubSub can't authenticate this way (token goes in the
 websocket message body): progress then comes from the GQL fallbacks. Video CDN hosts
 (`*.hls.ttvnw.net`) are not on the network allowlist, so watch requests fail in the sandbox.
-Never ask for the token or password in chat.
+Never ask for the token or password in chat. If the user hands over a token anyway, keep it out of
+the repo: `TDM_DATA_DIR=/tmp/<somewhere> python tools/headless.py` (settings.json with the token lives
+there; `.tdm-dev/` is git-ignored too). A live run shows login → inventory → "Gathering channels" →
+"Watching: <channel>" → `[drop] <name>: x/y`; "Idle — no campaigns available" is correct when no linked
+campaign is earnable (badge/emote-only campaigns need Settings → "Mine badge & emote drops").
 
 ## Architecture
 
