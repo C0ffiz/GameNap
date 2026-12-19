@@ -29,6 +29,11 @@ jobs:
     name: APK (${{ matrix.label }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      # The runner presets ANDROID_HOME=/usr/local/lib/android/sdk, which "Free disk space"
+      # deletes: use our own SDK (same path as the cache below).
+      ANDROID_HOME: /home/runner/android-sdk
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
     strategy:
       fail-fast: false
       matrix:

@@ -6,7 +6,7 @@ package.domain = io.github.c0ffiz
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,txt
 
-version = 1.2.2
+version = 1.2.3
 # aiohttp, multidict, yarl, frozenlist, propcache and charset_normalizer come from local
 # recipes (recipes/): native C extensions compiled for each Android ABI (or pure Python
 # where that's the upstream default), never the build host's x86_64 wheels. chardet (a
