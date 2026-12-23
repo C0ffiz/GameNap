@@ -1,0 +1,31 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.21"
+coroutines = "1.11.0"
+serialization = "1.13.0"
+okhttp = "5.3.2"
+javasteam = "1.8.0"
+protobuf = "4.31.1"
+jsoup = "1.24.1"
+zxing = "3.6.0"
+bouncycastle = "1.86"
+junit = "4.13.2"
+desugar = "2.1.5"
+
+[libraries]
+coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+javasteam = { module = "in.dragonbra:javasteam", version.ref = "javasteam" }
+protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
+bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+junit = { module = "junit:junit", version.ref = "junit" }
+desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

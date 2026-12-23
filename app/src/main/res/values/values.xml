@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">TwitchDropsMiner</string>
+    <string name="farming">Farming in the background</string>
+    <string name="channel_status">Farming status</string>
+    <string name="channel_rewards">Rewards</string>
+    <string name="got_drop">Drop claimed</string>
+    <string name="got_card">Card received</string>
+    <string name="got_gift">Gift received</string>
+    <string name="got_achievement">Achievement unlocked</string>
+    <color name="ink">#1B0A33</color>
+    <color name="surface">#0B0912</color>
+    <style name="App" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/window</item>
+        <item name="android:statusBarColor">@color/surface</item>
+        <item name="android:navigationBarColor">@color/surface</item>
+        <item name="android:colorAccent">#A67CFF</item>
+    </style>
+</resources>

@@ -1,0 +1,210 @@
+package io.github.c0ffiz.twitchdropsminer
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import io.github.c0ffiz.tdm.json
+import io.github.c0ffiz.tdm.obj
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+
+/** The screen: /ui in a WebView, wired to the engine through [Bridge]. */
+class MainActivity : Activity() {
+    private val app get() = application as MinerApplication
+    private lateinit var web: WebView
+    private lateinit var root: FrameLayout
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        web = WebView(this).apply {
+            setBackgroundColor(0) // the splash stays visible until the page paints
+            overScrollMode = View.OVER_SCROLL_NEVER
+            settings.javaScriptEnabled = true
+            settings.textZoom = (resources.configuration.fontScale * 100).toInt().coerceIn(85, 130)
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = AssetClient()
+            webChromeClient = WebChromeClient() // confirm()
+            addJavascriptInterface(Bridge(), "Native")
+        }
+        root = FrameLayout(this).apply { addView(web) }
+        setContentView(root)
+        // targetSdk 35 draws behind the system bars and the keyboard: keep the page clear of them
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { view, insets ->
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            view.setPadding(i.left, i.top, i.right, i.bottom)
+            WindowInsets.CONSUMED
+        }
+        web.loadUrl("$ORIGIN/index.html")
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        web.onResume()
+        app.miner.listener = { topic, data -> show(topic, data) }
+        app.miner.resume()
+        app.miner.visibilityChanged(true)
+        applyTheme()
+        pushBattery()
+        // covers starts Android refused while the app was in the background
+        if (app.miner.isActive()) MinerService.sync(this, true)
+    }
+
+    override fun onStop() {
+        // nothing is rendered while the app is not on screen
+        app.miner.listener = null
+        app.miner.visibilityChanged(false)
+        web.onPause()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        root.removeAllViews()
+        web.destroy()
+        super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        web.evaluateJavascript("window.App ? App.back() : false") { handled -> if (handled != "true") moveTaskToBack(true) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val url = data?.getStringExtra(TwitchLoginActivity.TOKEN_URL)
+        if (requestCode == LOGIN && resultCode == RESULT_OK && url != null) {
+            app.miner.scope.launch {
+                runCatching { app.miner.call("twitch.token", obj("url" to url)) }
+                    .onFailure { e -> runOnUiThread { script("toast(${obj("m" to (e.message ?: "?"))}.m)") } }
+            }
+        }
+    }
+
+    private fun show(topic: String, data: String) = runOnUiThread {
+        script("App.push('$topic',$data)")
+        if (topic == "settings") applyTheme()
+    }
+
+    /** JSON is valid JavaScript except for these two line separators in old WebViews. */
+    private fun script(code: String) =
+        web.evaluateJavascript(code.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"), null)
+
+    private fun applyTheme() {
+        val light = app.miner.settings.theme == "light"
+        val color = if (light) 0xFFF4F1FA.toInt() else 0xFF0B0912.toInt()
+        root.setBackgroundColor(if (web.progress == 100) color else 0)
+        @Suppress("DEPRECATION")
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = if (light && Build.VERSION.SDK_INT < 23) 0xFF000000.toInt() else color
+            window.navigationBarColor = if (light && Build.VERSION.SDK_INT < 26) 0xFF000000.toInt() else color
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) bars else 0, bars)
+        } else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = if (!light) 0
+            else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        }
+    }
+
+    private fun pushBattery() {
+        val exempt = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+        app.miner.batteryExempt = exempt
+    }
+
+    private inner class AssetClient : WebViewClient() {
+        /** Serves the APK's assets on an https origin, so the page gets a normal origin and CSP. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if ("${url.scheme}://${url.host}" != ORIGIN) return null
+            val path = url.path.orEmpty().trimStart('/')
+            val type = when (path.substringAfterLast('.')) { "html" -> "text/html"; "js" -> "text/javascript"; "css" -> "text/css"; else -> "application/octet-stream" }
+            return runCatching { WebResourceResponse(type, "utf-8", assets.open(path)) }
+                .getOrElse { WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), null) }
+        }
+
+        /** This WebView never leaves the app's own page: links go to the browser. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            openUrl(request.url.toString())
+            return true
+        }
+
+        override fun onPageFinished(view: WebView, url: String) = applyTheme()
+    }
+
+    private fun openUrl(url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme == "https") runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+    }
+
+    /** window.Native in the page (see ui/lib.js). Called on a WebView thread. */
+    @Suppress("unused")
+    private inner class Bridge {
+        @JavascriptInterface
+        fun ready() = Unit
+
+        @JavascriptInterface
+        fun call(id: Int, method: String, args: String) {
+            app.miner.scope.launch {
+                val answer = try {
+                    obj("ok" to app.miner.call(method, json.parseToJsonElement(args) as JsonObject))
+                } catch (e: CancellationException) {
+                    obj("error" to "cancelled")
+                } catch (e: Exception) {
+                    obj("error" to (e.message ?: e.javaClass.simpleName))
+                }
+                runOnUiThread { script("App.reply($id,$answer)") }
+            }
+        }
+
+        @JavascriptInterface
+        fun openUrl(url: String) = runOnUiThread { this@MainActivity.openUrl(url) }
+
+        @JavascriptInterface
+        fun twitchLogin(url: String) = runOnUiThread {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(this@MainActivity, TwitchLoginActivity::class.java).putExtra(TwitchLoginActivity.URL, url), LOGIN)
+        }
+
+        @JavascriptInterface
+        fun copy(text: String) = runOnUiThread {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("log", text))
+        }
+
+        @SuppressLint("BatteryLife")
+        @JavascriptInterface
+        fun batteryExemption() = runOnUiThread {
+            runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                .onFailure { runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+        }
+    }
+
+    private companion object {
+        const val ORIGIN = "https://app.invalid" // reserved name: never resolves, always answered from assets
+        const val LOGIN = 1
+    }
+}

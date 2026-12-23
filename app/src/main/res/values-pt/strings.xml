@@ -1,0 +1,9 @@
+<resources>
+    <string name="farming">Farmando em segundo plano</string>
+    <string name="channel_status">Andamento do farm</string>
+    <string name="channel_rewards">Recompensas</string>
+    <string name="got_drop">Drop resgatado</string>
+    <string name="got_card">Carta recebida</string>
+    <string name="got_gift">Presente recebido</string>
+    <string name="got_achievement">Conquista desbloqueada</string>
+</resources>

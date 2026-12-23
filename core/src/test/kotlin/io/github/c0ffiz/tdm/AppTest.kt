@@ -1,0 +1,62 @@
+package io.github.c0ffiz.tdm
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class AppTest {
+    @Test fun `settings patches merge and survive a restart`() = runBlocking {
+        val dir = tempDir()
+        val app = MinerApp(dir, FakePlatform(MemorySecrets()), "test")
+        app.call("settings.set", obj("theme" to "light", "steam" to obj("hoursApps" to listOf(620, 440))))
+        app.call("settings.set", obj("steam" to obj("persona" to "online")))
+        val again = MinerApp(dir, FakePlatform(MemorySecrets()), "test").settings
+        assertEquals("light", again.theme)
+        assertEquals(listOf(620, 440), again.steam.hoursApps)
+        assertEquals("online", again.steam.persona)
+    }
+
+    @Test fun `login and preferences of the 1_x app are migrated once`() {
+        val dir = tempDir()
+        File(dir, "settings.json").writeText(
+            """{"oauth_token":"oauth:secret","username":"someone","priority":["Rust"],"exclude":{"__type":"set","data":["Tarkov"]},
+               "priority_mode":{"__type":"PriorityMode","data":1},"enable_badges_emotes":true,"mobile_data_allowed":false}""",
+        )
+        val secrets = MemorySecrets()
+        Migration.run(dir, secrets)
+        assertEquals("secret", secrets.get("twitch.token"))
+        val s = MinerApp(dir, FakePlatform(secrets), "test").settings
+        assertEquals(listOf("Rust"), s.twitch.priority)
+        assertEquals(listOf("Tarkov"), s.twitch.exclude)
+        assertEquals(PriorityMode.ENDING_SOONEST, s.twitch.priorityMode)
+        assertTrue(s.twitch.badges && s.twitch.enabled && s.wifiOnly)
+        assertFalse("the plain-text token must not stay on disk", File(dir, "settings.json").exists())
+    }
+
+    @Test fun `history keeps totals and a day-by-day log`() {
+        var h = History()
+        repeat(250) { h = h.add(Event(it.toLong(), "steam", "card", "Game")) }
+        assertEquals(250, h.cards)
+        assertEquals(200, h.events.size)
+        assertEquals(90, h.played(60).played(30).secondsByDay.values.single())
+    }
+
+    /** ui_sample.mjs feeds the UI tests: every key it uses must exist in the real snapshots. */
+    @Test fun `ui sample data has the shape of the real snapshots`() {
+        val sample = File("../tools/ui_sample.json").takeIf { it.exists() } ?: return // written by tools/dev.sh
+        val app = MinerApp(tempDir(), FakePlatform(MemorySecrets()), "test")
+        val expected = json.parseToJsonElement(sample.readText()) as JsonObject
+        val missing = ArrayList<String>()
+        fun compare(path: String, want: JsonElement, have: JsonElement?) {
+            if (want is JsonObject && have is JsonObject) for ((k, v) in want) {
+                if (k !in have) missing += "$path.$k" else compare("$path.$k", v, have[k])
+            }
+        }
+        for ((topic, value) in expected) if (value !is JsonArray) compare(topic, value, app.snapshot(topic))
+        assertEquals(emptyList<String>(), missing.filterNot { it.startsWith("history.secondsByDay") })
+    }
+}

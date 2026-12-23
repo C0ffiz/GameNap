@@ -32,3 +32,12 @@ combined_logs.txt
 
 # Headless dev runner state (tools/headless.py) — contains an OAuth token
 .tdm-dev/
+
+# Gradle / Android
+.gradle/
+.kotlin/
+local.properties
+tools/ui_sample.json
+*.jks
+*.keystore
+*.secret

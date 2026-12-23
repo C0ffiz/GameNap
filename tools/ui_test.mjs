@@ -1,0 +1,119 @@
+// UI test: renders every screen in Chromium with sample data (no engine, no phone), clicks through it
+// and saves screenshots. ~10 s.   node tools/ui_test.mjs [--serve]   (--serve: just open the demo)
+import { createServer } from "node:http";
+import { readFile, mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { extname, join, normalize } from "node:path";
+import { sampleState } from "./ui_sample.mjs";
+
+const UI = new URL("../ui/", import.meta.url).pathname;
+const OUT = new URL("../.tdm-dev/preview/", import.meta.url).pathname;
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+const calls = [];
+const merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === "object" && !Array.isArray(b[k]) ? merge({ ...a[k] }, b[k]) : b[k]; return a; };
+
+/** One server per opened page, each with its own state: the scenarios run at the same time. */
+const serveState = (state, port = 0) => new Promise(done => { const server = createServer(async (req, res) => {
+  const path = new URL(req.url, "http://x").pathname;
+  if (path === "/events") { res.writeHead(200, { "Content-Type": "text/event-stream" }); return res.write(": hi\n\n"); }
+  if (path.startsWith("/api/")) {
+    let body = ""; for await (const c of req) body += c;
+    const method = path.slice(5), args = JSON.parse(body || "{}");
+    calls.push([method, args]);
+    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
+    res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ ok }));
+  }
+  try {
+    const file = join(UI, normalize(path === "/" ? "/index.html" : path));
+    res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream" }); res.end(await readFile(file));
+  } catch { res.writeHead(404); res.end(); }
+}); server.listen(port, "127.0.0.1", () => done(`http://127.0.0.1:${server.address().port}/`)); });
+if (process.argv.includes("--serve")) { console.log(await serveState(sampleState(), 8788)); await new Promise(() => {}); }
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+await mkdir(OUT, { recursive: true });
+const browser = await chromium.launch();
+const failures = [];
+const check = (ok, what) => { if (!ok) failures.push(what); };
+
+async function open({ width = 390, height = 844, settings = {}, change = () => {} } = {}) {
+  const state = sampleState(); merge(state.settings, settings); change(state);
+  const page = await browser.newPage({ viewport: { width, height }, locale: "pt-BR", hasTouch: true });
+  page.on("pageerror", e => failures.push("page error: " + e.message));
+  page.on("console", m => m.type() === "error" && failures.push("console: " + m.text()));
+  // stand-in artwork: no network in the test, same picture every run
+  await page.route(/^https:/, r => {
+    const hue = [...r.request().url()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+    r.fulfill({ contentType: "image/svg+xml", body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" preserveAspectRatio="none"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="hsl(${hue} 55% 48%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 60% 22%)"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>` });
+  });
+  page.setDefaultTimeout(5000); await page.goto(await serveState(state)); await page.waitForSelector("#page h1");
+  return page;
+}
+async function shot(page, name) {
+  const wide = await page.evaluate(() => { const p = document.getElementById("page"); return [...p.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1 && !e.closest(".frame,svg,.switch")).slice(0, 3).map(e => e.className || e.tagName); });
+  check(!wide.length, `${name}: wider than the screen: ${wide}`);
+  const empty = await page.evaluate(() => /undefined|NaN|\[object|null\b/.exec(document.body.innerText)?.[0]);
+  check(!empty, `${name}: shows "${empty}"`);
+  await page.screenshot({ path: `${OUT}${name}.png` });
+}
+const go = (page, p) => page.click(`#nav [data-arg=${p}]`);
+
+const jobs = [
+  async () => {
+    const page = await open();
+    await shot(page, "home");
+    await go(page, "twitch"); await shot(page, "twitch-now");
+    await page.click("[data-arg=campaigns]");
+    const cards = await page.locator("article").count();
+    check(cards === 30, `campaign list shows 30 at first, got ${cards}`);
+    await page.locator("article button").first().click(); await shot(page, "twitch-campaigns");
+    await page.fill("[data-input=query]", "Jogo 17"); check(await page.locator("article").count() < 15, "search filters the campaigns");
+    check(await page.evaluate(() => document.activeElement.value) === "Jogo 17", "typing keeps the focus while the list changes");
+    await page.fill("[data-input=query]", ""); await page.click("[data-act=pauseCampaign]");
+    check(calls.some(([m, a]) => m === "twitch.pause" && a.paused), "pause reaches the engine");
+    await page.click("[data-arg=channels]"); await shot(page, "twitch-channels");
+    // the 1.x app froze ~15 s here: re-rendering every campaign must stay cheap even on a slow phone
+    await page.click("[data-arg=campaigns]");
+    const cdp = await page.context().newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const ms = await page.evaluate(() => { ui.filters.clear(); ui.shown = 1000; const t0 = performance.now(); render(); document.body.offsetHeight; const first = performance.now() - t0; const t1 = performance.now(); render(); return [first, performance.now() - t1].map(Math.round); });
+    console.log(`170 campaigns at once, CPU 6x slower: first render ${ms[0]} ms, update ${ms[1]} ms`);
+    check(ms[0] < 1500, `rendering 170 campaigns took ${ms[0]} ms`);
+  },
+  async () => {
+    const page = await open();
+    await go(page, "steam"); await shot(page, "steam-cards");
+    await page.click("[data-arg=hours]"); await shot(page, "steam-hours");
+    await page.click("[data-act=sheet]"); await page.waitForTimeout(50); await shot(page, "steam-choose");
+    const before = calls.length; await page.locator("#sheet [data-act=hoursGame]").nth(6).click();
+    check(calls.slice(before).some(([m, a]) => m === "settings.set" && a.steam.hoursApps.length === 4), "choosing a game saves it");
+    await page.locator("#sheet .primary").click(); check(await page.locator("#sheet").isHidden(), "sheet closes");
+    await page.click("[data-arg=achievements]"); await shot(page, "steam-achievements");
+    await page.locator("[data-act=achievements]").first().click(); await page.waitForSelector("[data-act=pick]");
+    await page.locator("[data-act=pick]:not([disabled])").nth(5).click(); await page.locator("[data-act=pick]:not([disabled])").nth(6).click(); await shot(page, "steam-game");
+    page.on("dialog", d => d.accept()); await page.click("[data-act=applyAch]"); await page.waitForTimeout(80);
+    check(calls.some(([m, a]) => m === "steam.setAchievements" && Object.keys(a.changes).length === 2), "unlock sends the picked achievements");
+    check(await page.evaluate(() => App.back()) && await page.locator("#nav .on").getAttribute("data-arg") === "steam", "back leaves the game, not the app");
+  },
+  async () => {
+    const page = await open();
+    await go(page, "dst"); await shot(page, "dst");
+    await go(page, "settings"); await shot(page, "settings");
+    await page.selectOption("[data-arg=theme]", "light"); await page.selectOption("[data-arg=language]", "en"); await go(page, "home"); await shot(page, "home-light-en");
+  },
+  async () => {
+    const signedOut = s => { s.twitch = { ...s.twitch, loggedIn: false, running: false, channel: null, drops: [], queue: [], status: { code: "stopped", arg: "" } }; s.campaigns = []; s.channels = []; s.steam = { ...s.steam, loggedIn: false, online: false, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], since: 0, custom: "" } }; s.library = []; s.dst = { ...s.dst, running: false, timed: 0, gifts: [], status: { code: "stopped", arg: "" } }; s.history = { events: [], drops: 0, cards: 0, gifts: 0, seconds: 0, secondsByDay: {} }; s.settings.dst.enabled = s.settings.steam.cards = false; };
+    const page = await open({ change: signedOut });
+    await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await page.click("[data-act=showPassword]"); await shot(page, "steam-login");
+    await page.fill("[name=account]", "someone"); await page.evaluate(() => render()); check(await page.inputValue("[name=account]") === "someone", "typed text survives an engine update");
+    const qr = await open({ change: s => { signedOut(s); s.steam.status = { code: "qr", arg: "" }; s.steam.qr = sampleState.qr; } });
+    await go(qr, "steam"); await shot(qr, "steam-qr");
+  },
+  async () => {
+    const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");
+    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "dst"); await shot(small, "small-dst");
+  },
+];
+await Promise.all(jobs.map(j => j().catch(e => failures.push(e.message.split("\n").slice(0, 3).join(" ")))));
+await browser.close();
+console.log(failures.length ? "FAILED\n- " + failures.join("\n- ") : `UI ok, screenshots in ${OUT}`);
+process.exit(failures.length ? 1 : 0);

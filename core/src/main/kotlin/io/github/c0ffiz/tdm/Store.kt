@@ -1,0 +1,115 @@
+package io.github.c0ffiz.tdm
+
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import java.io.File
+import java.time.LocalDate
+
+/** One JSON file holding one immutable value; written through a temp file so a crash can't truncate it. */
+class Store<T>(private val file: File, private val serializer: KSerializer<T>, default: T) {
+    @Volatile var value: T = file.runCatching { json.decodeFromString(serializer, readText()) }.getOrDefault(default)
+        private set
+
+    @Synchronized
+    fun update(change: (T) -> T): T {
+        val new = change(value)
+        if (new != value) {
+            value = new
+            file.parentFile?.mkdirs()
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(json.encodeToString(serializer, new))
+            if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+        }
+        return new
+    }
+}
+
+/** Login tokens. Android encrypts them with the Keystore; the dev server uses a plain file. */
+interface SecretStore {
+    fun get(name: String): String?
+    fun set(name: String, value: String?)
+}
+
+class FileSecretStore(private val dir: File) : SecretStore {
+    override fun get(name: String) = File(dir, "$name.secret").takeIf { it.exists() }?.readText()?.ifEmpty { null }
+    override fun set(name: String, value: String?) {
+        val f = File(dir, "$name.secret")
+        if (value == null) f.delete() else { dir.mkdirs(); f.writeText(value) }
+    }
+}
+
+@Serializable
+enum class PriorityMode { PRIORITY_ONLY, ENDING_SOONEST, LOW_AVAILABILITY }
+
+@Serializable
+data class TwitchSettings(
+    val enabled: Boolean = false,
+    val priority: List<String> = emptyList(),
+    val exclude: List<String> = emptyList(),
+    val priorityMode: PriorityMode = PriorityMode.PRIORITY_ONLY,
+    val unlinked: Boolean = false,
+    val badges: Boolean = false,
+    val pausedCampaigns: List<String> = emptyList(),
+)
+
+@Serializable
+data class SteamSettings(
+    val cards: Boolean = false,
+    val hours: Boolean = false,
+    /** smart: batch games under 2 h until they can drop, then one by one; solo: always one by one. */
+    val strategy: String = "smart",
+    val hoursApps: List<Int> = emptyList(),
+    val customName: String = "",
+    /** invisible | online | offline (don't touch the friends status) */
+    val persona: String = "invisible",
+    val skipApps: List<Int> = emptyList(),
+    val sleepUntil: Long = 0,
+    /** Minutes between two achievements of the unlock queue (random in this range). */
+    val queueMin: Int = 3,
+    val queueMax: Int = 12,
+)
+
+@Serializable
+data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = true)
+
+@Serializable
+data class Settings(
+    val language: String = "auto",
+    val theme: String = "dark",
+    val notifications: Boolean = true,
+    val wifiOnly: Boolean = false,
+    val startOnBoot: Boolean = false,
+    val twitch: TwitchSettings = TwitchSettings(),
+    val steam: SteamSettings = SteamSettings(),
+    val dst: DstSettings = DstSettings(),
+)
+
+@Serializable
+data class Event(val time: Long, val service: String, val kind: String, val title: String, val detail: String = "", val image: String = "")
+
+@Serializable
+data class History(
+    val events: List<Event> = emptyList(),
+    val drops: Int = 0,
+    val cards: Int = 0,
+    val gifts: Int = 0,
+    val achievements: Int = 0,
+    /** Seconds of Steam play time per ISO day (last 30 days) and in total. */
+    val secondsByDay: Map<String, Long> = emptyMap(),
+    val seconds: Long = 0,
+) {
+    fun add(e: Event) = copy(
+        events = (listOf(e) + events).take(200),
+        drops = drops + if (e.kind == "drop") 1 else 0,
+        cards = cards + if (e.kind == "card") 1 else 0,
+        gifts = gifts + if (e.kind == "gift") 1 else 0,
+        achievements = achievements + if (e.kind == "achievement") 1 else 0,
+    )
+
+    fun played(seconds: Long): History {
+        val day = LocalDate.now().toString()
+        val days = (secondsByDay + (day to (secondsByDay[day] ?: 0) + seconds)).toSortedMap()
+        while (days.size > 30) days.remove(days.firstKey())
+        return copy(secondsByDay = days, seconds = this.seconds + seconds)
+    }
+}

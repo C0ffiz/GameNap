@@ -1,0 +1,679 @@
+package io.github.c0ffiz.tdm.steam
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import `in`.dragonbra.javasteam.enums.EPersonaState
+import `in`.dragonbra.javasteam.enums.EResult
+import `in`.dragonbra.javasteam.networking.steam3.IConnectionFactory
+import `in`.dragonbra.javasteam.networking.steam3.ProtocolTypes
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPlayerSteamclient.CPlayer_GetOwnedGames_Request
+import `in`.dragonbra.javasteam.rpc.service.Player
+import `in`.dragonbra.javasteam.steam.authentication.AuthPollResult
+import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
+import `in`.dragonbra.javasteam.steam.authentication.AuthenticationException
+import `in`.dragonbra.javasteam.steam.authentication.IAuthenticator
+import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
+import `in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends
+import `in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.PersonaStateCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamnotifications.callback.ItemAnnouncementsCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamunifiedmessages.SteamUnifiedMessages
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.LogOnDetails
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.SteamUser
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.AccountInfoCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOffCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallback
+import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.PlayingSessionStateCallback
+import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
+import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
+import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
+import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
+import `in`.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration
+import `in`.dragonbra.javasteam.types.KeyValue
+import `in`.dragonbra.javasteam.types.SteamID
+import io.github.c0ffiz.tdm.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.future.await
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.CompletableFuture
+import kotlin.concurrent.thread
+import kotlin.random.Random
+
+@Serializable
+data class QueuedUnlock(val app: Int, val game: String, val id: String, val name: String, val icon: String)
+
+data class OwnedGame(val appId: Int, val name: String, val minutes: Int, val recentMinutes: Int, val lastPlayed: Long)
+
+/**
+ * One Steam account on the Steam network (no Steam client needed): card and hour farming,
+ * achievements and the auth tickets used by the DST module. Runs on [scope]'s single thread.
+ */
+class SteamEngine(
+    private val host: Host,
+    private val scope: CoroutineScope,
+    dataDir: File,
+    private val deviceName: String = "TwitchDropsMiner",
+) {
+    private val log get() = host.log
+    private val settings get() = host.settings.steam
+    private val web = SteamWeb(host.http)
+
+    private val play = PlayHandler()
+    private val stats = StatsHandler()
+    private val tickets = TicketHandler()
+    private val client: SteamClient by lazy {
+        val http = host.http.client
+        SteamClient(SteamConfiguration.create {
+            it.withProtocolTypes(ProtocolTypes.WEB_SOCKET)
+            it.withConnectionFactory(IConnectionFactory { _, _ -> OkHttpWebSocketConnection(http) })
+            it.withHttpClient(http)
+        }).apply { addHandler(play); addHandler(stats); addHandler(tickets) }
+    }
+    private val user get() = client.getHandler(SteamUser::class.java)!!
+    private val friends get() = client.getHandler(SteamFriends::class.java)!!
+
+    // session
+    var status = Status("signed_out"); private set
+    val online get() = status.code == "online"
+    val loggedIn get() = host.secrets.get("steam.token") != null
+    private var pump: Thread? = null
+    private var connecting = false
+    private var wanted = false
+    private var login: Job? = null
+    private var pendingLogin: (suspend () -> AuthPollResult)? = null
+    private var reconnect: Job? = null
+    private val backoff = Backoff(120.0)
+    private var qrUrl: String? = null
+    private var guard: JsonObject? = null
+    private var guardCode: CompletableFuture<String>? = null
+    private var lastCredentials: Pair<String, String>? = null
+    private var steamId = 0L
+    private var persona = ""
+    private var avatar = ""
+    private var accessToken: String? = null
+
+    /** The app is on screen: stay connected so the Steam tab is live even with nothing to farm. */
+    var visible = false
+        set(value) { field = value; update() }
+
+    /** Set by the DST module while it needs tickets. */
+    var neededByOthers = false
+        set(value) { if (field != value) { field = value; update() } }
+
+    /** False while "Wi-Fi only" forbids the network. */
+    var allowed = true
+
+    // farming
+    private var farm: Job? = null
+    private val signal = Channel<Unit>(Channel.CONFLATED)
+    var library: List<OwnedGame> = emptyList(); private set
+    private var cardGames: List<CardGame>? = null
+    private var cardError: String? = null
+    private var currentCard = 0
+    private var currentCardSince = 0L
+    private val stalled = HashSet<Int>()
+    private var nextCardCheck = 0L
+    private var nextCardScan = 0L
+    private var playing = Plan("none", emptyList())
+    private var playingSince = 0L
+    private var blockedBy = 0
+    private var sessionCards = 0
+    private var sessionSeconds = 0L
+    private val queue = Store(File(dataDir, "steam-queue.json"), ListSerializer(QueuedUnlock.serializer()), emptyList())
+    private var nextUnlock = 0L
+
+    private data class Plan(val kind: String, val apps: List<Int>, val custom: String = "")
+
+    // ---------------------------------------------------------------- connection
+
+    private fun setStatus(code: String, arg: String = "") {
+        if (status.code != code || status.arg != arg) {
+            status = Status(code, arg)
+            log.info("steam", "$code $arg".trim())
+        }
+        host.touch("steam")
+    }
+
+    val hasQueue get() = queue.value.isNotEmpty()
+    private val needed get() = login?.isActive == true || pendingLogin != null ||
+        loggedIn && allowed && (visible || neededByOthers || settings.cards || settings.hours || hasQueue)
+
+    /** Connects, disconnects or re-plans after any change of settings, visibility or queue. */
+    fun update() {
+        wanted = needed
+        if (wanted && !client.isConnected && !connecting && reconnect?.isActive != true) connect()
+        if (!wanted && client.isConnected) { log.info("steam", "nothing to do, disconnecting"); client.disconnect() }
+        signal.trySend(Unit)
+        host.touch("steam")
+    }
+
+    private fun connect() {
+        if (pump == null) {
+            val callbacks = CallbackManager(client)
+            callbacks.subscribe(ConnectedCallback::class.java) { scope.launch { onConnected() } }
+            callbacks.subscribe(DisconnectedCallback::class.java) { scope.launch { onDisconnected() } }
+            callbacks.subscribe(LoggedOnCallback::class.java) { scope.launch { onLoggedOn(it) } }
+            callbacks.subscribe(LoggedOffCallback::class.java) { log.info("steam", "logged off: ${it.result}") }
+            callbacks.subscribe(AccountInfoCallback::class.java) { scope.launch { persona = it.personaName; host.touch("steam") } }
+            callbacks.subscribe(PersonaStateCallback::class.java) { if (it.friendId.convertToUInt64() == steamId) scope.launch { onPersona(it) } }
+            callbacks.subscribe(PlayingSessionStateCallback::class.java) { scope.launch { onPlayingElsewhere(it) } }
+            callbacks.subscribe(ItemAnnouncementsCallback::class.java) {
+                if (it.count > 0) scope.launch { nextCardCheck = minOf(nextCardCheck, System.currentTimeMillis() + 5_000); signal.trySend(Unit) }
+            }
+            pump = thread(name = "steam-callbacks", isDaemon = true) {
+                while (true) runCatching { callbacks.runWaitCallbacks(5_000) }.onFailure { log.warn("steam", "callback: ${it.message}") }
+            }
+        }
+        connecting = true
+        setStatus("connecting")
+        scope.launch(Dispatchers.IO) {
+            runCatching { client.connect() }.onFailure { scope.launch { log.warn("steam", "connect: ${it.message}"); onDisconnected() } }
+        }
+    }
+
+    private fun onConnected() {
+        connecting = false
+        val flow = pendingLogin
+        if (flow != null) {
+            pendingLogin = null
+            login = scope.launch { finishLogin(flow) }
+            return
+        }
+        val token = host.secrets.get("steam.token") ?: return client.disconnect()
+        logOn(host.secrets.get("steam.account").orEmpty(), token)
+    }
+
+    private fun logOn(account: String, token: String) {
+        setStatus("logging_in", account)
+        val loginId = host.secrets.get("steam.loginId")?.toIntOrNull()
+            ?: Random.nextInt(1_000, Int.MAX_VALUE).also { host.secrets.set("steam.loginId", "$it") } // lets the PC client stay logged in
+        user.logOn(LogOnDetails(username = account, accessToken = token, shouldRememberPassword = true, loginID = loginId, machineName = deviceName))
+    }
+
+    private fun onDisconnected() {
+        connecting = false
+        farm?.cancel()
+        farm = null
+        playing = Plan("none", emptyList())
+        accessToken = null
+        blockedBy = 0
+        if (login?.isActive == true && status.code != "connecting") login?.cancel()
+        if (!needed) return setStatus(if (loggedIn) "offline" else if (status.code == "error") return else "signed_out")
+        val wait = backoff.nextMillis().coerceAtLeast(2_000)
+        setStatus("reconnecting", "${wait / 1000}")
+        reconnect?.cancel()
+        reconnect = scope.launch { delay(wait); if (needed) connect() }
+    }
+
+    private suspend fun onLoggedOn(callback: LoggedOnCallback) {
+        when (callback.result) {
+            EResult.OK -> Unit
+            EResult.InvalidPassword, EResult.InvalidSignature, EResult.AccessDenied, EResult.Expired, EResult.Revoked,
+            EResult.AccountLogonDenied, EResult.AccountLoginDeniedNeedTwoFactor -> {
+                host.secrets.set("steam.token", null)
+                return fail("session_expired", "${callback.result}")
+            }
+            else -> return log.warn("steam", "log on refused: ${callback.result} / ${callback.extendedResult}") // Steam disconnects us; we retry
+        }
+        backoff.reset()
+        steamId = callback.clientSteamID!!.convertToUInt64()
+        host.secrets.set("steam.id", "$steamId")
+        setStatus("online")
+        applyPersona()
+        friends.requestFriendInfo(SteamID(steamId))
+        farm = scope.launch {
+            launch { guarded(log, "steam", "Library") { loadLibrary() } }
+            farmLoop()
+        }
+    }
+
+    fun applyPersona() {
+        if (online) friends.setPersonaState(when (settings.persona) {
+            "invisible" -> EPersonaState.Invisible
+            "online" -> EPersonaState.Online
+            else -> EPersonaState.Offline
+        })
+    }
+
+    private fun onPersona(state: PersonaStateCallback) {
+        if (state.playerName.isNotEmpty()) persona = state.playerName
+        val hash = state.avatarHash.joinToString("") { "%02x".format(it) }
+        if (hash.trim('0').isNotEmpty()) avatar = "https://avatars.steamstatic.com/${hash}_medium.jpg"
+        host.touch("steam")
+    }
+
+    private fun onPlayingElsewhere(state: PlayingSessionStateCallback) {
+        val app = if (state.isPlayingBlocked) state.playingAppID.takeIf { it != 0 } ?: -1 else 0
+        if (app == blockedBy) return
+        blockedBy = app
+        log.info("steam", if (app != 0) "You are playing on another device, farming paused" else "The other device stopped playing, resuming")
+        playing = Plan("none", emptyList()) // Steam closed our games too: send them again when free
+        signal.trySend(Unit)
+        host.touch("steam")
+    }
+
+    // ---------------------------------------------------------------- login
+
+    private fun fail(code: String, detail: String) {
+        qrUrl = null; guard = null; guardCode = null
+        setStatus("error", code)
+        log.warn("steam", "$code: $detail")
+        client.disconnect()
+    }
+
+    private fun startLogin(flow: suspend () -> AuthPollResult) {
+        cancelLogin()
+        pendingLogin = flow
+        reconnect?.cancel()
+        backoff.reset()
+        if (client.isConnected) onConnected() else { connecting = false; connect() }
+    }
+
+    fun cancelLogin() {
+        login?.cancel(); login = null
+        pendingLogin = null
+        qrUrl = null; guard = null; guardCode = null
+        if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); if (client.isConnected) client.disconnect() }
+        host.touch("steam")
+    }
+
+    private fun details() = AuthSessionDetails().apply {
+        deviceFriendlyName = deviceName
+        persistentSession = true
+    }
+
+    /** QR login. On the phone itself, the same link opens the Steam app's approval screen. */
+    fun loginWithQr() = startLogin {
+        setStatus("qr_wait")
+        val session = client.authentication.beginAuthSessionViaQR(details()).await()
+        fun show(url: String) { qrUrl = url; setStatus("qr") }
+        show(session.challengeUrl)
+        session.challengeUrlChanged = IChallengeUrlChanged { s -> scope.launch { if (qrUrl != null) s?.let { show(it.challengeUrl) } } }
+        session.pollingWaitForResult().await()
+    }
+
+    fun loginWithPassword(account: String, password: String, preferCode: Boolean = false) {
+        lastCredentials = account to password
+        startLogin {
+            setStatus("password_wait")
+            val session = client.authentication.beginAuthSessionViaCredentials(details().apply {
+                username = account
+                this.password = password
+                guardData = host.secrets.get("steam.guard")
+                authenticator = object : IAuthenticator {
+                    override fun getDeviceCode(previousCodeWasIncorrect: Boolean) = askCode("device", previousCodeWasIncorrect)
+                    override fun getEmailCode(email: String?, previousCodeWasIncorrect: Boolean) = askCode("email", previousCodeWasIncorrect, email.orEmpty())
+                    override fun acceptDeviceConfirmation(): CompletableFuture<Boolean> {
+                        if (!preferCode) scope.launch { guard = obj("type" to "confirm"); setStatus("guard", "confirm") }
+                        return CompletableFuture.completedFuture(!preferCode)
+                    }
+                }
+            }).await()
+            session.pollingWaitForResult().await()
+        }
+    }
+
+    private fun askCode(type: String, wrong: Boolean, email: String = ""): CompletableFuture<String> {
+        val answer = CompletableFuture<String>()
+        scope.launch { guardCode = answer; guard = obj("type" to type, "wrong" to wrong, "email" to email); setStatus("guard", type); host.touch("steam") }
+        return answer
+    }
+
+    fun submitGuardCode(code: String) {
+        guard = null
+        setStatus("password_wait")
+        guardCode?.complete(code.trim())
+    }
+
+    /** "I'd rather type the code" on the approve-in-the-app step. */
+    fun useCodeInstead() = lastCredentials?.let { (account, password) -> loginWithPassword(account, password, preferCode = true) }
+
+    private suspend fun finishLogin(flow: suspend () -> AuthPollResult) {
+        val result = try {
+            flow()
+        } catch (e: CancellationException) {
+            // JavaSteam reports an expired QR / rejected request as a cancelled future
+            if (currentCoroutineContext().isActive) fail("login_expired", "${e.message}")
+            throw e
+        } catch (e: AuthenticationException) {
+            return fail(if (e.result == EResult.InvalidPassword) "wrong_password" else "login_refused", "${e.result}")
+        } catch (e: Exception) {
+            return fail("login_refused", "${e.message}")
+        }
+        lastCredentials = null
+        qrUrl = null; guard = null; guardCode = null
+        host.secrets.set("steam.account", result.accountName)
+        host.secrets.set("steam.token", result.refreshToken)
+        result.newGuardData?.takeIf { it.isNotEmpty() }?.let { host.secrets.set("steam.guard", it) }
+        logOn(result.accountName, result.refreshToken)
+    }
+
+    fun logout() {
+        cancelLogin()
+        listOf("steam.token", "steam.account", "steam.id", "steam.guard").forEach { host.secrets.set(it, null) }
+        library = emptyList(); cardGames = null; persona = ""; avatar = ""; steamId = 0
+        queue.update { emptyList() }
+        host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false)) }
+        if (client.isConnected) runCatching { user.logOff() }
+        client.disconnect()
+        setStatus("signed_out")
+        host.touch("library")
+    }
+
+    private suspend fun webToken(renew: Boolean = false): String {
+        accessToken?.takeIf { !renew }?.let { return it }
+        val refresh = host.secrets.get("steam.token") ?: throw SteamError("signed out")
+        val result = client.authentication.generateAccessTokenForApp(SteamID(steamId), refresh, true).await()
+        if (result.refreshToken.isNotEmpty()) host.secrets.set("steam.token", result.refreshToken)
+        return result.accessToken.also { accessToken = it }
+    }
+
+    private suspend fun <T> withWeb(block: suspend (String) -> T): T = try {
+        block(webToken())
+    } catch (e: WebSessionExpired) {
+        block(webToken(renew = true))
+    }
+
+    // ---------------------------------------------------------------- farming
+
+    private suspend fun loadLibrary() {
+        val request = CPlayer_GetOwnedGames_Request.newBuilder()
+            .setSteamid(steamId).setIncludeAppinfo(true).setIncludePlayedFreeGames(true).build()
+        val service = client.getHandler(SteamUnifiedMessages::class.java)!!.createService(Player::class.java)
+        val answer = withTimeout(30_000) { service.getOwnedGames(request).await() }
+        if (answer.result != EResult.OK) throw SteamError("${answer.result}")
+        library = answer.body.gamesList.map { OwnedGame(it.appid, it.name, it.playtimeForever, it.playtime2Weeks, it.rtimeLastPlayed.toLong()) }
+            .sortedByDescending { it.lastPlayed }
+        log.info("steam", "${library.size} games in the library")
+        host.touch("library"); host.touch("steam")
+    }
+
+    fun rescan() { nextCardScan = 0; stalled.clear(); cardError = null; signal.trySend(Unit) }
+
+    fun gameName(app: Int) = library.firstOrNull { it.appId == app }?.name ?: cardGames?.firstOrNull { it.appId == app }?.name ?: "App $app"
+
+    /**
+     * Every minute (or as soon as something changes): count the time, check the cards, unlock what is
+     * due, then tell Steam what is being "played" if that changed.
+     */
+    private suspend fun farmLoop() {
+        var last = System.currentTimeMillis()
+        while (true) {
+            val now = System.currentTimeMillis()
+            count((now - last) / 1000)
+            last = now
+            if (settings.sleepUntil in 1..now) {
+                log.info("steam", "Sleep timer: farming stopped")
+                host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false, sleepUntil = 0)) }
+            }
+            if (blockedBy == 0) {
+                if (settings.cards) guarded(log, "steam", "Cards") { checkCards(now) }
+                if (queue.value.isNotEmpty() && now >= nextUnlock) unlockNext()
+            }
+            val plan = plan()
+            if (plan != playing) {
+                play.play(plan.apps, plan.custom)
+                playing = plan
+                playingSince = now
+                nextCardCheck = now + CHECK_EVERY
+                if (plan.kind != "none") log.info("steam", "${plan.kind}: ${(listOf(plan.custom).filter { it.isNotEmpty() } + plan.apps.map(::gameName)).take(4).joinToString()}${if (plan.apps.size > 4) " +${plan.apps.size - 4}" else ""}")
+            }
+            host.touch("steam")
+            withTimeoutOrNull(minOf(60_000L, if (queue.value.isEmpty()) 60_000L else (nextUnlock - now).coerceAtLeast(1_000))) { signal.receive() }
+        }
+    }
+
+    private fun count(seconds: Long) {
+        if (seconds <= 0 || playing.apps.isEmpty() && playing.custom.isEmpty()) return
+        sessionSeconds += seconds
+        host.played(seconds)
+        cardGames = cardGames?.map { if (it.appId in playing.apps) it.copy(hours = it.hours + seconds / 3600.0) else it }
+    }
+
+    private fun plan(): Plan {
+        val s = settings
+        val extra = if (s.hours) s.hoursApps else emptyList()
+        if (blockedBy != 0) return Plan("none", emptyList())
+        val games = if (s.cards) cardGames.orEmpty().filter { it.cards > 0 && it.appId !in s.skipApps } else emptyList()
+        if (games.isNotEmpty()) {
+            val ready = games.filter { it.hours >= HOURS_TO_DROP }
+            if (s.strategy == "smart" && ready.isEmpty()) {
+                // nothing can drop yet: run many at once until they reach the 2 hours
+                currentCard = 0
+                return Plan("warmup", (games.sortedByDescending { it.hours }.map { it.appId } + extra).distinct().take(PlayHandler.MAX_GAMES))
+            }
+            val candidates = ready.ifEmpty { games }
+            if (candidates.none { it.appId == currentCard && it.appId !in stalled }) {
+                currentCard = candidates.minWith(compareBy({ it.appId in stalled }, { -it.hours })).appId
+                currentCardSince = System.currentTimeMillis()
+            }
+            return Plan("cards", listOf(currentCard)) // cards only drop reliably with a single game running
+        }
+        currentCard = 0
+        return if (s.hours && (extra.isNotEmpty() || s.customName.isNotBlank()))
+            Plan("hours", extra.distinct().take(PlayHandler.MAX_GAMES - if (s.customName.isBlank()) 0 else 1), s.customName.trim())
+        else Plan("none", emptyList())
+    }
+
+    private suspend fun checkCards(now: Long) {
+        val games = cardGames
+        val warmedUp = playing.kind == "warmup" && games.orEmpty().any { it.appId in playing.apps && it.hours >= HOURS_TO_DROP }
+        if (games == null || now >= nextCardScan || warmedUp || playing.kind == "warmup" && now >= nextCardCheck) {
+            val found = try {
+                withWeb { web.cardGames(steamId, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                cardError = e.message ?: e.javaClass.simpleName
+                nextCardScan = now + 600_000
+                nextCardCheck = now + CHECK_EVERY
+                throw e
+            }
+            games?.forEach { old -> if (old.appId in playing.apps) dropped(old, old.cards - (found.firstOrNull { it.appId == old.appId }?.cards ?: 0)) }
+            // the page rounds the hours: never go back below what we counted ourselves
+            cardGames = found.map { new -> new.copy(hours = maxOf(new.hours, games?.firstOrNull { it.appId == new.appId }?.hours ?: 0.0)) }
+            cardError = null
+            nextCardScan = now + 6 * 3_600_000
+            nextCardCheck = now + CHECK_EVERY
+            log.info("steam", "${found.sumOf { it.cards }} card drops left in ${found.size} games")
+        } else if (currentCard != 0 && now >= nextCardCheck) {
+            nextCardCheck = now + CHECK_EVERY
+            val old = games.first { it.appId == currentCard }
+            val new = withWeb { web.cardsLeft(steamId, it, currentCard) } ?: return
+            if (new.cards < old.cards) {
+                dropped(old, old.cards - new.cards)
+                currentCardSince = now
+            } else if (now - currentCardSince > 5 * 3_600_000) {
+                stalled += currentCard // no card in 5 hours: give the others a turn
+            }
+            cardGames = cardGames?.map { if (it.appId == old.appId) it.copy(cards = new.cards, hours = maxOf(it.hours, new.hours)) else it }?.filter { it.cards > 0 }
+        }
+    }
+
+    private fun dropped(game: CardGame, count: Int) = repeat(count.coerceIn(0, 20)) {
+        sessionCards++
+        host.event(Event(System.currentTimeMillis(), "steam", "card", game.name, image = header(game.appId)), notify = it == 0)
+    }
+
+    // ---------------------------------------------------------------- achievements
+
+    data class Achievement(val stat: Int, val bit: Int, val id: String, val name: String, val description: String, val icon: String, val iconGray: String, val hidden: Boolean, val protected: Boolean, val unlockedAt: Long, val unlocked: Boolean)
+
+    private class AppStats(val crc: Int, val values: Map<Int, Int>, val achievements: List<Achievement>)
+
+    private suspend fun appStats(app: Int, language: String): AppStats {
+        if (!online) throw SteamError("offline")
+        val answer = stats.get(app, steamId)
+        val values = answer.statsList.associate { it.statId to it.statValue }
+        val times = answer.achievementBlocksList.associate { it.achievementId to it.unlockTimeList }
+        val schema = KeyValue().apply { tryReadAsBinary(ByteArrayInputStream(answer.schema.toByteArray())) }
+        return AppStats(answer.crcStats, values, parseSchema(schema, language, values, times))
+    }
+
+    suspend fun achievements(app: Int, language: String): JsonObject {
+        val found = appStats(app, language).achievements
+        val rarity = runCatching { globalRarity(app) }.getOrDefault(emptyMap())
+        return obj(
+            "app" to app, "name" to gameName(app),
+            "achievements" to found.sortedWith(compareBy({ !it.unlocked }, { -(rarity[it.id] ?: 0.0) })).map {
+                obj(
+                    "id" to it.id, "name" to it.name, "description" to it.description, "icon" to icon(app, if (it.unlocked) it.icon else it.iconGray.ifEmpty { it.icon }),
+                    "hidden" to it.hidden, "protected" to it.protected, "unlocked" to it.unlocked, "time" to it.unlockedAt * 1000, "rarity" to rarity[it.id],
+                )
+            },
+        )
+    }
+
+    private suspend fun globalRarity(app: Int): Map<String, Double> {
+        val answer = host.http.request("GET", "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid=$app", maxTries = 2)
+        return json.parseToJsonElement(answer.body).obj("achievementpercentages").arr("achievements")
+            .associate { it.str("name").orEmpty() to (it.str("percent")?.toDoubleOrNull() ?: 0.0) }
+    }
+
+    /** Unlocks or locks achievements now. Returns how many Steam accepted. */
+    suspend fun setAchievements(app: Int, changes: Map<String, Boolean>): Int {
+        val current = appStats(app, "english")
+        val allowed = current.achievements.filter { it.id in changes && !it.protected && it.unlocked != changes[it.id] }
+        if (allowed.isEmpty()) return 0
+        val new = HashMap<Int, Int>()
+        for (a in allowed) {
+            val mask = new[a.stat] ?: current.values[a.stat] ?: 0
+            new[a.stat] = if (changes[a.id] == true) mask or (1 shl a.bit) else mask and (1 shl a.bit).inv()
+        }
+        val before = playing
+        play.play((listOf(app) + before.apps).distinct(), before.custom) // Steam only accepts stats of a running game
+        delay(500)
+        val refused = try {
+            stats.store(app, steamId, current.crc, new)
+        } finally {
+            play.play(before.apps, before.custom)
+        }
+        val done = allowed.filter { it.stat !in refused }
+        log.info("steam", "${gameName(app)}: ${done.size}/${allowed.size} achievements changed")
+        done.filter { changes[it.id] == true }.forEach {
+            host.event(Event(System.currentTimeMillis(), "steam", "achievement", it.name, gameName(app), icon(app, it.icon)), notify = false)
+        }
+        return done.size
+    }
+
+    fun enqueue(items: List<QueuedUnlock>) {
+        queue.update { old -> (old + items).distinctBy { it.app to it.id } }
+        if (nextUnlock < System.currentTimeMillis()) scheduleUnlock()
+        update()
+    }
+
+    fun clearQueue(app: Int? = null) { queue.update { q -> if (app == null) emptyList() else q.filter { it.app != app } }; update() }
+
+    private fun scheduleUnlock() {
+        val from = settings.queueMin.coerceAtLeast(1)
+        nextUnlock = System.currentTimeMillis() + Random.nextLong(from * 60_000L, maxOf(settings.queueMax, from) * 60_000L + 1)
+    }
+
+    private suspend fun unlockNext() {
+        val item = queue.value.first()
+        scheduleUnlock()
+        try {
+            setAchievements(item.app, mapOf(item.id to true))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("steam", "Unlock of ${item.name} failed: ${e.message}")
+        }
+        queue.update { q -> q.filterNot { it.app == item.app && it.id == item.id } }
+    }
+
+    // ---------------------------------------------------------------- tickets (DST)
+
+    suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (String) -> T): T {
+        val before = playing
+        if (showPlaying) { play.play((listOf(app) + before.apps).distinct(), before.custom); delay(1_000) }
+        val ticket = tickets.create(app)
+        return try {
+            use(ticket.hex)
+        } finally {
+            tickets.cancel(ticket)
+            if (showPlaying) play.play(before.apps, before.custom)
+        }
+    }
+
+    // ---------------------------------------------------------------- snapshots
+
+    fun summary(): String? = when (playing.kind) {
+        "none" -> if (blockedBy != 0) "⏸" else null
+        "cards" -> "${gameName(playing.apps.first())} (${cardGames.orEmpty().sumOf { it.cards }} 🃏)"
+        else -> "${playing.apps.size + if (playing.custom.isEmpty()) 0 else 1} 🎮"
+    }
+
+    fun snapshot(): JsonObject {
+        val s = settings
+        return obj(
+            "status" to status.toJson(), "loggedIn" to loggedIn, "online" to online,
+            "user" to obj("name" to persona.ifEmpty { host.secrets.get("steam.account").orEmpty() }, "avatar" to avatar, "id" to "$steamId"),
+            "qr" to qrUrl?.let { obj("url" to it, "path" to qrPath(it)) }, "guard" to guard,
+            "playing" to obj(
+                "kind" to playing.kind, "since" to playingSince, "custom" to playing.custom,
+                "apps" to playing.apps.map { obj("id" to it, "name" to gameName(it), "image" to header(it)) },
+            ),
+            "blockedBy" to blockedBy.takeIf { it != 0 }?.let { if (it > 0) gameName(it) else "?" },
+            "session" to obj("seconds" to sessionSeconds, "cards" to sessionCards),
+            "cards" to obj(
+                "scanned" to (cardGames != null), "error" to cardError, "total" to cardGames.orEmpty().sumOf { it.cards },
+                "nextCheck" to nextCardCheck,
+                "games" to cardGames.orEmpty().sortedWith(compareBy({ it.appId in s.skipApps }, { it.appId !in playing.apps }, { -it.cards })).map {
+                    obj("id" to it.appId, "name" to it.name, "image" to header(it.appId), "cards" to it.cards, "hours" to it.hours, "active" to (it.appId in playing.apps), "skip" to (it.appId in s.skipApps))
+                },
+            ),
+            "hours" to s.hoursApps.map { obj("id" to it, "name" to gameName(it), "image" to header(it)) },
+            "queue" to queue.value.map { obj("app" to it.app, "game" to it.game, "id" to it.id, "name" to it.name, "icon" to it.icon) },
+            "nextUnlock" to if (queue.value.isEmpty()) 0 else nextUnlock,
+        )
+    }
+
+    fun librarySnapshot() = JsonArray(library.map {
+        obj("id" to it.appId, "name" to it.name, "minutes" to it.minutes, "recent" to it.recentMinutes, "image" to header(it.appId))
+    })
+
+    companion object {
+        const val HOURS_TO_DROP = 2.0
+        private const val CHECK_EVERY = 5 * 60_000L
+
+        fun header(app: Int) = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/$app/header.jpg"
+        private fun icon(app: Int, file: String) = if (file.isEmpty()) "" else "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/$app/$file"
+
+        /** The QR code as an SVG path of 1x1 squares, prefixed by its size ("29 M0 0h1v1h-1z…"). */
+        fun qrPath(text: String): String {
+            val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
+            return buildString {
+                append(m.width).append(' ')
+                for (y in 0 until m.height) for (x in 0 until m.width) if (m[x, y]) append("M$x ${y}h1v1h-1z")
+            }
+        }
+
+        fun parseSchema(schema: KeyValue, language: String, values: Map<Int, Int>, times: Map<Int, List<Int>>): List<Achievement> {
+            fun text(kv: KeyValue) = kv[language].value ?: kv["english"].value ?: kv.value.orEmpty()
+            return schema["stats"].children.flatMap { stat ->
+                val statId = stat.name?.toIntOrNull() ?: return@flatMap emptyList()
+                stat["bits"].children.mapNotNull { bit ->
+                    val index = bit["bit"].asInteger(bit.name?.toIntOrNull() ?: 0)
+                    val id = bit["name"].value
+                    if (id.isNullOrEmpty() || index !in 0..31) return@mapNotNull null
+                    val display = bit["display"]
+                    val time = times[statId]?.getOrNull(index) ?: 0
+                    Achievement(
+                        statId, index, id, text(display["name"]).ifEmpty { id }, text(display["desc"]), display["icon"].value.orEmpty(),
+                        display["icon_gray"].value.orEmpty(), display["hidden"].value == "1",
+                        // bit 2 = only the game's own servers may set it
+                        protected = bit["permission"].asInteger(stat["permission"].asInteger()) and 2 != 0,
+                        unlockedAt = time.toLong(), unlocked = time != 0 || (values[statId] ?: 0) shr index and 1 == 1,
+                    )
+                }
+            }
+        }
+    }
+}
