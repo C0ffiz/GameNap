@@ -34,6 +34,11 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch();
 const failures = [];
+/** The page sends its calls asynchronously: wait for the matching one. */
+async function called(match, what, from = 0) {
+  for (let i = 0; i < 100; i++) { if (calls.slice(from).some(([m, a]) => match(m, a))) return; await new Promise(r => setTimeout(r, 20)); }
+  failures.push(what);
+}
 const check = (ok, what) => { if (!ok) failures.push(what); };
 
 async function open({ width = 390, height = 844, settings = {}, change = () => {} } = {}) {
@@ -70,7 +75,7 @@ const jobs = [
     await page.fill("[data-input=query]", "Jogo 17"); check(await page.locator("article").count() < 15, "search filters the campaigns");
     check(await page.evaluate(() => document.activeElement.value) === "Jogo 17", "typing keeps the focus while the list changes");
     await page.fill("[data-input=query]", ""); await page.click("[data-act=pauseCampaign]");
-    check(calls.some(([m, a]) => m === "twitch.pause" && a.paused), "pause reaches the engine");
+    await called((m, a) => m === "twitch.pause" && a.paused, "pause reaches the engine");
     await page.click("[data-arg=channels]"); await shot(page, "twitch-channels");
     // the 1.x app froze ~15 s here: re-rendering every campaign must stay cheap even on a slow phone
     await page.click("[data-arg=campaigns]");
@@ -85,13 +90,14 @@ const jobs = [
     await page.click("[data-arg=hours]"); await shot(page, "steam-hours");
     await page.click("[data-act=sheet]"); await page.waitForTimeout(50); await shot(page, "steam-choose");
     const before = calls.length; await page.locator("#sheet [data-act=hoursGame]").nth(6).click();
-    check(calls.slice(before).some(([m, a]) => m === "settings.set" && a.steam.hoursApps.length === 4), "choosing a game saves it");
+    await called((m, a) => m === "settings.set" && a.steam?.hoursApps?.length === 4, "choosing a game saves it", before);
     await page.locator("#sheet .primary").click(); check(await page.locator("#sheet").isHidden(), "sheet closes");
     await page.click("[data-arg=achievements]"); await shot(page, "steam-achievements");
     await page.locator("[data-act=achievements]").first().click(); await page.waitForSelector("[data-act=pick]");
     await page.locator("[data-act=pick]:not([disabled])").nth(5).click(); await page.locator("[data-act=pick]:not([disabled])").nth(6).click(); await shot(page, "steam-game");
-    page.on("dialog", d => d.accept()); await page.click("[data-act=applyAch]"); await page.waitForTimeout(80);
-    check(calls.some(([m, a]) => m === "steam.setAchievements" && Object.keys(a.changes).length === 2), "unlock sends the picked achievements");
+    page.on("dialog", d => d.accept()); await page.click("[data-act=applyAch]"); 
+    await called((m, a) => m === "steam.setAchievements" && Object.keys(a.changes).length === 2, "unlock sends the picked achievements");
+    await page.waitForTimeout(50);
     check(await page.evaluate(() => App.back()) && await page.locator("#nav .on").getAttribute("data-arg") === "steam", "back leaves the game, not the app");
   },
   async () => {

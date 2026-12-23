@@ -50,6 +50,33 @@ data class QueuedUnlock(val app: Int, val game: String, val id: String, val name
 
 data class OwnedGame(val appId: Int, val name: String, val minutes: Int, val recentMinutes: Int, val lastPlayed: Long)
 
+/** What Steam should see running: kind is none, cards (one game), warmup (many) or hours. */
+data class Plan(val kind: String, val apps: List<Int> = emptyList(), val custom: String = "") {
+    companion object {
+        /** Restricted accounts get no card drops before this much play time. */
+        const val HOURS_TO_DROP = 2.0
+
+        fun choose(s: SteamSettings, cards: List<CardGame>, current: Int, stalled: Set<Int>): Plan {
+            val games = if (s.cards) cards.filter { it.cards > 0 && it.appId !in s.skipApps } else emptyList()
+            val hours = if (s.hours) s.hoursApps else emptyList()
+            if (games.isNotEmpty()) {
+                val ready = games.filter { it.hours >= HOURS_TO_DROP }
+                // nothing can drop yet: run many at once until they reach the 2 hours
+                if (s.strategy == "smart" && ready.isEmpty())
+                    return Plan("warmup", (games.sortedByDescending { it.hours }.map { it.appId } + hours).distinct().take(PlayHandler.MAX_GAMES))
+                // cards only drop reliably with a single game running; stay on it until it is done
+                val candidates = ready.ifEmpty { games }
+                val next = candidates.firstOrNull { it.appId == current && it.appId !in stalled }
+                    ?: candidates.minWith(compareBy({ it.appId in stalled }, { -it.hours }))
+                return Plan("cards", listOf(next.appId))
+            }
+            val custom = if (s.hours) s.customName.trim() else ""
+            return if (hours.isEmpty() && custom.isEmpty()) Plan("none")
+            else Plan("hours", hours.distinct().take(PlayHandler.MAX_GAMES - if (custom.isEmpty()) 0 else 1), custom)
+        }
+    }
+}
+
 /**
  * One Steam account on the Steam network (no Steam client needed): card and hour farming,
  * achievements and the auth tickets used by the DST module. Runs on [scope]'s single thread.
@@ -75,6 +102,8 @@ class SteamEngine(
             it.withHttpClient(http)
         }).apply { addHandler(play); addHandler(stats); addHandler(tickets) }
     }
+    /** Doesn't create the client just to answer no. */
+    private val connected get() = pump != null && client.isConnected
     private val user get() = client.getHandler(SteamUser::class.java)!!
     private val friends get() = client.getHandler(SteamFriends::class.java)!!
 
@@ -120,15 +149,13 @@ class SteamEngine(
     private val stalled = HashSet<Int>()
     private var nextCardCheck = 0L
     private var nextCardScan = 0L
-    private var playing = Plan("none", emptyList())
+    private var playing = Plan("none")
     private var playingSince = 0L
     private var blockedBy = 0
     private var sessionCards = 0
     private var sessionSeconds = 0L
     private val queue = Store(File(dataDir, "steam-queue.json"), ListSerializer(QueuedUnlock.serializer()), emptyList())
     private var nextUnlock = 0L
-
-    private data class Plan(val kind: String, val apps: List<Int>, val custom: String = "")
 
     // ---------------------------------------------------------------- connection
 
@@ -147,8 +174,8 @@ class SteamEngine(
     /** Connects, disconnects or re-plans after any change of settings, visibility or queue. */
     fun update() {
         wanted = needed
-        if (wanted && !client.isConnected && !connecting && reconnect?.isActive != true) connect()
-        if (!wanted && client.isConnected) { log.info("steam", "nothing to do, disconnecting"); client.disconnect() }
+        if (wanted && !connected && !connecting && reconnect?.isActive != true) connect()
+        if (!wanted && connected) { log.info("steam", "nothing to do, disconnecting"); client.disconnect() }
         signal.trySend(Unit)
         host.touch("steam")
     }
@@ -200,7 +227,7 @@ class SteamEngine(
         connecting = false
         farm?.cancel()
         farm = null
-        playing = Plan("none", emptyList())
+        playing = Plan("none")
         accessToken = null
         blockedBy = 0
         if (login?.isActive == true && status.code != "connecting") login?.cancel()
@@ -253,7 +280,7 @@ class SteamEngine(
         if (app == blockedBy) return
         blockedBy = app
         log.info("steam", if (app != 0) "You are playing on another device, farming paused" else "The other device stopped playing, resuming")
-        playing = Plan("none", emptyList()) // Steam closed our games too: send them again when free
+        playing = Plan("none") // Steam closed our games too: send them again when free
         signal.trySend(Unit)
         host.touch("steam")
     }
@@ -272,14 +299,14 @@ class SteamEngine(
         pendingLogin = flow
         reconnect?.cancel()
         backoff.reset()
-        if (client.isConnected) onConnected() else { connecting = false; connect() }
+        if (connected) onConnected() else { connecting = false; connect() }
     }
 
     fun cancelLogin() {
         login?.cancel(); login = null
         pendingLogin = null
         qrUrl = null; guard = null; guardCode = null
-        if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); if (client.isConnected) client.disconnect() }
+        if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); if (connected) client.disconnect() }
         host.touch("steam")
     }
 
@@ -342,7 +369,11 @@ class SteamEngine(
             if (currentCoroutineContext().isActive) fail("login_expired", "${e.message}")
             throw e
         } catch (e: AuthenticationException) {
-            return fail(if (e.result == EResult.InvalidPassword) "wrong_password" else "login_refused", "${e.result}")
+            return fail(when (e.result) {
+                EResult.InvalidPassword -> "wrong_password"
+                EResult.Expired, EResult.FileNotFound -> "login_expired"
+                else -> "login_refused"
+            }, "${e.result}")
         } catch (e: Exception) {
             return fail("login_refused", "${e.message}")
         }
@@ -360,8 +391,7 @@ class SteamEngine(
         library = emptyList(); cardGames = null; persona = ""; avatar = ""; steamId = 0
         queue.update { emptyList() }
         host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false)) }
-        if (client.isConnected) runCatching { user.logOff() }
-        client.disconnect()
+        if (connected) { runCatching { user.logOff() }; client.disconnect() }
         setStatus("signed_out")
         host.touch("library")
     }
@@ -421,7 +451,7 @@ class SteamEngine(
                 play.play(plan.apps, plan.custom)
                 playing = plan
                 playingSince = now
-                nextCardCheck = now + CHECK_EVERY
+                nextCardCheck = now + checkEvery(plan.kind)
                 if (plan.kind != "none") log.info("steam", "${plan.kind}: ${(listOf(plan.custom).filter { it.isNotEmpty() } + plan.apps.map(::gameName)).take(4).joinToString()}${if (plan.apps.size > 4) " +${plan.apps.size - 4}" else ""}")
             }
             host.touch("steam")
@@ -437,33 +467,16 @@ class SteamEngine(
     }
 
     private fun plan(): Plan {
-        val s = settings
-        val extra = if (s.hours) s.hoursApps else emptyList()
-        if (blockedBy != 0) return Plan("none", emptyList())
-        val games = if (s.cards) cardGames.orEmpty().filter { it.cards > 0 && it.appId !in s.skipApps } else emptyList()
-        if (games.isNotEmpty()) {
-            val ready = games.filter { it.hours >= HOURS_TO_DROP }
-            if (s.strategy == "smart" && ready.isEmpty()) {
-                // nothing can drop yet: run many at once until they reach the 2 hours
-                currentCard = 0
-                return Plan("warmup", (games.sortedByDescending { it.hours }.map { it.appId } + extra).distinct().take(PlayHandler.MAX_GAMES))
-            }
-            val candidates = ready.ifEmpty { games }
-            if (candidates.none { it.appId == currentCard && it.appId !in stalled }) {
-                currentCard = candidates.minWith(compareBy({ it.appId in stalled }, { -it.hours })).appId
-                currentCardSince = System.currentTimeMillis()
-            }
-            return Plan("cards", listOf(currentCard)) // cards only drop reliably with a single game running
-        }
-        currentCard = 0
-        return if (s.hours && (extra.isNotEmpty() || s.customName.isNotBlank()))
-            Plan("hours", extra.distinct().take(PlayHandler.MAX_GAMES - if (s.customName.isBlank()) 0 else 1), s.customName.trim())
-        else Plan("none", emptyList())
+        if (blockedBy != 0) return Plan("none")
+        val plan = Plan.choose(settings, cardGames.orEmpty(), currentCard, stalled)
+        val card = if (plan.kind == "cards") plan.apps.single() else 0
+        if (card != currentCard) { currentCard = card; currentCardSince = System.currentTimeMillis() }
+        return plan
     }
 
     private suspend fun checkCards(now: Long) {
         val games = cardGames
-        val warmedUp = playing.kind == "warmup" && games.orEmpty().any { it.appId in playing.apps && it.hours >= HOURS_TO_DROP }
+        val warmedUp = playing.kind == "warmup" && games.orEmpty().any { it.appId in playing.apps && it.hours >= Plan.HOURS_TO_DROP }
         if (games == null || now >= nextCardScan || warmedUp || playing.kind == "warmup" && now >= nextCardCheck) {
             val found = try {
                 withWeb { web.cardGames(steamId, it) }
@@ -480,7 +493,7 @@ class SteamEngine(
             cardGames = found.map { new -> new.copy(hours = maxOf(new.hours, games?.firstOrNull { it.appId == new.appId }?.hours ?: 0.0)) }
             cardError = null
             nextCardScan = now + 6 * 3_600_000
-            nextCardCheck = now + CHECK_EVERY
+            nextCardCheck = now + checkEvery(playing.kind)
             log.info("steam", "${found.sumOf { it.cards }} card drops left in ${found.size} games")
         } else if (currentCard != 0 && now >= nextCardCheck) {
             nextCardCheck = now + CHECK_EVERY
@@ -640,8 +653,10 @@ class SteamEngine(
     })
 
     companion object {
-        const val HOURS_TO_DROP = 2.0
         private const val CHECK_EVERY = 5 * 60_000L
+
+        /** While warming up, a check reads every badge page: do it less often. */
+        private fun checkEvery(kind: String) = if (kind == "warmup") 3 * CHECK_EVERY else CHECK_EVERY
 
         fun header(app: Int) = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/$app/header.jpg"
         private fun icon(app: Int, file: String) = if (file.isEmpty()) "" else "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/$app/$file"

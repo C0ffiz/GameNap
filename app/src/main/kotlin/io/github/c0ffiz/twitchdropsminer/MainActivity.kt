@@ -119,7 +119,7 @@ class MainActivity : Activity() {
         root.setBackgroundColor(if (web.progress == 100) color else 0)
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 35) {
-            window.statusBarColor = if (light && Build.VERSION.SDK_INT < 23) 0xFF000000.toInt() else color
+            window.statusBarColor = color
             window.navigationBarColor = if (light && Build.VERSION.SDK_INT < 26) 0xFF000000.toInt() else color
         }
         if (Build.VERSION.SDK_INT >= 30) {

@@ -60,9 +60,13 @@ android {
         )
     }
     lint { checkReleaseBuilds = false }
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {
     implementation(project(":core"))
+    implementation(libs.bouncycastle)
     coreLibraryDesugaring(libs.desugar)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

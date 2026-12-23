@@ -1,6 +1,8 @@
 package io.github.c0ffiz.tdm
 
 import `in`.dragonbra.javasteam.types.KeyValue
+import io.github.c0ffiz.tdm.steam.CardGame
+import io.github.c0ffiz.tdm.steam.Plan
 import io.github.c0ffiz.tdm.steam.PlayHandler
 import io.github.c0ffiz.tdm.steam.SteamEngine
 import io.github.c0ffiz.tdm.steam.SteamWeb
@@ -26,6 +28,25 @@ class SteamTest {
         assertEquals(0.0, games[1].hours, 0.0)
         assertEquals(7, SteamWeb.pageCount(html))
         assertEquals(1, SteamWeb.pageCount("<html></html>"))
+    }
+
+    @Test fun `farming plan - warm up together, then one by one, then hours`() {
+        val s = SteamSettings(cards = true, hours = true, hoursApps = (1..40).toList(), customName = " Movie ", skipApps = listOf(103))
+        fun game(app: Int, hours: Double, cards: Int = 3) = CardGame(app, "G$app", cards, hours)
+        fun plan(games: List<CardGame>, current: Int = 0, stalled: Set<Int> = emptySet(), settings: SteamSettings = s) = Plan.choose(settings, games, current, stalled)
+
+        val fresh = plan(listOf(game(101, 0.1), game(102, 1.5), game(103, 9.0)))
+        assertEquals("warmup", fresh.kind)
+        assertEquals("closest to 2 h first, skipped game left out, 32 at most", listOf(102, 101, 1), fresh.apps.take(3))
+        assertEquals(32, fresh.apps.size)
+        assertEquals(Plan("cards", listOf(102)), plan(listOf(game(101, 0.1), game(102, 2.0))))
+        assertEquals("doesn't jump around", Plan("cards", listOf(101)), plan(listOf(game(101, 2.1), game(102, 5.0)), current = 101))
+        assertEquals("a game that stopped dropping waits", Plan("cards", listOf(102)), plan(listOf(game(101, 9.0), game(102, 5.0)), current = 101, stalled = setOf(101)))
+        assertEquals(Plan("cards", listOf(101)), plan(listOf(game(101, 0.5), game(102, 0.1)), settings = s.copy(strategy = "solo")))
+        val hours = plan(listOf(game(101, 9.0, cards = 0)))
+        assertEquals("hours" to "Movie", hours.kind to hours.custom)
+        assertEquals("the custom game takes a slot", 31, hours.apps.size)
+        assertEquals(Plan("none"), plan(emptyList(), settings = SteamSettings()))
     }
 
     private fun kv(name: String, value: String? = null, vararg children: KeyValue) = KeyValue(name, value).apply { this.children.addAll(children) }

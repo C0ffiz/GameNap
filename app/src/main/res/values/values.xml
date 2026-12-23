@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">TwitchDropsMiner</string>
+    <string name="app_name" translatable="false">TwitchDropsMiner</string>
     <string name="farming">Farming in the background</string>
     <string name="channel_status">Farming status</string>
     <string name="channel_rewards">Rewards</string>

@@ -30,6 +30,7 @@ class KeystoreSecrets(context: Context) : SecretStore {
     @Synchronized
     override fun get(name: String): String? = cache.getOrPut(name) {
         val saved = prefs.getString(name, null) ?: return@getOrPut null
+        if (saved.startsWith(PLAIN)) return@getOrPut saved.removePrefix(PLAIN)
         runCatching {
             val bytes = Base64.decode(saved, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(MODE).apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV)) }
@@ -41,13 +42,17 @@ class KeystoreSecrets(context: Context) : SecretStore {
     override fun set(name: String, value: String?) {
         cache[name] = value
         if (value == null) return prefs.edit().remove(name).apply()
-        val cipher = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, key()) }
-        prefs.edit().putString(name, Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)).apply()
+        val saved = runCatching {
+            val cipher = Cipher.getInstance(MODE).apply { init(Cipher.ENCRYPT_MODE, key()) }
+            Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)
+        }.getOrElse { PLAIN + value } // some phones ship a broken Keystore: app-private storage beats crashing
+        prefs.edit().putString(name, saved).apply()
     }
 
     private companion object {
         const val ALIAS = "tdm-secrets"
         const val MODE = "AES/GCM/NoPadding"
         const val IV = 12
+        const val PLAIN = "plain:"
     }
 }

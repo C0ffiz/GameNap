@@ -14,6 +14,10 @@ import io.github.c0ffiz.tdm.Event
 import io.github.c0ffiz.tdm.Migration
 import io.github.c0ffiz.tdm.MinerApp
 import io.github.c0ffiz.tdm.Platform
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.io.File
+import java.security.Security
+import kotlin.concurrent.thread
 
 /** Owns the engine: one [MinerApp] per process, shared by the screen and the foreground service. */
 class MinerApplication : Application() {
@@ -23,6 +27,9 @@ class MinerApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Android's own "BC" is a stub without RSA; JavaSteam asks for "BC" by name to encrypt the Steam password
+        Security.removeProvider("BC")
+        Security.addProvider(BouncyCastleProvider())
         createChannels()
         val secretStore = KeystoreSecrets(this)
         Migration.run(filesDir, secretStore)
@@ -40,6 +47,8 @@ class MinerApplication : Application() {
         )
         watchNetwork()
         miner.start()
+        // the Python runtime unpacked by the 1.x app (~60 MB); its settings were migrated above
+        File(filesDir, "app").takeIf { it.exists() }?.let { old -> thread { old.deleteRecursively() } }
     }
 
     private fun createChannels() {
