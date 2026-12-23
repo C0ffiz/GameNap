@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.webkit.WebView
 import io.github.c0ffiz.tdm.Event
+import io.github.c0ffiz.tdm.twitch.TwitchEndpoints
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -15,12 +16,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
+/** Twitch is a closed local port: the engine keeps retrying, which counts as running. */
+class OfflineApplication : MinerApplication() {
+    override val twitchEndpoints = "http://127.0.0.1:9".let { TwitchEndpoints(it, it, it, it, it) }
+}
+
 /**
  * Starts the real Application, screen and service on simulated Android versions (oldest supported,
  * middle, newest): catches manifest, resource, theme and API-level mistakes without a phone.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [24, 29, 35])
+@Config(sdk = [24, 29, 35], application = OfflineApplication::class)
 class AndroidShellTest {
     private val app get() = RuntimeEnvironment.getApplication() as MinerApplication
 
@@ -47,11 +53,13 @@ class AndroidShellTest {
     }
 
     @Test fun `farming keeps a foreground service with its notification, and stops with it`() {
-        app.miner.updateSettings { it.copy(dst = it.dst.copy(enabled = true)) }
+        app.miner.secrets.set("twitch.token", "token")
+        app.miner.updateSettings { it.copy(twitch = it.twitch.copy(enabled = true)) }
         waitFor("service start") { shadowOf(app).peekNextStartedService() != null }
         val service = Robolectric.buildService(MinerService::class.java, shadowOf(app).nextStartedService).create().startCommand(0, 1)
         assertNotNull(shadowOf(service.get()).lastForegroundNotification)
-        app.miner.updateSettings { it.copy(dst = it.dst.copy(enabled = false)) }
+        assertTrue(app.miner.isActive())
+        app.miner.updateSettings { it.copy(twitch = it.twitch.copy(enabled = false)) }
         waitFor("service stop") { shadowOf(app).nextStoppedService != null }
         service.destroy()
     }

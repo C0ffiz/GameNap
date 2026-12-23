@@ -51,7 +51,9 @@ class MinerApp(
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
     val dst = DstEngine(this, scope, SteamTickets(), dataDir)
 
-    var listener: ((topic: String, data: String) -> Unit)? = null
+    /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
+    @Volatile var listener: ((topic: String, data: String) -> Unit)? = null
+        set(value) { field = value; if (value != null) TOPICS.forEach(::touch) }
     private val dirty = LinkedHashSet<String>()
     private var flush: Job? = null
     private var active = false
@@ -86,6 +88,13 @@ class MinerApp(
         if (this@MinerApp.metered != metered) { this@MinerApp.metered = metered; reconcile() }
     }
 
+    /** Wi-Fi <-> mobile data: sockets of the old network are dead but may not notice for minutes. */
+    fun networkSwitched() = scope.launch {
+        log.info("app", "Network changed, reconnecting")
+        http.client.connectionPool.evictAll()
+        steam.reconnectNow()
+    }
+
     fun visibilityChanged(visible: Boolean) = scope.launch { steam.visible = visible }
 
     /** Starts and stops engines to match the settings. */
@@ -97,13 +106,19 @@ class MinerApp(
         if (s.twitch.enabled && allowed && twitch.loggedIn) twitch.start() else if (twitch.running) twitch.stop()
         if (s.dst.enabled && allowed) dst.start() else if (dst.running) dst.stop()
         steam.update()
-        val now = isActive()
-        if (now != active) { active = now; platform.activityChanged(now) }
+        checkActive()
         TOPICS.forEach(::touch)
     }
 
+    private fun checkActive() {
+        val now = isActive()
+        if (now != active) { active = now; platform.activityChanged(now) }
+    }
+
     fun isActive() = !held && settings.let { s ->
-        s.twitch.enabled && twitch.loggedIn || s.dst.enabled || steam.loggedIn && (s.steam.cards || s.steam.hours || steam.hasQueue)
+        s.twitch.enabled && twitch.loggedIn ||
+            steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
+            steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || steam.hasQueue)
     }
 
     // ---------------------------------------------------------------- Host
@@ -111,14 +126,16 @@ class MinerApp(
     override fun touch(topic: String) {
         synchronized(dirty) {
             dirty += topic
-            if (listener == null || flush?.isActive == true) return
-            flush = scope.launch {
+            if (listener != null && flush?.isActive != true) flush = scope.launch {
                 delay(500)
                 val topics = synchronized(dirty) { flush = null; dirty.toList().also { dirty.clear() } }
                 for (t in topics) push(t)
             }
         }
-        if (topic == "steam" && settings.dst.enabled && steam.online && dst.status.code == "waiting_steam") dst.poke()
+        if (topic == "steam" || topic == "twitch") scope.launch {
+            if (started) checkActive() // e.g. the session expired: nothing left to keep alive
+            if (steam.online && dst.status.code in setOf("waiting_steam", "needs_steam")) dst.poke()
+        }
     }
 
     private fun push(topic: String) { listener?.invoke(topic, snapshot(topic).toString()) }

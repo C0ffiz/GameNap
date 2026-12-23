@@ -167,8 +167,9 @@ class SteamEngine(
         host.touch("steam")
     }
 
+    val signingIn get() = login?.isActive == true || pendingLogin != null
     val hasQueue get() = queue.value.isNotEmpty()
-    private val needed get() = login?.isActive == true || pendingLogin != null ||
+    private val needed get() = signingIn ||
         loggedIn && allowed && (visible || neededByOthers || settings.cards || settings.hours || hasQueue)
 
     /** Connects, disconnects or re-plans after any change of settings, visibility or queue. */
@@ -179,6 +180,8 @@ class SteamEngine(
         signal.trySend(Unit)
         host.touch("steam")
     }
+
+    fun reconnectNow() { if (connected && !signingIn) client.disconnect() }
 
     private fun connect() {
         if (pump == null) {
@@ -432,12 +435,23 @@ class SteamEngine(
      * Every minute (or as soon as something changes): count the time, check the cards, unlock what is
      * due, then tell Steam what is being "played" if that changed.
      */
-    private suspend fun farmLoop() {
+    private suspend fun farmLoop() = coroutineScope {
         var last = System.currentTimeMillis()
+        var lastAnswer = last
         while (true) {
             val now = System.currentTimeMillis()
             count((now - last) / 1000)
             last = now
+            if (now - lastAnswer > 10 * 60_000) { // a dead socket can look alive for a long time: ask something
+                lastAnswer = now
+                launch {
+                    try { loadLibrary() } catch (e: Exception) {
+                        currentCoroutineContext().ensureActive()
+                        log.warn("steam", "No answer from Steam (${e.message}), reconnecting")
+                        client.disconnect()
+                    }
+                }
+            }
             if (settings.sleepUntil in 1..now) {
                 log.info("steam", "Sleep timer: farming stopped")
                 host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false, sleepUntil = 0)) }
@@ -457,6 +471,7 @@ class SteamEngine(
             host.touch("steam")
             withTimeoutOrNull(minOf(60_000L, if (queue.value.isEmpty()) 60_000L else (nextUnlock - now).coerceAtLeast(1_000))) { signal.receive() }
         }
+        @Suppress("UNREACHABLE_CODE") Unit
     }
 
     private fun count(seconds: Long) {
@@ -618,7 +633,7 @@ class SteamEngine(
     // ---------------------------------------------------------------- snapshots
 
     fun summary(): String? = when (playing.kind) {
-        "none" -> if (blockedBy != 0) "⏸" else null
+        "none" -> if (blockedBy != 0) "⏸" else if (signingIn) "login…" else null
         "cards" -> "${gameName(playing.apps.first())} (${cardGames.orEmpty().sumOf { it.cards }} 🃏)"
         else -> "${playing.apps.size + if (playing.custom.isEmpty()) 0 else 1} 🎮"
     }

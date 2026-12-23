@@ -70,9 +70,13 @@ class MainActivity : Activity() {
         app.miner.resume()
         app.miner.visibilityChanged(true)
         applyTheme()
-        pushBattery()
         // covers starts Android refused while the app was in the background
         if (app.miner.isActive()) MinerService.sync(this, true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        pushBattery() // also after the system's battery dialog, which only pauses us
     }
 
     override fun onStop() {
@@ -163,7 +167,7 @@ class MainActivity : Activity() {
 
     /** window.Native in the page (see ui/lib.js). Called on a WebView thread. */
     @Suppress("unused")
-    private inner class Bridge {
+    inner class Bridge {
         @JavascriptInterface
         fun ready() = Unit
 
@@ -187,7 +191,12 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun twitchLogin(url: String) = runOnUiThread {
             @Suppress("DEPRECATION")
-            startActivityForResult(Intent(this@MainActivity, TwitchLoginActivity::class.java).putExtra(TwitchLoginActivity.URL, url), LOGIN)
+            startActivityForResult(
+                Intent(this@MainActivity, TwitchLoginActivity::class.java).putExtra(TwitchLoginActivity.URL, url)
+                    // after an explicit sign-out: don't slip back into the same account
+                    .putExtra(TwitchLoginActivity.FRESH, app.miner.twitch.userName == null),
+                LOGIN,
+            )
         }
 
         @JavascriptInterface

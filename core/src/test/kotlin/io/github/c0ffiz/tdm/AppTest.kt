@@ -37,6 +37,15 @@ class AppTest {
         assertFalse("the plain-text token must not stay on disk", File(dir, "settings.json").exists())
     }
 
+    @Test fun `a screen that comes back gets everything it missed`() {
+        val app = MinerApp(tempDir(), FakePlatform(MemorySecrets()), "test")
+        app.updateSettings { it.copy(theme = "light") } // nobody is listening
+        val seen = java.util.concurrent.ConcurrentHashMap<String, String>()
+        app.listener = { topic, data -> seen[topic] = data }
+        waitFor("every topic") { seen.keys.containsAll(MinerApp.TOPICS) }
+        assertTrue("\"theme\":\"light\"" in seen["settings"]!!)
+    }
+
     @Test fun `history keeps totals and a day-by-day log`() {
         var h = History()
         repeat(250) { h = h.add(Event(it.toLong(), "steam", "card", "Game")) }

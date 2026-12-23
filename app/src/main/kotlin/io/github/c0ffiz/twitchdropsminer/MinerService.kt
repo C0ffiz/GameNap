@@ -68,8 +68,14 @@ class MinerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification(miner.summary())
-        if (Build.VERSION.SDK_INT >= 34) startForeground(Notifications.STATUS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(Notifications.STATUS_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(Notifications.STATUS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(Notifications.STATUS_ID, notification)
+        } catch (e: IllegalStateException) { // Android 12+: restarted while in the background without a battery exemption
+            Log.w("tdm", "Foreground not allowed now", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!miner.isActive()) { // restarted by Android after everything was switched off
             stopSelf()
             return START_NOT_STICKY

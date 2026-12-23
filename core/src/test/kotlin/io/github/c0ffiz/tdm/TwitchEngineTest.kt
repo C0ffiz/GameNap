@@ -70,6 +70,7 @@ class TwitchEngineTest {
         waitFor("login") { app.twitch.status.code == "login" }
         assertNull(platform.secrets.get("twitch.token"))
         assertFalse(app.isActive())
+        waitFor("nothing keeps the phone awake") { platform.activity == listOf(true, false) }
     }
 
     @Test fun `token is read from every redirect Twitch uses`() {

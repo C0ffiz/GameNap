@@ -45,7 +45,8 @@ class TwitchLoginActivity : Activity() {
             view.setPadding(i.left, i.top, i.right, i.bottom)
             WindowInsets.CONSUMED
         }
-        web.loadUrl(intent.getStringExtra(URL)!!)
+        val load = { web.loadUrl(intent.getStringExtra(URL)!!) }
+        if (intent.getBooleanExtra(FRESH, false)) CookieManager.getInstance().removeAllCookies { if (!isDestroyed) load() } else load()
     }
 
     private fun check(url: String?): Boolean {
@@ -70,6 +71,7 @@ class TwitchLoginActivity : Activity() {
 
     companion object {
         const val URL = "url"
+        const val FRESH = "fresh"
         const val TOKEN_URL = "token_url"
     }
 }

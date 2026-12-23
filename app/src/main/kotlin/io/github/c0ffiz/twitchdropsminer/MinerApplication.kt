@@ -14,13 +14,17 @@ import io.github.c0ffiz.tdm.Event
 import io.github.c0ffiz.tdm.Migration
 import io.github.c0ffiz.tdm.MinerApp
 import io.github.c0ffiz.tdm.Platform
+import io.github.c0ffiz.tdm.twitch.TwitchEndpoints
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
 import java.security.Security
 import kotlin.concurrent.thread
 
 /** Owns the engine: one [MinerApp] per process, shared by the screen and the foreground service. */
-class MinerApplication : Application() {
+open class MinerApplication : Application() {
+    /** Replaced in tests, which must not talk to the real Twitch. */
+    protected open val twitchEndpoints = TwitchEndpoints()
+
     lateinit var miner: MinerApp
         private set
     private val main = Handler(Looper.getMainLooper())
@@ -44,6 +48,7 @@ class MinerApplication : Application() {
                 }
             },
             version = BuildConfig.VERSION_NAME,
+            twitchEndpoints = twitchEndpoints,
         )
         watchNetwork()
         miner.start()
@@ -65,6 +70,13 @@ class MinerApplication : Application() {
     private fun watchNetwork() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+
+            override fun onAvailable(network: Network) {
+                if (current != null && current != network) miner.networkSwitched()
+                current = network
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 miner.networkChanged(metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
             }

@@ -23,7 +23,9 @@ class MemorySecrets(vararg start: Pair<String, String>) : SecretStore {
 
 class FakePlatform(override val secrets: SecretStore) : Platform {
     val events = CopyOnWriteArrayList<Event>()
+    val activity = CopyOnWriteArrayList<Boolean>()
     override fun notify(event: Event) { events += event }
+    override fun activityChanged(active: Boolean) { activity += active }
 }
 
 fun tempDir(): File = Files.createTempDirectory("tdm-test").toFile().apply { deleteOnExit() }
