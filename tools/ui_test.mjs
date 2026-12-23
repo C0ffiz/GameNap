@@ -43,7 +43,7 @@ const check = (ok, what) => { if (!ok) failures.push(what); };
 
 async function open({ width = 390, height = 844, settings = {}, change = () => {} } = {}) {
   const state = sampleState(); merge(state.settings, settings); change(state);
-  const page = await browser.newPage({ viewport: { width, height }, locale: "pt-BR", hasTouch: true });
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: +process.env.SCALE || 1, locale: "pt-BR", hasTouch: true });
   page.on("pageerror", e => failures.push("page error: " + e.message));
   page.on("console", m => m.type() === "error" && failures.push("console: " + m.text()));
   // stand-in artwork: no network in the test, same picture every run

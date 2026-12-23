@@ -547,3 +547,31 @@ requirements = python3,kivy==2.3.0,https://github.com/kivymd/KivyMD/archive/mast
 **p4a adb push caveat discovered:** p4a runs the app entry point (`main.py`) from the pre-compiled `main.pyc` bytecode in `files/app/`. Pushing a new `main.py` only takes effect for IMPORTED modules. Changes to `main.py` itself require a full rebuild. Imported modules (`core/*.py`, `ui/*.py`) all correctly pick up pushed `.py` files since Python 3.11 prefers `.py` over same-dir `.pyc`.
 
 **adb push staging change:** Use `/data/local/tmp/` not `/sdcard/` as the push staging dir. Android 13 SELinux blocks `run-as <pkg> cp /sdcard/...` with "Permission denied" but allows reads from `/data/local/tmp/`.
+
+---
+
+## 2026-12-23 — 2.0: new stack (Kotlin/JVM engine + web UI), Steam and DST
+
+**Why change.** Steam needed a full client protocol; UI work in Kivy was slow to build (25 min first build), slow to
+render (170 campaigns froze the phone) and could only be checked roughly without a device.
+
+| Option | Verdict |
+|---|---|
+| Keep Python/Kivy | No maintained asyncio Steam library; p4a recipes, per-ABI builds, dated look |
+| Python engine + web UI | Keeps p4a and all its build problems |
+| Rust core + web UI (NextSAM) | Everything rewritten, per-ABI native builds |
+| Kotlin + Jetpack Compose (Idle Daddy) | Good app, but screens need an emulator or slow screenshot tests |
+| **Kotlin/JVM engine + web UI** | JavaSteam (SteamKit port, MIT) does Steam; same bytecode on PC and phone; UI tested in Chromium in 2 s |
+
+**Measured.** First build 25 min → ~1 min; full test run ~1 min → 3–20 s; APK 2 × 26 MB → 1 × 10 MB; rendering 170
+campaigns at a 6× CPU slowdown ~0.3 s.
+
+**Licences.** NextSAM is zlib, JavaSteam and dst-gift-bot MIT; Achievement Labs and Idle Daddy are GPL-3: features and
+layout ideas only, no code taken.
+
+**Left out: Xbox, Epic, Ubisoft.** Achievement Labs reads the session out of the Windows apps' memory (Xbox PC app,
+launchers); there is no equivalent on a phone. Would need its own login flow and a test account.
+
+**Verified:** Twitch live (login, 170 campaigns, watching), Steam connection/QR/password answer live, Klei endpoints
+answer, 36 JVM/Robolectric tests + UI test. **Not yet verified on a real account/phone:** farming cards and hours,
+unlocking achievements, receiving a DST gift, background behaviour of 2.0.

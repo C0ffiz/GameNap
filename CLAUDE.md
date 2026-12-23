@@ -1,83 +1,80 @@
 # TwitchDropsMiner Android — notes for Claude
 
-Kivy/KivyMD Android app (python-for-android) that mines Twitch drops. Python 3.14 on device.
-Read this before debugging: everything below was learned the hard way.
+Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts on a phone.
+Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
+a computer and on the phone, so almost everything can be tested here without a device.
 
-## Fast loop (use this, don't improvise)
+## Fast loop
 
 ```bash
-tools/dev_cycle.sh test              # tests + UI preview with 170 campaigns (~1 min)
-tools/dev_cycle.sh                   # + arm64 release APK + checks (~1-2 min incremental)
-ARCHS="arm64-v8a armeabi-v7a" tools/dev_cycle.sh
-LIVE=1 tools/dev_cycle.sh test       # + engine against the real Twitch API (needs proxy token, below)
+tools/dev.sh test          # everything: UI ~2 s, engine + Android shell ~20 s after a change
+tools/dev.sh ui            # after touching only ui/ ; look at .tdm-dev/preview/*.png
+tools/dev.sh run --data /tmp/x --minutes 1    # real engine against the real services, headless
+tools/dev.sh apk release   # signed APK in dist/ (needs ANDROID_KEYSTORE_FILE/_PASSWORD, ANDROID_KEY_ALIAS/_PASSWORD)
 ```
-- Screenshots: `.tdm-dev/preview/*.png` (Read them). Inventory render time is printed: keep it < 0.5 s on desktop (≈4x slower on phones).
-- APKs: `dist/TwitchDropsMiner-<version>-<abi>.apk`. Send them with SendUserFile.
-- Cloud sessions: the environment setup script installs everything (`tools/setup_android_build.sh`,
-  `tools/fetch_p4a_sources.sh`, venvs `~/.venv-tdm` tests/engine, `~/.venv-tdm-ui` Kivy preview).
-- First build on a fresh machine takes ~25 min per ABI (compiles CPython, SDL, Kivy...); later builds reuse
-  `.buildozer/` and take ~1 min. Run long builds detached: `setsid nohup ... &` (worker restarts kill children).
+Test here, on a real account when one is available, before asking the user to try it on the phone.
+Send APKs with SendUserFile.
 
-## Live test on a Twitch account (no phone needed)
+## Layout
 
-The engine (`core/`) runs headless: `python tools/headless.py --proxy-token --minutes 5`.
-`--proxy-token` sends a placeholder; the real token comes from an environment **network secret**
-(header `Authorization`, value `OAuth <token>`) for hosts `gql.twitch.tv` and `id.twitch.tv`,
-added by the user in the environment settings (the app's Settings → "Copy session token" copies
-`OAuth <token>`). GQL rejects `Bearer`. PubSub can't authenticate this way (token goes in the
-websocket message body): progress then comes from the GQL fallbacks. Video CDN hosts
-(`*.hls.ttvnw.net`) are not on the network allowlist, so watch requests fail in the sandbox.
-Never ask for the token or password in chat. If the user hands over a token anyway, keep it out of
-the repo: `TDM_DATA_DIR=/tmp/<somewhere> python tools/headless.py` (settings.json with the token lives
-there; `.tdm-dev/` is git-ignored too). A live run shows login → inventory → "Gathering channels" →
-"Watching: <channel>" → `[drop] <name>: x/y`; "Idle — no campaigns available" is correct when no linked
-campaign is earnable (badge/emote-only campaigns need Settings → "Mine badge & emote drops").
+- `core/` — engine, plain JVM (no Android imports). `MinerApp.kt` = facade: `call(method, args)` for UI
+  commands, `snapshot(topic)` for state; `reconcile()` starts/stops engines to match `Settings`.
+  - `twitch/TwitchEngine.kt` stage machine (INVENTORY→GAMES→CLEANUP→CHANNELS→SWITCH), `Model.kt` drop rules,
+    `Gql.kt` persisted queries, `PubSub.kt`, `Login.kt`.
+  - `steam/SteamEngine.kt` connection, login, farming (`Plan.choose` is the pure decision), achievements;
+    `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
+  - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
+- `ui/` — no framework, no build step. `lib.js` (`html` escapes every value, `patch` updates the DOM in place,
+  `engine` bridge), `app.js` screens, `i18n.js` pt-BR + en (add both), `style.css`.
+- `app/` — `MinerApplication` owns the `MinerApp`; `MainActivity` WebView + `window.Native`; `MinerService` only
+  keeps the process alive; `TwitchLoginActivity`; `KeystoreSecrets`.
+- `dev/` — desktop server: same UI over HTTP + SSE.
+- `legacy/` — the 1.x Python/Kivy app, for reference only. Not built.
 
-## Architecture
+Rules: every engine runs on `MinerApp.scope`'s single-threaded dispatcher (no locks; never block it, use
+`io {}`/suspend). After changing state call `host.touch(topic)`. A new field in a snapshot goes into
+`tools/ui_sample.mjs` too (AppTest compares them). The WebView has a native bridge: never insert unescaped
+text (`raw()` only for constants).
 
-- `main.py` — Kivy app; asyncio loop on a thread; callbacks → `Clock` (`_update_ui_latest` coalesces).
-- `core/twitch_client.py` — engine/state machine (upstream DevilXD/TwitchDropsMiner port). All HTTP via
-  `request()` (retries resets/SSL/5xx); `gql_request()`. `core/channel.py` watch = playlist + segment HEADs.
-- `core/browser_login.py` + `ui/webview_login.py` + `android_src/.../TokenWebViewClient.java` — login.
-- `core/foreground_service.py` + `android_src/.../MiningService.java` — foreground service, same process.
-- `ui/screens.py` — all screens. `tools/ui_preview.py` renders them with sample data.
-- `recipes/` — local p4a recipes (native aiohttp stack). `ci/patch_p4a.py` — p4a patches.
-- `CONTEXT.md` — decision log (append, never delete).
+## Live tests
 
-## Pitfalls (each one cost hours)
+- Twitch: `tools/dev.sh run --data DIR`; login = the `#access_token=` redirect URL, or a 1.x `settings.json` in DIR
+  (migrated). With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
+  `--proxy-token`. Expected in ~6 s: "N campaigns" → "watching X". Video CDN hosts (`*.ttvnw.net`) are blocked in
+  the sandbox: watch requests fail, progress comes from GQL.
+- Steam: open the dev server, log in by QR (the user approves in the Steam app). Without an account you can still
+  check connection + QR and the "wrong password" answer.
+- Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
-Twitch:
-- Client must stay **ANDROID_APP** (`kd1unb4b3q4t58fwlpcbzcbnm76a8fp`). Its device-code flow is dead
-  ("invalid client"); SMARTBOX device-code tokens get `dropCampaigns: null`; WEB fails integrity.
-  Login = website implicit grant (`login_url()`), token from the `#access_token=` redirect.
-- With a mobile UA Twitch forwards the redirect to `m.twitch.tv/?desktop-redirect=true#access_token=…`:
-  accept any `*.twitch.tv` host.
-- GQL persisted-query hashes drift: compare `core/constants.py` with upstream DevilXD `constants.py`.
+## Pitfalls
 
-Android / p4a / buildozer:
-- buildozer reads `orientation`, not `android.orientation`; env overrides `APP_<SECTION_KEY>` only work for
-  keys present in `buildozer.spec` (hence the empty `android.sdk_path =` etc.).
-- p4a named Python services run in a separate process → useless as keep-alive. Use `MiningService`.
-  It is declared through `p4a.extra_args --native-service=...` with attributes smuggled in the quoted value.
-- **p4a reuses an existing dist whenever the recipe names match**: after changing a recipe version, the
-  NDK or local recipes, `rm -rf .buildozer/android/platform/build-<abi>` or the change is silently ignored.
-- Without recipes, p4a pip-installs the build host's x86_64 wheels (native code silently falls back
-  to pure Python on the phone). Native packages need a local `PyProjectRecipe` with
-  `check_prebuilt() -> False` (else p4a picks pure `py3-none-any` wheels). A name in Kivy's
-  `python_depends` (chardet) can't be a recipe (assertion) → `PIP_NO_BINARY=chardet`.
-- p4a v2026.05.09 + Python 3.14: kivy must be 2.3.1 (2.3.0 needs Cython 3.0.0); NDK r28c (16 KB pages);
-  `libltdl-dev` needed for libffi; don't self-upgrade pip in the build venv (patched).
-- KivyMD is pinned (commit in `buildozer.spec`); master breaks APIs. `MDButton` mis-sizes on phones
-  (circles with overflowing text): use `small_button()` (plain Kivy Button).
-- Building many KivyMD widgets is slow (170 inventory cards froze the phone ~15 s, also on app resume):
-  paginate (`InventoryTabScreen.PAGE_SIZE`), prefer plain Kivy widgets for repeated items.
-- Network sandbox: github.com `/archive/` tarballs are blocked (git clone works) →
-  `tools/fetch_p4a_sources.sh`. `yes | buildozer` + pipefail → exit 141 (handled).
+Twitch
+- Keep the ANDROID_APP client id: its device-code login is dead ("invalid client"), SMARTBOX tokens get
+  `dropCampaigns: null`, WEB fails integrity. Login = website implicit grant; accept any `*.twitch.tv` host.
+- "PersistedQueryNotFound" = hashes drifted: compare `Op` in `Gql.kt` with upstream DevilXD `constants.py`.
+- One stream at a time per account, but it counts for every eligible campaign.
+
+Steam
+- JavaSteam 1.8.0's default websocket (ktor) ignores proxies: we plug `OkHttpWebSocketConnection` and exclude ktor.
+- Its `SteamAuthTicket` waits for a job id Steam no longer echoes: use our `TicketHandler` (matches by CRC).
+- Steam only stores achievements of a game it believes is running (`setAchievements` plays it for a moment).
+- Cards drop with ONE game running and, for restricted accounts, only after 2 h of play.
+- Android's built-in "BC" crypto provider lacks RSA: `MinerApplication` replaces it with the full BouncyCastle.
+- The CM list changes; the sandbox allows only some `cmp*.steamserver.net` hosts.
+
+DST
+- User-Agent must carry the current game build (from `dstbuilds/builds.json`). `Tick` uses the field `Token`,
+  the other endpoints `ClientToken`; `SetItemOpened` needs `ItemID` exactly. Unopened boxes block new gifts.
+
+Android / build
+- Service type is `specialUse`: `dataSync` is killed after 6 h/day on Android 15+. targetSdk 35 = edge-to-edge
+  (insets handled in the activities); 36 would also drop `onBackPressed`.
+- R8 is off on purpose (protobuf/JavaSteam reflection, APK ~10 MB anyway). minSdk 24 relies on core library desugaring.
+- Maven Central answers false 404s from cloud sessions under parallel downloads: Google's mirror comes first.
+- Robolectric (Android 7/10/15) covers the shell; there is no emulator here (no /dev/kvm).
 
 ## Release
 
-- Signing: `P4A_RELEASE_KEYSTORE*` env (local) / `ANDROID_KEYSTORE_*` repo secrets (CI). Same key for every
-  release, or updates won't install. Debug-key builds can't update release-key installs (uninstall first).
-- CI (`.github/workflows/build-android.yml`): tag `vX.Y.Z` → arm64-v8a + armeabi-v7a release APKs + universal
-  debug APK → GitHub release. Bump `version` in `buildozer.spec` and `core/version.py` together.
-- The Actions API (runs, secrets) is not reachable from cloud sessions; releases/tags via git and REST are.
+- Bump `tdm.version` in `gradle.properties`; tag `vX.Y.Z` must match. CI publishes `TwitchDropsMiner-X.Y.Z.apk`.
+- Same package id, same key, higher versionCode as 1.x, or updates won't install.
+- From cloud sessions tags/releases can't be created: the user does it in the GitHub UI.
