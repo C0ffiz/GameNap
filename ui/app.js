@@ -134,7 +134,7 @@ function steamLogin() {
   const st = S.steam, code = st.status.code;
   if (st.guard) return html`<section class="card now stack"><h2>Steam Guard</h2>
     <div>${st.guard.type === "email" ? t("guard_email", st.guard.email) : t("guard_" + st.guard.type)}</div>${st.guard.wrong && html`<div class="bad small">${t("wrong_code")}</div>`}
-    ${st.guard.type === "confirm" ? html`<button class="btn wide" data-act="call" data-arg="steam.useCode">${t("use_code")}</button>`
+    ${st.guard.type === "confirm" ? st.guard.canType && html`<button class="btn wide" data-act="call" data-arg="steam.useCode">${t("use_code")}</button>`
       : html`<form class="stack" data-submit="guard"><input class="field num" name="code" autocomplete="one-time-code" autocapitalize="characters" maxlength="5" placeholder="${t("code")}" aria-label="${t("code")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`}
     <button class="btn wide" data-act="call" data-arg="steam.cancel">${t("cancel")}</button></section>`;
   if (st.qr) {

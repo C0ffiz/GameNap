@@ -7,13 +7,16 @@ import `in`.dragonbra.javasteam.enums.EPersonaState
 import `in`.dragonbra.javasteam.enums.EResult
 import `in`.dragonbra.javasteam.networking.steam3.IConnectionFactory
 import `in`.dragonbra.javasteam.networking.steam3.ProtocolTypes
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.EAuthSessionGuardType
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesPlayerSteamclient.CPlayer_GetOwnedGames_Request
 import `in`.dragonbra.javasteam.rpc.service.Player
 import `in`.dragonbra.javasteam.steam.authentication.AuthPollResult
 import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
 import `in`.dragonbra.javasteam.steam.authentication.AuthenticationException
-import `in`.dragonbra.javasteam.steam.authentication.IAuthenticator
-import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
+import `in`.dragonbra.javasteam.steam.authentication.AuthSession
+import `in`.dragonbra.javasteam.steam.authentication.CredentialsAuthSession
+import `in`.dragonbra.javasteam.steam.authentication.QrAuthSession
+import `in`.dragonbra.javasteam.steam.discovery.ServerRecord
 import `in`.dragonbra.javasteam.steam.handlers.steamfriends.SteamFriends
 import `in`.dragonbra.javasteam.steam.handlers.steamfriends.callback.PersonaStateCallback
 import `in`.dragonbra.javasteam.steam.handlers.steamnotifications.callback.ItemAnnouncementsCallback
@@ -41,7 +44,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayInputStream
 import java.io.File
-import java.util.concurrent.CompletableFuture
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
@@ -98,7 +100,7 @@ class SteamEngine(
         val http = host.http.client
         SteamClient(SteamConfiguration.create {
             it.withProtocolTypes(ProtocolTypes.WEB_SOCKET)
-            it.withConnectionFactory(IConnectionFactory { _, _ -> OkHttpWebSocketConnection(http) })
+            it.withConnectionFactory(IConnectionFactory { _, _ -> OkHttpWebSocketConnection(http) { log.warn("steam", "connection lost: $it") } })
             it.withHttpClient(http)
         }).apply { addHandler(play); addHandler(stats); addHandler(tickets) }
     }
@@ -113,15 +115,14 @@ class SteamEngine(
     val loggedIn get() = host.secrets.get("steam.token") != null
     private var pump: Thread? = null
     private var connecting = false
+    private var failedConnects = 0
     private var wanted = false
+    private var attempt: SignIn? = null
     private var login: Job? = null
-    private var pendingLogin: (suspend () -> AuthPollResult)? = null
     private var reconnect: Job? = null
     private val backoff = Backoff(120.0)
     private var qrUrl: String? = null
     private var guard: JsonObject? = null
-    private var guardCode: CompletableFuture<String>? = null
-    private var lastCredentials: Pair<String, String>? = null
     private var steamId = 0L
     private var persona = ""
     private var avatar = ""
@@ -167,7 +168,7 @@ class SteamEngine(
         host.touch("steam")
     }
 
-    val signingIn get() = login?.isActive == true || pendingLogin != null
+    val signingIn get() = attempt != null
     val hasQueue get() = queue.value.isNotEmpty()
     private val needed get() = signingIn ||
         loggedIn && allowed && (visible || neededByOthers || settings.cards || settings.hours || hasQueue)
@@ -201,20 +202,27 @@ class SteamEngine(
             }
         }
         connecting = true
-        setStatus("connecting")
+        if (attempt?.session == null) setStatus("connecting")
+        val retrying = failedConnects > 0
         scope.launch(Dispatchers.IO) {
-            runCatching { client.connect() }.onFailure { scope.launch { log.warn("steam", "connect: ${it.message}"); onDisconnected() } }
+            runCatching { client.connect(if (retrying) webPortServer() else null) }.onFailure { scope.launch { log.warn("steam", "connect: ${it.message}"); onDisconnected() } }
         }
     }
 
+    /**
+     * Steam's nearest servers often listen on ports 27015-27050, which some networks block (offices,
+     * schools, cloud sandboxes). After a failed attempt, use one on the ordinary HTTPS port.
+     */
+    private suspend fun webPortServer(): ServerRecord? = runCatching {
+        val answer = host.http.request("GET", "https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=websockets&maxcount=100", maxTries = 2)
+        json.parseToJsonElement(answer.body).obj("response").arr("serverlist").mapNotNull { it.str("endpoint") }
+            .filter { it.endsWith(":443") }.randomOrNull()?.let(ServerRecord::createWebSocketServer)
+    }.getOrNull()
+
     private fun onConnected() {
         connecting = false
-        val flow = pendingLogin
-        if (flow != null) {
-            pendingLogin = null
-            login = scope.launch { finishLogin(flow) }
-            return
-        }
+        failedConnects = 0
+        attempt?.let { login = scope.launch { signIn(it) }; return }
         val token = host.secrets.get("steam.token") ?: return client.disconnect()
         logOn(host.secrets.get("steam.account").orEmpty(), token)
     }
@@ -227,16 +235,18 @@ class SteamEngine(
     }
 
     private fun onDisconnected() {
+        if (connecting) failedConnects++
         connecting = false
         farm?.cancel()
         farm = null
         playing = Plan("none")
         accessToken = null
         blockedBy = 0
-        if (login?.isActive == true && status.code != "connecting") login?.cancel()
+        login?.cancel() // the attempt itself stays and resumes on the next connection
         if (!needed) return setStatus(if (loggedIn) "offline" else if (status.code == "error") return else "signed_out")
-        val wait = backoff.nextMillis().coerceAtLeast(2_000)
-        setStatus("reconnecting", "${wait / 1000}")
+        // someone is looking at the login screen: don't make them wait
+        val wait = if (signingIn) 1_000 else backoff.nextMillis().coerceAtLeast(2_000)
+        if (attempt?.session == null) setStatus("reconnecting", "${wait / 1000}") // else keep showing the QR / code form
         reconnect?.cancel()
         reconnect = scope.launch { delay(wait); if (needed) connect() }
     }
@@ -290,16 +300,23 @@ class SteamEngine(
 
     // ---------------------------------------------------------------- login
 
+    /** A sign-in in progress. It outlives the connection: Steam drops clients that take long to log on. */
+    private class SignIn(val begin: suspend () -> AuthSession) {
+        var session: AuthSession? = null
+        var problems = 0
+        val since = System.currentTimeMillis()
+    }
+
     private fun fail(code: String, detail: String) {
-        qrUrl = null; guard = null; guardCode = null
+        attempt = null; qrUrl = null; guard = null
         setStatus("error", code)
         log.warn("steam", "$code: $detail")
         client.disconnect()
     }
 
-    private fun startLogin(flow: suspend () -> AuthPollResult) {
+    private fun startSignIn(begin: suspend () -> AuthSession) {
         cancelLogin()
-        pendingLogin = flow
+        attempt = SignIn(begin)
         reconnect?.cancel()
         backoff.reset()
         if (connected) onConnected() else { connecting = false; connect() }
@@ -307,8 +324,7 @@ class SteamEngine(
 
     fun cancelLogin() {
         login?.cancel(); login = null
-        pendingLogin = null
-        qrUrl = null; guard = null; guardCode = null
+        attempt = null; qrUrl = null; guard = null
         if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); if (connected) client.disconnect() }
         host.touch("steam")
     }
@@ -319,69 +335,90 @@ class SteamEngine(
     }
 
     /** QR login. On the phone itself, the same link opens the Steam app's approval screen. */
-    fun loginWithQr() = startLogin {
+    fun loginWithQr() = startSignIn {
         setStatus("qr_wait")
-        val session = client.authentication.beginAuthSessionViaQR(details()).await()
-        fun show(url: String) { qrUrl = url; setStatus("qr") }
-        show(session.challengeUrl)
-        session.challengeUrlChanged = IChallengeUrlChanged { s -> scope.launch { if (qrUrl != null) s?.let { show(it.challengeUrl) } } }
-        session.pollingWaitForResult().await()
+        client.authentication.beginAuthSessionViaQR(details()).await()
     }
 
-    fun loginWithPassword(account: String, password: String, preferCode: Boolean = false) {
-        lastCredentials = account to password
-        startLogin {
-            setStatus("password_wait")
-            val session = client.authentication.beginAuthSessionViaCredentials(details().apply {
-                username = account
-                this.password = password
-                guardData = host.secrets.get("steam.guard")
-                authenticator = object : IAuthenticator {
-                    override fun getDeviceCode(previousCodeWasIncorrect: Boolean) = askCode("device", previousCodeWasIncorrect)
-                    override fun getEmailCode(email: String?, previousCodeWasIncorrect: Boolean) = askCode("email", previousCodeWasIncorrect, email.orEmpty())
-                    override fun acceptDeviceConfirmation(): CompletableFuture<Boolean> {
-                        if (!preferCode) scope.launch { guard = obj("type" to "confirm"); setStatus("guard", "confirm") }
-                        return CompletableFuture.completedFuture(!preferCode)
-                    }
-                }
-            }).await()
-            session.pollingWaitForResult().await()
-        }
-    }
-
-    private fun askCode(type: String, wrong: Boolean, email: String = ""): CompletableFuture<String> {
-        val answer = CompletableFuture<String>()
-        scope.launch { guardCode = answer; guard = obj("type" to type, "wrong" to wrong, "email" to email); setStatus("guard", type); host.touch("steam") }
-        return answer
-    }
-
-    fun submitGuardCode(code: String) {
-        guard = null
+    fun loginWithPassword(account: String, password: String) = startSignIn {
         setStatus("password_wait")
-        guardCode?.complete(code.trim())
+        client.authentication.beginAuthSessionViaCredentials(details().apply {
+            username = account
+            this.password = password
+            guardData = host.secrets.get("steam.guard")
+        }).await()
     }
 
-    /** "I'd rather type the code" on the approve-in-the-app step. */
-    fun useCodeInstead() = lastCredentials?.let { (account, password) -> loginWithPassword(account, password, preferCode = true) }
-
-    private suspend fun finishLogin(flow: suspend () -> AuthPollResult) {
-        val result = try {
-            flow()
-        } catch (e: CancellationException) {
-            // JavaSteam reports an expired QR / rejected request as a cancelled future
-            if (currentCoroutineContext().isActive) fail("login_expired", "${e.message}")
-            throw e
+    /**
+     * Waits for the approval / code. Not JavaSteam's own `pollingWaitForResult`: in 1.8.0 it asks every
+     * 5 ms instead of every 5 s, until Steam closes the connection.
+     */
+    private suspend fun signIn(a: SignIn) {
+        try {
+            while (true) {
+                val session = a.session ?: a.begin().also { a.session = it; if (it is CredentialsAuthSession) askGuard(it) }
+                if (session is QrAuthSession && qrUrl != session.challengeUrl) { qrUrl = session.challengeUrl; setStatus("qr") }
+                val result = try {
+                    session.pollAuthSessionStatus().await()
+                } catch (e: AuthenticationException) {
+                    val expired = e.result == EResult.Expired || e.result == EResult.FileNotFound
+                    if (!expired || session !is QrAuthSession || System.currentTimeMillis() - a.since > 15 * 60_000) throw e
+                    a.session = null // a QR nobody scanned: show a new one
+                    continue
+                }
+                if (result != null) return signedIn(result)
+                delay((session.pollingInterval * 1000).toLong().coerceIn(1_000, 10_000))
+            }
         } catch (e: AuthenticationException) {
-            return fail(when (e.result) {
+            fail(when (e.result) {
                 EResult.InvalidPassword -> "wrong_password"
                 EResult.Expired, EResult.FileNotFound -> "login_expired"
                 else -> "login_refused"
-            }, "${e.result}")
-        } catch (e: Exception) {
-            return fail("login_refused", "${e.message}")
+            }, "${e.result} ${e.message}")
+        } catch (e: Exception) { // includes jobs JavaSteam cancels when the connection drops
+            currentCoroutineContext().ensureActive()
+            if (++a.problems > 5) return fail("login_refused", "${e.message}")
+            log.debug("steam", "sign-in interrupted (${e.javaClass.simpleName}), reconnecting")
+            client.disconnect()
         }
-        lastCredentials = null
-        qrUrl = null; guard = null; guardCode = null
+    }
+
+    private fun askGuard(session: CredentialsAuthSession, typeCode: Boolean = false) {
+        val types = session.allowedConfirmations.associateBy { it.confirmationType }
+        val confirm = types[EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceConfirmation]
+        val device = types[EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode]
+        val email = types[EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode]
+        guard = when {
+            confirm != null && !(typeCode && device != null) -> obj("type" to "confirm", "canType" to (device != null))
+            device != null -> obj("type" to "device")
+            email != null -> obj("type" to "email", "email" to email.associatedMessage)
+            else -> return // no Steam Guard: the next poll brings the tokens
+        }
+        setStatus("guard", guard.str("type")!!)
+    }
+
+    /** "I'd rather type the code" on the approve-in-the-app step. */
+    fun useCodeInstead() { (attempt?.session as? CredentialsAuthSession)?.let { askGuard(it, typeCode = true) } }
+
+    fun submitGuardCode(code: String) {
+        val session = attempt?.session as? CredentialsAuthSession ?: return
+        val asked = guard ?: return
+        val type = if (asked.str("type") == "email") EAuthSessionGuardType.k_EAuthSessionGuardType_EmailCode else EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode
+        guard = null
+        setStatus("password_wait")
+        scope.launch {
+            try {
+                session.sendSteamGuardCode(code.trim().uppercase(), type).await() // the polling loop takes it from here
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                log.warn("steam", "Steam Guard code refused: ${e.message}")
+                if (attempt?.session === session) { guard = JsonObject(asked + ("wrong" to toJson(true))); setStatus("guard", asked.str("type")!!) }
+            }
+        }
+    }
+
+    private fun signedIn(result: AuthPollResult) {
+        attempt = null; qrUrl = null; guard = null
         host.secrets.set("steam.account", result.accountName)
         host.secrets.set("steam.token", result.refreshToken)
         result.newGuardData?.takeIf { it.isNotEmpty() }?.let { host.secrets.set("steam.guard", it) }

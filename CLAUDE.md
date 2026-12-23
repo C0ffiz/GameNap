@@ -56,11 +56,15 @@ Twitch
 
 Steam
 - JavaSteam 1.8.0's default websocket (ktor) ignores proxies: we plug `OkHttpWebSocketConnection` and exclude ktor.
+- Its `pollingWaitForResult` asks every 5 ms (not 5 s): we poll ourselves in `signIn`. Steam also drops clients that
+  haven't logged on after ~65 s ("TryAnotherCM"), so a sign-in (`SignIn`) outlives the connection and resumes.
 - Its `SteamAuthTicket` waits for a job id Steam no longer echoes: use our `TicketHandler` (matches by CRC).
 - Steam only stores achievements of a game it believes is running (`setAchievements` plays it for a moment).
 - Cards drop with ONE game running and, for restricted accounts, only after 2 h of play.
 - Android's built-in "BC" crypto provider lacks RSA: `MinerApplication` replaces it with the full BouncyCastle.
-- The CM list changes; the sandbox allows only some `cmp*.steamserver.net` hosts.
+- The CM list changes and often uses ports 27015-27050, blocked on some networks: after a failed connect we pick a
+  `:443` server. The sandbox allows only some `cmp*` hosts, so a few "connection lost" lines before connecting are normal.
+- Login QR codes rotate every ~20 s.
 
 DST
 - User-Agent must carry the current game build (from `dstbuilds/builds.json`). `Tick` uses the field `Token`,
