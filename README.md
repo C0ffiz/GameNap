@@ -1,9 +1,13 @@
-# TwitchDropsMiner for Android
+<img src="docs/icon.png" width="112" align="right" alt="">
 
-[![Build](https://github.com/C0ffiz/TwitchDropsMiner-Android/actions/workflows/build-android.yml/badge.svg)](https://github.com/C0ffiz/TwitchDropsMiner-Android/actions/workflows/build-android.yml)
-[![Release](https://img.shields.io/github/v/release/C0ffiz/TwitchDropsMiner-Android?label=latest)](https://github.com/C0ffiz/TwitchDropsMiner-Android/releases/latest)
+# GameNap
 
-Farms Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts from your phone, in the background, with the screen off and no PC on.
+[![Build](https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml/badge.svg)](https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml)
+[![Release](https://img.shields.io/github/v/release/C0ffiz/GameNap?label=latest)](https://github.com/C0ffiz/GameNap/releases/latest)
+
+Your games' rewards while you nap: Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts, farmed by your Android phone in the background, with the screen off and no PC on.
+
+Formerly TwitchDropsMiner for Android.
 
 ![Home, Twitch, Steam and Don't Starve Together screens](docs/screens.webp)
 
@@ -23,7 +27,9 @@ English and Portuguese, dark and light.
 
 ## Install
 
-Download `TwitchDropsMiner-<version>.apk` from [Releases](https://github.com/C0ffiz/TwitchDropsMiner-Android/releases/latest) and open it (Android 7.0+). It updates 1.x versions and keeps the Twitch login. When the app asks, allow it to run without battery restrictions.
+Download `GameNap-<version>.apk` from [Releases](https://github.com/C0ffiz/GameNap/releases/latest) and open it (Android 7.0+). When the app asks, allow it to run without battery restrictions.
+
+Coming from TwitchDropsMiner (1.x)? GameNap is a separate app: install it, sign in, then uninstall the old one so both don't farm at the same time.
 
 ## Your accounts
 

@@ -1,9 +1,9 @@
-name: Build TwitchDropsMiner APK
+name: Build GameNap APK
 
 # Every push to main and every pull request runs the tests and builds the APKs (artifacts).
-# A tag vX.Y.Z (same number as tdm.version in gradle.properties) also publishes a GitHub release:
-#   TwitchDropsMiner-<version>.apk        every phone (no native code, so no per-ABI files)
-#   TwitchDropsMiner-<version>-debug.apk  installs next to it, for bug reports
+# A tag vX.Y.Z (same number as app.version in gradle.properties) also publishes a GitHub release:
+#   GameNap-<version>.apk        every phone (no native code, so no per-ABI files)
+#   GameNap-<version>-debug.apk  installs next to it, for bug reports
 #
 # Release signing uses the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Always the same key, or updates won't install.
@@ -41,7 +41,7 @@ jobs:
       - name: Tag matches the version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          version=$(sed -n 's/^tdm.version=//p' gradle.properties)
+          version=$(sed -n 's/^app.version=//p' gradle.properties)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::tag $GITHUB_REF_NAME but gradle.properties says $version"; exit 1; }
 
       - name: Tests
@@ -80,7 +80,7 @@ jobs:
           name: reports
           path: |
             */build/reports/
-            .tdm-dev/preview/
+            .dev/preview/
           include-hidden-files: true
 
   release:
@@ -97,11 +97,11 @@ jobs:
           path: apks
       - uses: softprops/action-gh-release@v2
         with:
-          name: TwitchDropsMiner ${{ github.ref_name }}
+          name: GameNap ${{ github.ref_name }}
           files: apks/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            **Which file?** `TwitchDropsMiner-….apk` works on every phone with Android 7.0 or newer and updates the installed app (logins are kept). `…-debug.apk` installs next to it, for bug reports.
+            **Which file?** `GameNap-….apk` works on every phone with Android 7.0 or newer. It updates GameNap and keeps the logins; TwitchDropsMiner (1.x) is a different app, uninstall it afterwards. `…-debug.apk` installs next to it, for bug reports.
 
             **Install:** download it, allow "Install unknown apps" for the browser when asked, and open it.

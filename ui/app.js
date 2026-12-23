@@ -33,7 +33,7 @@ function homePage() {
   const drop = twitch.running && twitch.drops[0], p = steam.playing, app = p.apps[0];
   const steamLine = steam.blockedBy ? t("blocked", steam.blockedBy) : p.kind !== "none" ? html`${t("k_" + p.kind)} · ${since(p.since)}` : status("s_", steam.status);
   const busy = twitch.running || p.kind !== "none" || dst.running;
-  return html`${pageHead("TwitchDropsMiner")}${networkNote()}
+  return html`${pageHead("GameNap")}${networkNote()}
     ${!busy && html`<div class="muted">${t("nothing_hint")}</div>`}
     <div class="services stack">
       ${serviceCard("twitch", "Twitch", twitch.loggedIn ? status("t_", twitch.status) : t("s_signed_out"),
@@ -243,7 +243,7 @@ function settingsPage() {
       <div class="stack"><div>${t("ignored_games")}</div>${gameChips("exclude")}</div>
       ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
       ${setting(t("badges"), "", toggle(tw.badges, "set", t("badges"), "twitch.badges"))}</div></section>
-    <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><span class="grow">TwitchDropsMiner</span><span class="muted num">${S.app.version}</span></div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
+    <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><span class="grow">GameNap</span><span class="muted num">${S.app.version}</span></div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
       <button class="btn wide" data-act="selftest">${icon("check", "sm")}${t("selftest")}</button>
       <button class="btn wide" data-act="sheet" data-arg="logs">${icon("list", "sm")}${t("logs")}</button></div></section>`;
 }

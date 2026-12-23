@@ -7,7 +7,7 @@ import { extname, join, normalize } from "node:path";
 import { sampleState } from "./ui_sample.mjs";
 
 const UI = new URL("../ui/", import.meta.url).pathname;
-const OUT = new URL("../.tdm-dev/preview/", import.meta.url).pathname;
+const OUT = new URL("../.dev/preview/", import.meta.url).pathname;
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 const calls = [];
 const merge = (a, b) => { for (const k in b) a[k] = b[k] && typeof b[k] === "object" && !Array.isArray(b[k]) ? merge({ ...a[k] }, b[k]) : b[k]; return a; };

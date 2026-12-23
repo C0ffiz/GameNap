@@ -2,19 +2,17 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-val appVersion = providers.gradleProperty("tdm.version").get()
+val appVersion = providers.gradleProperty("app.version").get()
 val (vMajor, vMinor, vPatch) = appVersion.split(".").map { it.toInt() }
 
 android {
-    namespace = "io.github.c0ffiz.twitchdropsminer"
+    namespace = "io.github.c0ffiz.gamenap"
     compileSdk = 36
 
     defaultConfig {
-        // Same id + signing key as the 1.x (Kivy) releases, so updates install over them.
-        applicationId = "io.github.c0ffiz.twitchdropsminer"
+        applicationId = "io.github.c0ffiz.gamenap"
         minSdk = 24
         targetSdk = 35
-        // 1.x used 1024xxxxx codes; keep every 2.x+ code above them.
         versionCode = 200_000_000 + vMajor * 10_000 + vMinor * 100 + vPatch
         versionName = appVersion
     }

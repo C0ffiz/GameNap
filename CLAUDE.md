@@ -1,4 +1,6 @@
-# TwitchDropsMiner Android — notes for Claude
+# GameNap — notes for Claude
+
+Formerly TwitchDropsMiner-Android (package `io.github.c0ffiz.twitchdropsminer` up to 1.x; now `io.github.c0ffiz.gamenap`).
 
 Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts on a phone.
 Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
@@ -8,7 +10,7 @@ a computer and on the phone, so almost everything can be tested here without a d
 
 ```bash
 tools/dev.sh test          # everything: UI ~2 s, engine + Android shell ~20 s after a change
-tools/dev.sh ui            # after touching only ui/ ; look at .tdm-dev/preview/*.png
+tools/dev.sh ui            # after touching only ui/ ; look at .dev/preview/*.png
 tools/dev.sh run --data /tmp/x --minutes 1    # real engine against the real services, headless
 tools/dev.sh apk release   # signed APK in dist/ (needs ANDROID_KEYSTORE_FILE/_PASSWORD, ANDROID_KEY_ALIAS/_PASSWORD)
 ```
@@ -29,6 +31,7 @@ Send APKs with SendUserFile.
 - `app/` — `MinerApplication` owns the `MinerApp`; `MainActivity` WebView + `window.Native`; `MinerService` only
   keeps the process alive; `TwitchLoginActivity`; `KeystoreSecrets`.
 - `dev/` — desktop server: same UI over HTTP + SSE.
+- `tools/make_icon.mjs` — draws the icon (launcher, themed, status bar, splash, docs/icon.png). Edit it, not the images.
 - `legacy/` — the 1.x Python/Kivy app, for reference only. Not built.
 
 Rules: every engine runs on `MinerApp.scope`'s single-threaded dispatcher (no locks; never block it, use
@@ -38,8 +41,7 @@ text (`raw()` only for constants).
 
 ## Live tests
 
-- Twitch: `tools/dev.sh run --data DIR`; login = the `#access_token=` redirect URL, or a 1.x `settings.json` in DIR
-  (migrated). With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
+- Twitch: `tools/dev.sh run --data DIR`; login = the `#access_token=` redirect URL. With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
   `--proxy-token`. Expected in ~6 s: "N campaigns" → "watching X". Video CDN hosts (`*.ttvnw.net`) are blocked in
   the sandbox: watch requests fail, progress comes from GQL.
 - Steam: don't try to sign in from a cloud session (approval fails: the login comes from another country, and s.team
@@ -87,6 +89,6 @@ Android / build
 
 ## Release
 
-- Bump `tdm.version` in `gradle.properties`; tag `vX.Y.Z` must match. CI publishes `TwitchDropsMiner-X.Y.Z.apk`.
-- Same package id, same key, higher versionCode as 1.x, or updates won't install.
+- Bump `app.version` in `gradle.properties`; tag `vX.Y.Z` must match. CI publishes `GameNap-X.Y.Z.apk`.
+- Same package id, same key, higher versionCode in every release, or updates won't install.
 - From cloud sessions tags/releases can't be created: the user does it in the GitHub UI.

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TwitchDropsMiner"
+rootProject.name = "GameNap"
 include(":core", ":dev", ":app")

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # One entry point for everything a change needs. See CLAUDE.md.
 #   tools/dev.sh test               every test: UI (~2 s) + engine + Android shell (~1 min cold, seconds warm)
-#   tools/dev.sh ui                 only the UI test; screenshots in .tdm-dev/preview/
+#   tools/dev.sh ui                 only the UI test; screenshots in .dev/preview/
 #   tools/dev.sh apk [release]      debug APK (or signed release, needs ANDROID_KEYSTORE_*) into dist/
 #   tools/dev.sh run [options]      the real engine + UI on http://localhost:8787 (--data DIR, --minutes N…)
 #   tools/dev.sh setup              installs the Android SDK parts (cloud sessions: environment setup script)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:=$HOME/android-sdk}"; export ANDROID_HOME
-version=$(sed -n 's/^tdm.version=//p' gradle.properties)
+version=$(sed -n 's/^app.version=//p' gradle.properties)
 gradle() { ./gradlew -q "$@" 2>&1 | { grep -vE '^Picked up |^$|^Wrote (HTML|SARIF) report|^\s+at (java|jdk|org\.junit|org\.gradle|kotlin)' || true; }; }
 
 case "${1:-test}" in
@@ -34,7 +34,7 @@ PY
     if [ "$kind" = release ] && [ -z "${ANDROID_KEYSTORE_FILE:-}" ]; then echo "set ANDROID_KEYSTORE_FILE, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD" >&2; exit 1; fi
     gradle ":app:assemble${kind^}"
     mkdir -p dist
-    out="dist/TwitchDropsMiner-$version$([ "$kind" = debug ] && echo -debug || true).apk"
+    out="dist/GameNap-$version$([ "$kind" = debug ] && echo -debug || true).apk"
     cp "app/build/outputs/apk/$kind/app-$kind.apk" "$out"
     tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
     "$tools/aapt2" dump badging "$out" | grep -oE "package: name='[^']+' versionCode='[0-9]+' versionName='[^']+'|minSdkVersion:'[0-9]+'|targetSdkVersion:'[0-9]+'"

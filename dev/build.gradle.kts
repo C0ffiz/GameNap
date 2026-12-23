@@ -19,5 +19,5 @@ dependencies {
 
 application {
     // The phone's engine on a computer, with the same UI on http://localhost:8787 (see tools/dev.sh)
-    mainClass = "io.github.c0ffiz.tdm.dev.DevServerKt"
+    mainClass = "io.github.c0ffiz.gamenap.dev.DevServerKt"
 }

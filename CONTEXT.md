@@ -583,3 +583,10 @@ Klei sign-in and heartbeats, background. Changed after it: English is the defaul
 sign-out; same-phone QR/link sign-in removed (the Steam app ignores the link); weekly DST total read from the Klei
 account page instead of counting only our own gifts. Second round: the user reports everything else working. Not
 yet reported: a card or gift actually dropping, unlocking an achievement.
+
+### 2026-12-23 — renamed to GameNap
+
+The app is no longer only about Twitch drops. New name, icon (all-white tilted controller, larger than the frame, three
+Zs) and package `io.github.c0ffiz.gamenap`. A new package is a new app for Android: it doesn't update TwitchDropsMiner
+and can't read its data, so the 1.x settings migration was removed. Done before 2.0.0 was published. In the UI only the
+Home title and Settings → About changed.
