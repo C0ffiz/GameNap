@@ -9,6 +9,10 @@ import org.junit.Test
 import java.io.File
 
 class AppTest {
+    /** Everything goes through a proxy that isn't there: these tests never reach the real Steam. */
+    private val offline = okhttp3.OkHttpClient.Builder()
+        .proxy(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress("127.0.0.1", 9))).build()
+
     @Test fun `settings patches merge and survive a restart`() = runBlocking {
         val dir = tempDir()
         val app = MinerApp(dir, FakePlatform(MemorySecrets()), "test")
@@ -44,6 +48,21 @@ class AppTest {
         app.listener = { topic, data -> seen[topic] = data }
         waitFor("every topic") { seen.keys.containsAll(MinerApp.TOPICS) }
         assertTrue("\"theme\":\"light\"" in seen["settings"]!!)
+    }
+
+    @Test fun `DST farming needs Steam and stops with the sign-out`() {
+        val app = MinerApp(tempDir(), FakePlatform(MemorySecrets()), "test", client = offline)
+        app.updateSettings { it.copy(dst = it.dst.copy(enabled = true)) }
+        app.start()
+        Thread.sleep(200)
+        assertFalse("no Steam account", app.dst.running)
+        app.secrets.set("steam.token", "x")
+        app.updateSettings { it.copy(theme = "light") }
+        waitFor("start") { app.dst.running }
+        runBlocking { app.call("steam.logout", obj()) }
+        waitFor("stop") { !app.dst.running }
+        assertFalse(app.settings.dst.enabled)
+        assertFalse(app.isActive())
     }
 
     @Test fun `history keeps totals and a day-by-day log`() {

@@ -31,7 +31,7 @@ object Notifications {
             .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
 
-    fun event(context: Context, event: Event) {
+    fun event(context: MinerApplication, event: Event) {
         val title = when (event.kind) {
             "drop" -> R.string.got_drop
             "card" -> R.string.got_card
@@ -39,7 +39,7 @@ object Notifications {
             else -> R.string.got_achievement
         }
         val text = listOf(event.title, event.detail).filter { it.isNotEmpty() }.joinToString(" · ")
-        val notification = builder(context, REWARDS).setContentTitle(context.getString(title)).setContentText(text).setAutoCancel(true).build()
+        val notification = builder(context, REWARDS).setContentTitle(context.localized.getString(title)).setContentText(text).setAutoCancel(true).build()
         runCatching { context.getSystemService(NotificationManager::class.java).notify(nextId++, notification) }
     }
 }
@@ -101,7 +101,7 @@ class MinerService : Service() {
 
     private fun notification(text: String): Notification {
         val builder = Notifications.builder(this, Notifications.STATUS)
-            .setContentTitle(getString(R.string.farming)).setContentText(text)
+            .setContentTitle((application as MinerApplication).localized.getString(R.string.farming)).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text.replace(" · ", "\n")))
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)

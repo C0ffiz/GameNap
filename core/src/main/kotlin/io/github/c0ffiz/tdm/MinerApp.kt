@@ -22,6 +22,11 @@ interface Platform {
     fun describe(): String = System.getProperty("os.name")
     fun notify(event: Event) {}
 
+    /** Whether Klei's account page can be opened here, its visible text (null: not signed in), and signing out of it. */
+    val canReadKlei: Boolean get() = false
+    suspend fun kleiPageText(): String? = null
+    fun forgetKlei() {}
+
     /** Something is being farmed or stopped being: keep the process alive (foreground service) or let it go. */
     fun activityChanged(active: Boolean) {}
 }
@@ -52,7 +57,7 @@ class MinerApp(
 
     val twitch = TwitchEngine(this, scope, twitchEndpoints)
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
-    val dst = DstEngine(this, scope, SteamTickets(), dataDir)
+    val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
 
     /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
     @Volatile var listener: ((topic: String, data: String) -> Unit)? = null
@@ -98,7 +103,14 @@ class MinerApp(
         steam.reconnectNow()
     }
 
-    fun visibilityChanged(visible: Boolean) = scope.launch { steam.visible = visible }
+    fun visibilityChanged(visible: Boolean) = scope.launch {
+        steam.visible = visible
+        // gifts earned by playing on the PC don't come through us
+        if (visible && settings.dst.enabled) guarded(log, "dst", "Klei account") { dst.refreshKlei(maxAge = 10 * 60_000) }
+    }
+
+    /** For the page's "sign in through Steam" step: the community cookie of the signed-in account. */
+    suspend fun steamWebCookie(): String? = withContext(scope.coroutineContext.minusKey(Job)) { runCatching { steam.webCookie() }.getOrNull() }
 
     /** Starts and stops engines to match the settings. */
     private fun reconcile() {
@@ -107,10 +119,16 @@ class MinerApp(
         val allowed = !held && !(s.wifiOnly && metered)
         steam.allowed = allowed
         if (s.twitch.enabled && allowed && twitch.loggedIn) twitch.start() else if (twitch.running) twitch.stop()
-        if (s.dst.enabled && allowed) dst.start() else if (dst.running) dst.stop()
+        syncDst()
         steam.update()
         checkActive()
         TOPICS.forEach(::touch)
+    }
+
+    /** DST needs a Steam account: it starts with the sign-in and stops with the sign-out. */
+    private fun syncDst() {
+        val wanted = settings.dst.enabled && steam.loggedIn && steam.allowed
+        if (wanted) dst.start() else if (dst.running) dst.stop()
     }
 
     private fun checkActive() {
@@ -136,7 +154,7 @@ class MinerApp(
             }
         }
         if (topic == "steam" || topic == "twitch") scope.launch {
-            if (started) checkActive() // e.g. the session expired: nothing left to keep alive
+            if (started) { syncDst(); checkActive() } // e.g. the session expired: nothing left to keep alive
             if (steam.online && dst.status.code in setOf("waiting_steam", "needs_steam")) dst.poke()
         }
     }
@@ -167,7 +185,7 @@ class MinerApp(
         "channels" -> twitch.channelsSnapshot()
         "steam" -> steam.snapshot()
         "library" -> steam.librarySnapshot()
-        "dst" -> dst.snapshot()
+        "dst" -> JsonObject(dst.snapshot() + ("canReadKlei" to toJson(platform.canReadKlei)))
         "history" -> json.encodeToJsonElement(History.serializer(), history.value)
         "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
         "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
@@ -211,7 +229,7 @@ class MinerApp(
             "steam.code" -> { steam.submitGuardCode(args.str("code").orEmpty()); JsonNull }
             "steam.useCode" -> { steam.useCodeInstead(); JsonNull }
             "steam.cancel" -> { steam.cancelLogin(); JsonNull }
-            "steam.logout" -> { steam.logout(); JsonNull }
+            "steam.logout" -> { steam.logout(); dst.forgetKlei(); platform.forgetKlei(); JsonNull }
             "steam.rescan" -> { steam.rescan(); JsonNull }
             "steam.achievements" -> steam.achievements(args.int("app")!!, args.str("language") ?: "english")
             "steam.setAchievements" -> JsonPrimitive(steam.setAchievements(args.int("app")!!, args.obj("changes")!!.mapValues { it.value.jsonPrimitive.boolean }))
@@ -220,12 +238,19 @@ class MinerApp(
                 reconcile(); JsonNull
             }
             "steam.clearQueue" -> { steam.clearQueue(args.int("app")); reconcile(); JsonNull }
+            "dst.kleiPage" -> JsonPrimitive(dst.kleiPage(args.str("text").orEmpty()))
             "dst.poke" -> { dst.poke(); JsonNull }
             "diagnose" -> {
                 val d = Diagnostics("TwitchDropsMiner $version | ${platform.describe()} | battery exempt: ${batteryExempt ?: "?"} | metered: $metered", log)
                 twitch.diagnose(d)
                 steam.diagnose(d)
                 dst.diagnose(d, steam.ownsDst)
+                d.check("Klei account total") {
+                    if (dst.state.klei == null) throw Skip("not connected")
+                    val text = platform.kleiPageText() ?: throw Skip("signed out of the Klei page")
+                    check(dst.kleiPage(text)) { "page read, total not found; numbers on it: ${Regex("\\d+ ?/ ?\\d+").findAll(text).take(4).joinToString { it.value }}" }
+                    dst.state.klei!!.let { "${it.earned}/${it.limit}" }
+                }
                 d.result()
             }
             "history.clear" -> { history.update { it.copy(events = emptyList()) }; touch("history"); JsonNull }

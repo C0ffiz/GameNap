@@ -3,7 +3,7 @@
 // Every change ends in render(), which patches the page in place.
 
 const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, history: null, log: [] };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, passwordLogin: false, ach: null, picked: new Set(), sheet: null, sheetQuery: "" };
+const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "" };
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", dst: "dst", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam", dst: "DST" };
@@ -131,26 +131,24 @@ function steamPlaying() {
     ${p.kind === "warmup" ? html`<div class="muted small">${t("warmup_hint")}</div>` : p.kind === "cards" && html`<div class="muted small">${t("next_check")} ${until(st.cards.nextCheck)}</div>`}</section>`;
 }
 function steamLogin() {
-  const st = S.steam, code = st.status.code;
+  const st = S.steam, cancel = html`<button class="btn wide" data-act="call" data-arg="steam.cancel">${t("cancel")}</button>`;
   if (st.guard) return html`<section class="card now stack"><h2>Steam Guard</h2>
     <div>${st.guard.type === "email" ? t("guard_email", st.guard.email) : t("guard_" + st.guard.type)}</div>${st.guard.wrong && html`<div class="bad small">${t("wrong_code")}</div>`}
-    ${st.guard.type === "confirm" ? st.guard.canType && html`<button class="btn wide" data-act="call" data-arg="steam.useCode">${t("use_code")}</button>`
+    ${st.guard.type === "confirm" ? html`<button class="btn primary wide" data-act="openSteam">${icon("link", "sm")}${t("open_steam")}</button>${st.guard.canType && html`<button class="btn wide" data-act="call" data-arg="steam.useCode">${t("use_code")}</button>`}`
       : html`<form class="stack" data-submit="guard"><input class="field num" name="code" autocomplete="one-time-code" autocapitalize="characters" maxlength="5" placeholder="${t("code")}" aria-label="${t("code")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`}
-    <button class="btn wide" data-act="call" data-arg="steam.cancel">${t("cancel")}</button></section>`;
+    ${cancel}</section>`;
   if (st.qr) {
     const [size, path] = st.qr.path.split(/ (.*)/s);
-    return html`<section class="card now stack"><h2>${t("s_qr")}</h2><div class="muted small">${t("steam_app_hint")}</div>
-      <button class="btn primary wide" data-act="open" data-arg="${st.qr.url}">${icon("link", "sm")}${t("steam_app")}</button>
-      <div class="qr"><svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="QR"><path d="${path}" fill="#000"/></svg></div>
-      <button class="btn wide" data-act="call" data-arg="steam.cancel">${t("cancel")}</button></section>`;
+    return html`<section class="card now stack"><h2>${t("scan_qr")}</h2><div class="muted small">${t("scan_hint")}</div>
+      <div class="qr"><svg viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="QR"><path d="${path}" fill="#000"/></svg></div>${cancel}</section>`;
   }
-  const busy = ["connecting", "qr_wait", "password_wait", "logging_in", "reconnecting"].includes(code);
-  return html`<section class="card now stack"><span class="svc">${icon("steam")}</span><div>${t("steam_pitch")}</div>
-      ${code === "error" && html`<div class="bad" role="alert">${t("e_" + st.status.arg)}</div>`}
-      <button class="btn primary wide" data-act="call" data-arg="steam.qr" ${raw(busy ? "disabled" : "")}>${busy ? status("s_", st.status) : t("login_qr")}</button>
-      ${busy ? html`<button class="btn wide" data-act="call" data-arg="steam.cancel">${t("cancel")}</button>` : !ui.passwordLogin && html`<button class="btn wide" data-act="showPassword">${t("login_password")}</button>`}</section>
-    ${ui.passwordLogin && !busy && html`<form class="card stack" data-submit="password"><input class="field" name="account" autocomplete="username" autocapitalize="none" placeholder="${t("account")}" aria-label="${t("account")}" data-keep><input class="field" name="password" type="password" autocomplete="current-password" placeholder="${t("password")}" aria-label="${t("password")}" data-keep>
-      <div class="muted small">${t("password_note")}</div><button class="btn primary wide">${t("sign_in")}</button></form>`}`;
+  if (["connecting", "qr_wait", "password_wait", "logging_in", "reconnecting"].includes(st.status.code))
+    return html`<section class="card now empty">${icon("refresh")}<div>${status("s_", st.status)}</div>${cancel}</section>`;
+  return html`<section class="card now stack"><div class="row"><span class="svc">${icon("steam")}</span><div class="grow">${t("steam_pitch")}</div></div>
+      ${st.status.code === "error" && html`<div class="bad" role="alert">${t("e_" + st.status.arg)}</div>`}
+      <form class="stack" data-submit="password"><input class="field" name="account" autocomplete="username" autocapitalize="none" value="${ui.account || ""}" placeholder="${t("account")}" aria-label="${t("account")}" data-keep><input class="field" name="password" type="password" autocomplete="current-password" placeholder="${t("password")}" aria-label="${t("password")}" data-keep>
+        <div class="muted small">${t("password_note")}</div><button class="btn primary wide">${t("sign_in")}</button></form></section>
+    <section class="card stack"><button class="btn wide" data-act="call" data-arg="steam.qr">${t("login_qr")}</button><div class="muted small">${t("login_qr_hint")}</div></section>`;
 }
 function steamCards() {
   const c = S.steam.cards, s = S.settings.steam;
@@ -168,7 +166,8 @@ function steamHours() {
       <button class="btn wide" data-act="sheet" data-arg="hours">${icon("plus", "sm")}${t("choose_games")} (${st.hours.length}/32)</button></section>
     <section class="card stats num" style="grid-template-columns:repeat(3,1fr)">${[[fmt.minutes(st.session.seconds / 60), "session"], [fmt.minutes((h.secondsByDay[day] || 0) / 60), "today"], [fmt.hours(h.seconds / 3600) + " h", "total"]].map(([v, k]) => html`<div><b style="font-size:17px">${v}</b><span class="muted small">${t(k)}</span></div>`)}</section>
     <section class="card stack"><div><h2>${t("custom_name")}</h2><div class="muted small">${t("custom_hint")}</div></div><input class="field" maxlength="60" placeholder="${t("custom_ph")}" aria-label="${t("custom_name")}" value="${s.customName}" data-change="customName">
-      ${setting(t("sleep"), s.sleepUntil > Date.now() && html`${t("sleep_in")} ${until(s.sleepUntil)}`, html`<select class="field" style="width:auto" data-change="sleep" aria-label="${t("sleep")}">${[[0, t("sleep_off")], ...[1, 2, 4, 8, 12].map(n => [n, n + " h"])].map(([v, l]) => html`<option value="${v}" ${raw(v === 0 && !s.sleepUntil || v === ui.sleep && s.sleepUntil ? "selected" : "")}>${l}</option>`)}</select>`)}
+      ${setting(t("sleep"), s.sleepUntil > Date.now() && html`${t("sleep_in")} ${until(s.sleepUntil)}`, "")}
+      <div class="chips" style="margin-top:-6px">${[[0, t("sleep_off")], ...[1, 2, 4, 8, 12].map(n => [n, n + " h"])].map(([v, l]) => { const on = s.sleepUntil ? v === ui.sleep : v === 0; return html`<button class="chip ${on ? "on" : ""}" aria-pressed="${on}" data-act="sleep" data-arg="${v}">${l}</button>`; })}</div>
       <div class="stack tight"><div>${t("persona")}</div>${seg("persona", s.persona, [["invisible", t("p_invisible")], ["online", t("p_online")], ["offline", t("p_offline")]])}</div></section>`;
 }
 function gameRows(act, query, chosen) {
@@ -211,8 +210,9 @@ function dstPage() {
     <section class="card now stack"><div class="row"><span class="svc">${icon("dst")}</span><div class="grow"><h2>${status("d_", d.status)}</h2><div class="muted small">${t("week")}: ${d.timed}/${d.limit} · ${t("resets")} ${until(d.resetAt)}</div></div></div>
       <div class="slots" role="img" aria-label="${d.timed}/${d.limit}">${Array.from({ length: d.limit }, (_, i) => html`<i class="${i < d.timed ? "on" : ""}">${icon(i < d.timed ? "check" : "dst", "sm")}</i>`)}</div>
       ${d.status.code === "retrying" && html`<div class="muted small">${d.status.arg}</div>`}
-      ${!S.steam.loggedIn && html`<button class="btn primary wide" data-act="go" data-arg="steam">${t("go_steam")}</button>`}</section>
-    <section class="pair num">${[["next_signal", d.status.code === "running" ? until(d.nextTick) : "–"], ["daily_gifts", d.daily], ["accrued", fmt.minutes(d.minutes)], ["items", d.items ? fmt.number(d.items) : "–"]].map(([k, v]) => html`<div class="card"><div class="muted small">${t(k)}</div><b style="font-size:20px">${v}</b></div>`)}</section>
+      ${!S.steam.loggedIn ? html`<button class="btn primary wide" data-act="go" data-arg="steam">${t("go_steam")}</button>`
+    : !d.official && html`<div class="muted small">${t("own_count")}</div>${d.canReadKlei && html`<button class="btn wide" data-act="connectKlei">${icon("link", "sm")}${t("connect_klei")}</button>`}`}</section>
+    <section class="pair num">${[["next_signal", d.status.code === "running" ? until(d.nextTick) : "–"], ["last_daily", d.lastDaily ? new Date(d.lastDaily).toLocaleDateString(lang(), { day: "2-digit", month: "short" }) : "–"], ["accrued", fmt.minutes(d.minutes)], ["items", d.items ? fmt.number(d.items) : "–"]].map(([k, v]) => html`<div class="card"><div class="muted small">${t(k)}</div><b style="font-size:20px">${v}</b></div>`)}</section>
     <section class="card">${setting(t("open_boxes"), t("open_boxes_hint"), toggle(s.autoOpen, "dstOpen", t("open_boxes")))}</section>
     ${d.gifts.length > 0 && html`<section class="stack"><h2>${t("received")}</h2><div class="card flush list">${d.gifts.map(g => html`<div class="row"><div class="grow"><b>${g.item}</b><div class="muted small">${t(g.source)}</div></div><span class="muted small">${fmt.ago(g.time)}</span></div>`)}</div></section>`}
     <div class="note">${icon("alert", "sm")}<div>${t("dst_pitch")}</div></div>`;
@@ -225,20 +225,20 @@ function gameChips(key) {
 }
 function settingsPage() {
   const s = S.settings, tw = s.twitch, st = S.steam;
-  const choose = (path, value, options) => html`<select class="field" style="width:auto;max-width:52%" data-change="set" data-arg="${path}">${options.map(([v, l]) => html`<option value="${v}" ${raw(v === value ? "selected" : "")}>${l}</option>`)}</select>`;
+  const pick = (label, act, value, options) => html`<div class="stack" style="gap:8px"><div>${label}</div>${seg(act, value, options)}</div>`;
   return html`${pageHead(t("settings"))}
     ${S.app.battery === false && html`<section class="card row"><div class="grow"><b>${t("battery")}</b><div class="muted small">${t("battery_hint")}</div></div><button class="btn primary slim" data-act="battery">${t("allow")}</button></section>`}
     <section class="stack"><h2>${t("accounts")}</h2><div class="card flush list">
       <div class="row"><span class="svc" ${color("twitch")}>${icon("twitch")}</span><div class="grow"><b class="clip">${S.twitch.loggedIn ? S.twitch.user : "Twitch"}</b><div class="muted small">${S.twitch.loggedIn ? "Twitch" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${S.twitch.loggedIn ? "logoutTwitch" : "twitchLogin"}">${t(S.twitch.loggedIn ? "sign_out" : "sign_in")}</button></div>
       <div class="row"><span class="svc" ${color("steam")}>${icon("steam")}</span><div class="grow"><b class="clip">${st.loggedIn ? st.user.name : "Steam"}</b><div class="muted small">${st.loggedIn ? "Steam · DST" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${st.loggedIn ? "logoutSteam" : "go"}" data-arg="steam">${t(st.loggedIn ? "sign_out" : "sign_in")}</button></div></div></section>
     <section class="stack"><h2>${t("general")}</h2><div class="card flush list">
-      ${setting(t("language"), "", choose("language", s.language, [["auto", t("auto")], ["pt-BR", "Português"], ["en", "English"]]))}
-      ${setting(t("theme"), "", choose("theme", s.theme, [["dark", t("dark")], ["light", t("light")]]))}
+      ${pick(t("language"), "language", lang(), [["en", "English"], ["pt-BR", "Português"]])}
+      ${pick(t("theme"), "theme", s.theme, [["dark", t("dark")], ["light", t("light")]])}
       ${setting(t("notifications"), t("notifications_hint"), toggle(s.notifications, "set", t("notifications"), "notifications"))}
       ${setting(t("wifi"), t("wifi_hint"), toggle(s.wifiOnly, "set", t("wifi"), "wifiOnly"))}
       ${setting(t("boot"), t("boot_hint"), toggle(s.startOnBoot, "set", t("boot"), "startOnBoot"))}</div></section>
     <section class="stack"><h2>Twitch</h2><div class="card flush list">
-      ${setting(t("mode"), "", choose("twitch.priorityMode", tw.priorityMode, ["PRIORITY_ONLY", "ENDING_SOONEST", "LOW_AVAILABILITY"].map(m => [m, t(m)])))}
+      ${pick(t("mode"), "mode", tw.priorityMode, ["PRIORITY_ONLY", "ENDING_SOONEST", "LOW_AVAILABILITY"].map(m => [m, t(m)]))}
       <div class="stack"><div>${t("priority_games")}<div class="muted small">${t("priority_hint")}</div></div>${gameChips("priority")}</div>
       <div class="stack"><div>${t("ignored_games")}</div>${gameChips("exclude")}</div>
       ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
@@ -286,14 +286,13 @@ const ACTIONS = {
     const url = prompt("URL #access_token=…");
     if (url) await engine.call("twitch.token", { url });
   },
-  twitchOn: on => set({ twitch: { enabled: on } }), dstOn: on => set({ dst: { enabled: on } }), dstOpen: on => set({ dst: { autoOpen: on } }),
+  twitchOn: on => set({ twitch: { enabled: on } }), dstOn: on => { if (on && !S.steam.loggedIn) { toast(t("d_needs_steam")); return ACTIONS.go("steam"); } return set({ dst: { enabled: on } }); }, dstOpen: on => set({ dst: { autoOpen: on } }),
   steamOn: on => steamSet(on ? { cards: true, hours: S.settings.steam.hoursApps.length > 0 } : { cards: false, hours: false }),
   steamCards: on => steamSet({ cards: on }), steamHours: on => steamSet({ hours: on }),
   filter(f) { ui.filters.has(f) ? ui.filters.delete(f) : ui.filters.add(f); ui.shown = 30; }, more() { ui.shown += 30; },
   openCampaign(id) { ui.open = ui.open === id ? null : id; },
   pauseCampaign(id) { return engine.call("twitch.pause", { id, paused: !S.settings.twitch.pausedCampaigns.includes(id) }); },
   priority: game => set({ twitch: { priority: flip(S.settings.twitch.priority, game) } }), exclude: game => set({ twitch: { exclude: flip(S.settings.twitch.exclude, game) } }),
-  showPassword() { ui.passwordLogin = true; },
   strategy: v => steamSet({ strategy: v }), persona: v => steamSet({ persona: v }), interval: v => steamSet({ queueMin: +v.split("-")[0], queueMax: +v.split("-")[1] }),
   skip: id => steamSet({ skipApps: flip(S.settings.steam.skipApps, +id) }),
   hoursGame(id) { const next = flip(S.settings.steam.hoursApps, +id); if (next.length <= 32) return steamSet({ hoursApps: next }); },
@@ -320,12 +319,15 @@ const ACTIONS = {
   sheet(name) { ui.sheet = name || null; ui.sheetQuery = ""; },
   async selftest() { ui.test = null; ui.sheet = "selftest"; render(); ui.test = await engine.call("diagnose"); },
   copyReport() { copy(ui.test.report); },
+  connectKlei() { engine.native.connectKlei(); },
+  openSteam() { engine.native ? engine.native.openSteam() : window.open("https://steamcommunity.com", "_blank", "noopener"); },
   battery() { engine.native && engine.native.batteryExemption(); },
   logoutTwitch: () => engine.call("twitch.logout"), logoutSteam: () => engine.call("steam.logout"),
   copyLog() { copy(S.log.map(l => l.join(" ")).join("\n")); },
+  language: v => set({ language: v }), theme: v => set({ theme: v }), mode: v => set({ twitch: { priorityMode: v } }),
   set(value, path) { return set(nest(path, value)); },
   guard: form => engine.call("steam.code", { code: form.code.value }),
-  password: form => { ui.passwordLogin = false; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
+  password: form => { ui.account = form.account.value; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
 };
 /** Android back button: true if the app handled it. */
 window.goBack = () => {

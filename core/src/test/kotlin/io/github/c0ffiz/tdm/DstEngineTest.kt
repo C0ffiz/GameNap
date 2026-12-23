@@ -1,6 +1,7 @@
 package io.github.c0ffiz.tdm
 
 import io.github.c0ffiz.tdm.dst.DstEngine
+import io.github.c0ffiz.tdm.dst.KleiAccount
 import io.github.c0ffiz.tdm.dst.TicketSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +58,23 @@ class DstEngineTest {
         override var needed = false
         override suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (String) -> T) = use(if (showPlaying) "PLAYING" else "PLAIN")
     }
-    private val dst = DstEngine(host, scope, steam, tempDir(), server.url("/LoginViaSteam").toString(), server.url("/DST/").toString(), server.url("/builds.json").toString(), tickEvery = 60)
+    private val dst = DstEngine(host, scope, steam, tempDir(), loginUrl = server.url("/LoginViaSteam").toString(), itemsUrl = server.url("/DST/").toString(), buildsUrl = server.url("/builds.json").toString(), tickEvery = 60)
+
+    /** The visible text of accounts.klei.com/account/transactions, as in a real account. */
+    private fun page(earned: Int) = """
+        KLEI WEEK 2973 DROPS
+        Earn the currently available drops by playing the respective games throughout the drop period.
+        Don't Starve Together drops earned
+        $earned / 8
+        Oxygen Not Included drops earned
+        0 / 6
+        ENDS IN 1 DAY, 13 HOURS, 24 MINUTES, 30 SECONDS
+        USER TRANSACTIONS
+        Silky Frosting Beard
+        Don't Starve Together Daily Gift Item Tuesday, December 22, 2026
+        Festive Mini Sign
+        Don't Starve Together Unlock Item Tuesday, December 22, 2026
+    """.trimIndent()
 
     @After fun close() { scope.cancel(); server.close() }
 
@@ -70,6 +87,35 @@ class DstEngineTest {
         waitFor("rest") { dst.status.code == "week_done" }
         assertEquals(8, dst.state.gifts.size)
         assertFalse("Steam may disconnect", steam.needed)
+    }
+
+    @Test fun `reads the total from the Klei page in any language`() {
+        val total = KleiAccount.parse(page(8))!!
+        assertEquals(8 to 8, total.earned to total.limit)
+        assertEquals("2026-12-22T12:00:00Z", java.time.Instant.ofEpochMilli(total.lastDaily).toString())
+        val pt = KleiAccount.parse("Don't Starve Together drops recebidos\n3 / 8\nx\nDon't Starve Together\nPresente Diário\nterça-feira, 22 de dezembro de 2026")!!
+        assertEquals(3 to 8, pt.earned to pt.limit)
+        assertEquals(total.lastDaily, pt.lastDaily)
+        assertNull("other game only", KleiAccount.parse("Oxygen Not Included drops earned 0 / 6"))
+        assertNull(KleiAccount.parse("Klei Account Log In"))
+    }
+
+    @Test fun `gifts earned in the game count - a full week on Klei's page stops the farming`() {
+        assertTrue(dst.kleiPage(page(8)))
+        dst.start()
+        waitFor("rest") { dst.status.code == "week_done" || calls.contains("DailyGift") }
+        Thread.sleep(300)
+        assertFalse("nothing left to earn, so no signals", "Tick" in calls)
+        assertEquals(8, dst.snapshot().int("timed"))
+        assertEquals(true, dst.snapshot().bool("official"))
+    }
+
+    @Test fun `later gifts add to Klei's total`() {
+        unopened = false
+        assertTrue(dst.kleiPage(page(6)))
+        dst.start()
+        waitFor("the last two") { dst.snapshot().int("timed") == 8 && dst.status.code == "week_done" }
+        assertEquals(2, dst.state.gifts.size)
     }
 
     @Test fun `shows the game as running only if Klei refuses the plain ticket`() {

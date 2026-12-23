@@ -41,8 +41,8 @@ async function called(match, what, from = 0) {
 }
 const check = (ok, what) => { if (!ok) failures.push(what); };
 
-async function open({ width = 390, height = 844, settings = {}, change = () => {} } = {}) {
-  const state = sampleState(); merge(state.settings, settings); change(state);
+async function open({ width = 390, height = 844, change = () => {} } = {}) {
+  const state = sampleState(); change(state);
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: +process.env.SCALE || 1, locale: "pt-BR", hasTouch: true });
   page.on("pageerror", e => failures.push("page error: " + e.message));
   page.on("console", m => m.type() === "error" && failures.push("console: " + m.text()));
@@ -103,17 +103,27 @@ const jobs = [
   async () => {
     const page = await open();
     await go(page, "dst"); await shot(page, "dst");
+    const own = await open({ change: s => { s.dst = { ...s.dst, official: false, timed: 0, lastDaily: 0, gifts: [] }; } });
+    await go(own, "dst"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
     await go(page, "settings"); await shot(page, "settings");
     await page.click("[data-act=selftest]"); await page.waitForSelector("#sheet .good"); await shot(page, "selftest"); await page.click("#sheet [data-act=sheet]");
-    await page.selectOption("[data-arg=theme]", "light"); await page.selectOption("[data-arg=language]", "en"); await go(page, "home"); await shot(page, "home-light-en");
+    check((await page.innerText("#nav")).includes("Settings"), "English is the default");
+    await page.click("[data-act=language][data-arg=pt-BR]"); await page.waitForFunction(() => document.querySelector("#nav").innerText.includes("Ajustes")); await shot(page, "settings-pt");
+    await page.click("[data-act=theme][data-arg=light]"); await go(page, "home"); await shot(page, "home-light-pt");
+    await go(page, "steam"); await shot(page, "steam-pt");
   },
   async () => {
     const signedOut = s => { s.twitch = { ...s.twitch, loggedIn: false, running: false, channel: null, drops: [], queue: [], status: { code: "stopped", arg: "" } }; s.campaigns = []; s.channels = []; s.steam = { ...s.steam, loggedIn: false, online: false, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], since: 0, custom: "" } }; s.library = []; s.dst = { ...s.dst, running: false, timed: 0, gifts: [], status: { code: "stopped", arg: "" } }; s.history = { events: [], drops: 0, cards: 0, gifts: 0, seconds: 0, secondsByDay: {} }; s.settings.dst.enabled = s.settings.steam.cards = false; };
     const page = await open({ change: signedOut });
-    await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await page.click("[data-act=showPassword]"); await shot(page, "steam-login");
+    await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await shot(page, "steam-login");
+    await go(page, "dst"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
     await page.fill("[name=account]", "someone"); await page.evaluate(() => render()); check(await page.inputValue("[name=account]") === "someone", "typed text survives an engine update");
     const qr = await open({ change: s => { signedOut(s); s.steam.status = { code: "qr", arg: "" }; s.steam.qr = sampleState.qr; } });
     await go(qr, "steam"); await shot(qr, "steam-qr");
+    const guard = await open({ change: s => { signedOut(s); s.steam.status = { code: "guard", arg: "confirm" }; s.steam.guard = { type: "confirm", canType: true }; } });
+    await go(guard, "steam"); await shot(guard, "steam-guard");
+    const failed = await open({ change: s => { signedOut(s); s.steam.status = { code: "error", arg: "wrong_password" }; } });
+    await go(failed, "steam"); await shot(failed, "steam-error");
   },
   async () => {
     const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");

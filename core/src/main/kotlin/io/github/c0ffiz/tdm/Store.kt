@@ -74,7 +74,8 @@ data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = tru
 
 @Serializable
 data class Settings(
-    val language: String = "auto",
+    /** en | pt-BR */
+    val language: String = "en",
     val theme: String = "dark",
     val notifications: Boolean = true,
     val wifiOnly: Boolean = false,

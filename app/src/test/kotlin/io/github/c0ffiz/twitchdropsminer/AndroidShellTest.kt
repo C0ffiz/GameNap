@@ -70,6 +70,13 @@ class AndroidShellTest {
         assertEquals("Polar Helmet · Rust", shadowOf(shown.last()).contentText.toString())
     }
 
+    @Test @Config(qualifiers = "pt-rBR") fun `notifications follow the app language, English by default`() {
+        val title = { Notifications.event(app, Event(0, "steam", "card", "Portal")); shadowOf(shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.last()).contentTitle.toString() }
+        assertEquals("Card received", title())
+        app.miner.updateSettings { it.copy(language = "pt-BR") }
+        assertEquals("Carta recebida", title())
+    }
+
     @Test fun `tokens are stored encrypted`() {
         val secrets = KeystoreSecrets(app)
         secrets.set("x", "my-token")
@@ -84,6 +91,12 @@ class AndroidShellTest {
     @Test fun `steam passwords can be encrypted`() {
         assertEquals("org.bouncycastle.jce.provider.BouncyCastleProvider", java.security.Security.getProvider("BC").javaClass.name)
         javax.crypto.Cipher.getInstance("RSA/None/PKCS1Padding", "BC")
+    }
+
+    @Test fun `klei page opens on the Steam sign-in and stays on the sites it needs`() {
+        val klei = Robolectric.buildActivity(KleiActivity::class.java).setup().get()
+        val web = (klei.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        waitFor("page") { shadowOf(web).lastLoadedUrl.orEmpty().startsWith("https://accounts.klei.com/login/steam") }
     }
 
     @Test fun `twitch login returns the redirect with the token`() {

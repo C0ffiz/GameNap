@@ -17,9 +17,9 @@ Farms Twitch drops, Steam trading cards, Steam hours and Don't Starve Together g
 - **Achievements**: see, unlock or lock them, or queue them to unlock one at a time at random intervals. Achievements protected by the game's own servers are read-only.
 - Pauses by itself while you play on another device. Appear invisible, online or offline.
 
-**Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it.
+**Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing.
 
-Portuguese and English, dark and light.
+English and Portuguese, dark and light.
 
 ## Install
 
@@ -28,7 +28,7 @@ Download `TwitchDropsMiner-<version>.apk` from [Releases](https://github.com/C0f
 ## Your accounts
 
 - Twitch login happens on Twitch's page; the app only receives the access token.
-- Steam login uses the QR code / Steam app approval, or your password, which is encrypted for Steam and never stored.
+- Steam login uses your password, encrypted for Steam and never stored, plus approval in the Steam app; or a QR code scanned with the Steam app on another phone.
 - Tokens are encrypted with the phone's Keystore. Nothing is sent to anyone but Twitch, Steam and Klei.
 
 **Risks:** farming hours, cards and gifts and changing achievements is against the terms of Steam, Twitch and Klei. Use it at your own risk, and stop everything before playing on VAC-secured servers.

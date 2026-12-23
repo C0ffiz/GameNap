@@ -432,7 +432,7 @@ class SteamEngine(
         listOf("steam.token", "steam.account", "steam.id", "steam.guard").forEach { host.secrets.set(it, null) }
         library = emptyList(); cardGames = null; persona = ""; avatar = ""; steamId = 0
         queue.update { emptyList() }
-        host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false)) }
+        host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false), dst = it.dst.copy(enabled = false)) }
         if (connected) { runCatching { user.logOff() }; client.disconnect() }
         setStatus("signed_out")
         host.touch("library")
@@ -445,6 +445,8 @@ class SteamEngine(
         if (result.refreshToken.isNotEmpty()) host.secrets.set("steam.token", result.refreshToken)
         return result.accessToken.also { accessToken = it }
     }
+
+    suspend fun webCookie(): String? = if (online) "$steamId%7C%7C${webToken()}" else null
 
     private suspend fun <T> withWeb(block: suspend (String) -> T): T = try {
         block(webToken())

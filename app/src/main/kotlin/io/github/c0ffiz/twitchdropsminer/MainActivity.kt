@@ -99,6 +99,11 @@ class MainActivity : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val page = data?.getStringExtra(KleiActivity.TEXT)
+        if (requestCode == KLEI && resultCode == RESULT_OK && page != null) {
+            app.miner.scope.launch { app.miner.call("dst.kleiPage", obj("text" to page)) }
+            return
+        }
         val url = data?.getStringExtra(TwitchLoginActivity.TOKEN_URL)
         if (requestCode == LOGIN && resultCode == RESULT_OK && url != null) {
             app.miner.scope.launch {
@@ -110,7 +115,7 @@ class MainActivity : Activity() {
 
     private fun show(topic: String, data: String) = runOnUiThread {
         script("App.push('$topic',$data)")
-        if (topic == "settings") applyTheme()
+        if (topic == "settings") { applyTheme(); app.createChannels() }
     }
 
     /** JSON is valid JavaScript except for these two line separators in old WebViews. */
@@ -163,10 +168,7 @@ class MainActivity : Activity() {
     private fun openUrl(url: String) {
         val uri = Uri.parse(url)
         if (uri.scheme != "https") return
-        val view = Intent(Intent.ACTION_VIEW, uri)
-        // sign-in links go straight to the Steam app, even if links are set to open in the browser
-        if (uri.host == "s.team" && runCatching { startActivity(Intent(view).setPackage(STEAM_APP)) }.isSuccess) return
-        runCatching { startActivity(view) }
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
     }
 
     /** window.Native in the page (see ui/lib.js). Called on a WebView thread. */
@@ -203,6 +205,16 @@ class MainActivity : Activity() {
             )
         }
 
+        @Suppress("DEPRECATION")
+        @JavascriptInterface
+        fun connectKlei() = runOnUiThread { startActivityForResult(Intent(this@MainActivity, KleiActivity::class.java), KLEI) }
+
+        @JavascriptInterface
+        fun openSteam() = runOnUiThread {
+            val app = packageManager.getLaunchIntentForPackage(STEAM_APP)
+            if (app != null) startActivity(app) else openUrl("https://play.google.com/store/apps/details?id=$STEAM_APP")
+        }
+
         @JavascriptInterface
         fun copy(text: String) = runOnUiThread {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("log", text))
@@ -219,6 +231,7 @@ class MainActivity : Activity() {
     private companion object {
         const val ORIGIN = "https://app.invalid" // reserved name: never resolves, always answered from assets
         const val LOGIN = 1
+        const val KLEI = 2
         const val STEAM_APP = "com.valvesoftware.android.steam.community"
     }
 }

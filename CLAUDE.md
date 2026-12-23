@@ -42,9 +42,9 @@ text (`raw()` only for constants).
   (migrated). With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
   `--proxy-token`. Expected in ~6 s: "N campaigns" → "watching X". Video CDN hosts (`*.ttvnw.net`) are blocked in
   the sandbox: watch requests fail, progress comes from GQL.
-- Steam: can't be signed in from a cloud session: the Steam app refuses approvals for a login coming from another
-  country. Here you can only check connection, QR and the "wrong password" answer. For the rest ask the user to sign in
-  on the phone and paste the report of Settings → Autoteste/Self-test (`diagnose`, `Diagnostics.kt`).
+- Steam: don't try to sign in from a cloud session (approval fails: the login comes from another country, and s.team
+  links do nothing). Here you can only check connection, QR and the "wrong password" answer. For the rest ask the user
+  to paste the report of Settings → Self-test (`diagnose`, `Diagnostics.kt`) or the logs.
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
 ## Pitfalls
@@ -65,13 +65,19 @@ Steam
 - Android's built-in "BC" crypto provider lacks RSA: `MinerApplication` replaces it with the full BouncyCastle.
 - The CM list changes and often uses ports 27015-27050, blocked on some networks: after a failed connect we pick a
   `:443` server. The sandbox allows only some `cmp*` hosts, so a few "connection lost" lines before connecting are normal.
-- Login QR codes rotate every ~20 s.
+- Login QR codes rotate every ~20 s and only work with the scanner inside the Steam app. Opening their `s.team` link
+  (tap, camera, Google Lens) opens the app and does nothing, so on the same phone the way in is password + approval.
 
 DST
+- The API never tells the weekly total; `accounts.klei.com/account/transactions` does ("Don't Starve Together … 8 / 8"),
+  including gifts earned in the game. It is a script-built page behind "sign in through Steam" (OAuth), so the phone reads
+  its text in a WebView: `KleiActivity` connects once, `KleiPage.read` refreshes off-screen, `KleiAccount.parse` parses.
 - User-Agent must carry the current game build (from `dstbuilds/builds.json`). `Tick` uses the field `Token`,
   the other endpoints `ClientToken`; `SetItemOpened` needs `ItemID` exactly. Unopened boxes block new gifts.
 
 Android / build
+- Language: English by default, chosen in the app (`Settings.language`), not the phone's. Notifications use `localized`.
+- No `<select>` in the UI; use `seg()` or chips.
 - Service type is `specialUse`: `dataSync` is killed after 6 h/day on Android 15+. targetSdk 35 = edge-to-edge
   (insets handled in the activities); 36 would also drop `onBackPressed`.
 - R8 is off on purpose (protobuf/JavaSteam reflection, APK ~10 MB anyway). minSdk 24 relies on core library desugaring.

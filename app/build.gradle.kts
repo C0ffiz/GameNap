@@ -66,6 +66,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.bouncycastle)
+    implementation(libs.coroutines.android) // Dispatchers.Main
     coreLibraryDesugaring(libs.desugar)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

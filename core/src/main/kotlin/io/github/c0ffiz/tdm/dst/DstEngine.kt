@@ -25,7 +25,7 @@ interface TicketSource {
 data class DstGift(val time: Long, val source: String, val item: String)
 
 @Serializable
-data class DstState(val ticks: Int = 0, val lastTick: Long = 0, val items: Int = 0, val gifts: List<DstGift> = emptyList(), val lastDaily: Long = 0)
+data class DstState(val ticks: Int = 0, val lastTick: Long = 0, val items: Int = 0, val gifts: List<DstGift> = emptyList(), val lastDaily: Long = 0, val klei: KleiTotal? = null)
 
 /**
  * Don't Starve Together's weekly gifts without running the game: Klei's item server credits play
@@ -38,6 +38,8 @@ class DstEngine(
     private val scope: CoroutineScope,
     private val steam: TicketSource,
     dataDir: File,
+    /** Text of Klei's account page, or null if it can't be read (not connected, or no WebView here). */
+    private val readKleiPage: suspend () -> String? = { null },
     private val loginUrl: String = "https://login.kleientertainment.com/login/LoginViaSteam",
     private val itemsUrl: String = "https://items.kleientertainment.com/clientitems/DST/",
     private val buildsUrl: String = "https://s3.amazonaws.com/dstbuilds/builds.json",
@@ -56,6 +58,7 @@ class DstEngine(
     private var nextTick = 0L
     private var nextDaily = 0L
     private var nextInventory = 0L
+    private var nextKlei = 0L
     var status = Status("stopped"); private set
 
     val running get() = job?.isActive == true
@@ -101,12 +104,39 @@ class DstEngine(
     }
 
     fun weekStart(now: Long = System.currentTimeMillis()) = now - Math.floorMod(now - WEEK_ANCHOR, WEEK)
-    private fun thisWeek(source: String) = state.gifts.count { it.time >= weekStart() && it.source == source }
+    private fun received(source: String, since: Long = weekStart()) = state.gifts.count { it.time >= since && it.source == source }
+
+    /** Klei's own total when we have this week's, plus what came after reading it; else only our gifts. */
+    private val official get() = state.klei?.takeIf { it.readAt >= weekStart() }
+    private val limit get() = official?.limit ?: WEEKLY_GIFTS
+    private fun earned() = minOf(limit, official?.let { it.earned + received("timed", it.readAt) } ?: received("timed"))
+
+    /** Page text from the "connect" screen or a background read; false if the total isn't in it. */
+    fun kleiPage(text: String): Boolean {
+        val total = KleiAccount.parse(text) ?: return false
+        if (total.earned != official?.earned) log.info("dst", "Klei account: ${total.earned}/${total.limit} this week")
+        store.update { it.copy(klei = total) }
+        nextKlei = System.currentTimeMillis() + KLEI_EVERY
+        host.touch("dst")
+        poke()
+        return true
+    }
+
+    /** Reads the page again now if the last total is older than [maxAge]. */
+    suspend fun refreshKlei(maxAge: Long = 0): Boolean {
+        val last = state.klei ?: return false // never connected: nothing to refresh
+        if (System.currentTimeMillis() - last.readAt < maxAge) return true
+        nextKlei = System.currentTimeMillis() + KLEI_EVERY
+        return kleiPage(readKleiPage() ?: return false)
+    }
+
+    fun forgetKlei() { store.update { it.copy(klei = null) }; host.touch("dst") }
 
     /** One round; returns how long to wait before the next. */
     private suspend fun step(): Long {
         val now = System.currentTimeMillis()
-        val weekDone = thisWeek("timed") >= WEEKLY_GIFTS
+        if (now >= nextKlei) guarded(log, "dst", "Klei account") { refreshKlei(maxAge = 60_000) }
+        val weekDone = earned() >= limit
         val dailyDue = now - state.lastDaily > 20 * 3_600_000L && now >= nextDaily
         if (weekDone && !dailyDue) {
             steam.needed = false // nothing to earn: let Steam disconnect
@@ -133,7 +163,7 @@ class DstEngine(
             }
             nextTick = now + tickEvery
             store.update { it.copy(ticks = it.ticks + 1, lastTick = now) }
-            if (gift(answer, "timed")) nextInventory = 0
+            if (gift(answer, "timed")) { nextInventory = 0; nextKlei = 0 }
         }
         if (now >= nextInventory) {
             nextInventory = now + 36 * 60_000
@@ -211,7 +241,7 @@ class DstEngine(
         try {
             if (token == null) login()
             val items = call("GetAllItems", "ClientToken", "InventoryStateToken" to "", "CheckTwitchEntitlements" to true).arr("Items").size
-            "signed in to Klei (build $build${if (showPlaying) ", game shown as running" else ""}), $items items, ${state.ticks} signals sent, ${thisWeek("timed")}/8 this week"
+            "signed in to Klei (build $build${if (showPlaying) ", game shown as running" else ""}), $items items, ${state.ticks} signals sent, ${earned()}/$limit this week"
         } finally {
             if (status.code == "logging_in") status = before
             host.touch("dst")
@@ -219,7 +249,8 @@ class DstEngine(
     }
 
     fun snapshot() = obj(
-        "running" to running, "status" to status.toJson(), "timed" to thisWeek("timed"), "limit" to WEEKLY_GIFTS, "daily" to thisWeek("daily"),
+        "running" to running, "status" to status.toJson(), "timed" to earned(), "limit" to limit,
+        "official" to (official != null), "lastDaily" to maxOf(state.lastDaily, state.klei?.lastDaily ?: 0),
         "resetAt" to weekStart() + WEEK, "ticks" to state.ticks, "minutes" to state.ticks * 6, "lastTick" to state.lastTick, "nextTick" to nextTick,
         "items" to state.items, "gifts" to state.gifts.take(20).map { obj("time" to it.time, "source" to it.source, "item" to it.item) },
     )
@@ -227,6 +258,7 @@ class DstEngine(
     companion object {
         const val APP = 322330
         const val WEEKLY_GIFTS = 8
+        private const val KLEI_EVERY = 3 * 3_600_000L
         const val WEEK = 7 * 86_400_000L
         const val WEEK_ANCHOR = 1_767_303_600_000L // a Thursday 21:40 UTC
 

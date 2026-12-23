@@ -44,11 +44,6 @@ function morph(have, want) {
     else if (have !== document.activeElement && !("keep" in have.dataset)) have.value = want.getAttribute("value") || "";
     return;
   }
-  if (have.nodeName === "SELECT") {
-    morphChildren(have, want);
-    if (have !== document.activeElement) have.value = want.value;
-    return;
-  }
   morphChildren(have, want);
 }
 
@@ -117,7 +112,7 @@ const ICONS = {
   twitch: "M4 5h16v11H4zM8 20h8M10.5 8.2v4.6l4-2.3z",
   steam: "M7 8h10a4 4 0 0 1 4 4l-.6 4a2.3 2.3 0 0 1-4 1.2L15 15.5H9l-1.4 1.700a2.3 2.3 0 0 1-4-1.200L3 12a4 4 0 0 1 4-4zM8 10.500v3M6.5 12h3M15.5 11h.01M17.5 13h.01",
   dst: "M4 10h16v10H4zM3 7h18v3H3zM12 7v13M12 7c-2-4-6-4-6-1.500C6 7 9 7 12 7zM12 7c2-4 6-4 6-1.500C18 7 15 7 12 7z",
-  gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2.500M12 18.500V21M3 12h2.500M18.5 12H21M5.6 5.600l1.8 1.800M16.6 16.600l1.8 1.800M5.6 18.400l1.8-1.800M16.6 7.400l1.8-1.8",
+  gear: "M10.3 5.7L10.5 2.9L13.5 2.9L13.7 5.7L15.2 6.4L17.3 4.5L19.5 6.7L17.6 8.8L18.3 10.3L21.1 10.5L21.1 13.5L18.3 13.7L17.6 15.2L19.5 17.3L17.3 19.5L15.2 17.6L13.7 18.3L13.5 21.1L10.5 21.1L10.3 18.3L8.8 17.6L6.7 19.5L4.5 17.3L6.4 15.2L5.7 13.7L2.9 13.5L2.9 10.5L5.7 10.3L6.4 8.8L4.5 6.7L6.7 4.5L8.7 6.4zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z",
   play: "M8 5.500v13l10.5-6.500z", pause: "M8 5v14M16 5v14", check: "M5 12.500l4.5 4.500L19 7.5", close: "M6 6l12 12M18 6L6 18", plus: "M12 5v14M5 12h14",
   search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.5 15.5L20 20", link: "M14 5h5v5M19 5l-8 8M10 6H6a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-4",
   star: "M12 4l2.4 5.1 5.6.700-4.1 3.9 1.1 5.500L12 16.500l-5 2.7 1.1-5.500L4 9.800l5.6-.700z", cards: "M8 6h10v14H8zM5 17V4h9M11 13l2-2.5 2 2.5-2 2.500z",
