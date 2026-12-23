@@ -1,11 +1,13 @@
-<img src="docs/icon.png" width="112" align="right" alt="">
+<p align="center"><img src="docs/icon.png" width="128" alt="GameNap icon: a white controller sleeping"></p>
+<h1 align="center">GameNap</h1>
+<p align="center">Your games' rewards while you nap.</p>
+<p align="center">
+  <a href="https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml"><img src="https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml/badge.svg" alt="Build"></a>
+  <a href="https://github.com/C0ffiz/GameNap/releases/latest"><img src="https://img.shields.io/github/v/release/C0ffiz/GameNap?label=latest" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84" alt="Android 7.0 or newer">
+</p>
 
-# GameNap
-
-[![Build](https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml/badge.svg)](https://github.com/C0ffiz/GameNap/actions/workflows/build-android.yml)
-[![Release](https://img.shields.io/github/v/release/C0ffiz/GameNap?label=latest)](https://github.com/C0ffiz/GameNap/releases/latest)
-
-Your games' rewards while you nap: Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts, farmed by your Android phone in the background, with the screen off and no PC on.
+Farms Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts on your Android phone, in the background, with the screen off and no PC on.
 
 Formerly TwitchDropsMiner for Android.
 
