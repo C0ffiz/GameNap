@@ -19,34 +19,23 @@ const plus = (x, y, r, w, c) => { // a rounded plus: the d-pad
   const o = r - w, q = (dx, dy) => `q${dx},${dy}`;
   return `M${x - w + c},${y - r}h${2 * (w - c)}${q(c, 0)} ${c},${c}v${o - c}h${o - c}${q(c, 0)} ${c},${c}v${2 * (w - c)}${q(0, c)} ${-c},${c}h${c - o}v${o - c}${q(0, c)} ${-c},${c}h${-2 * (w - c)}${q(-c, 0)} ${-c},${-c}v${c - o}h${c - o}${q(-c, 0)} ${-c},${-c}v${-2 * (w - c)}${q(0, -c)} ${c},${-c}h${o - c}v${c - o}${q(0, -c)} ${c},${-c}Z`;
 };
-const DPAD = plus(-62, -14, 17, 6, 3), DPAD_CAP = plus(-62, -14.6, 14.2, 3.4, 1.8);
-const SPOTS = [[0, -1], [1, 0], [0, 1], [-1, 0]].map(([x, y]) => [62 + x * 12.5, -14 + y * 12.5]);
-const BUTTONS = SPOTS.map(([x, y]) => circle(x, y, 5.8)).join(""), CAPS = SPOTS.map(([x, y]) => circle(x, y - .5, 4)).join("");
-const STICKS = [-30, 30], WELLS = STICKS.map(x => circle(x, 19, 19)).join("");
-// flat version for the one-colour icons: details cut out of one white shape
-const LOGO = SHELL + DPAD + BUTTONS + WELLS + STICKS.map(x => circle(x, 19, 12.4)).join("");
-const GRIP = "M88,-70C92,-20,86,30,96,120L160,120L160,-70Z"; // where the right-hand grip turns away from the light
+const DPAD = plus(-62, -14, 17, 6, 3);
+const BUTTONS = [[0, -1], [1, 0], [0, 1], [-1, 0]].map(([x, y]) => circle(62 + x * 12.5, -14 + y * 12.5, 5.6)).join("");
+// details are cut out, so the controller stays one white shape
+const LOGO = SHELL + DPAD + BUTTONS + [-30, 30].map(x => circle(x, 19, 19) + circle(x, 19, 12.4)).join("");
 
 const POSE = { x: 45.5, y: 70, angle: -20, scale: .405 }; // on the 108x108 icon canvas; launchers show about the central 72
 const ZS = [[42, 44.6, 5.8], [49.4, 36.4, 8], [59.2, 26.4, 10.8]], TILT = -9 * Math.PI / 180;
 const zed = ([cx, cy, s]) => "M" + [[-.5, -.5], [.5, -.5], [.5, -.265], [-.13, .265], [.5, .265], [.5, .5], [-.5, .5], [-.5, .265], [.13, -.265], [-.5, -.265]]
   .map(([x, y]) => `${(cx + (x * Math.cos(TILT) - y * Math.sin(TILT)) * s).toFixed(2)},${(cy + (x * Math.sin(TILT) + y * Math.cos(TILT)) * s).toFixed(2)}`).join("L") + "Z";
 
+// Grey below, black above. The buttons are holes, so this is also what shades them: no shadow on top of it.
+const SKY = [[.12, "#8e8e99"], [.32, "#5c5c66"], [.54, "#2a2a30"], [.78, "#060607"], [1, "#000000"]];
 const stops = list => list.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("");
-const DEFS = `<defs><linearGradient id="bg" x1=".3" y1="1" x2=".6" y2="0">${stops([[.08, "#74747f"], [.42, "#2c2c33"], [.8, "#08080a"], [1, "#000"]])}</linearGradient>
-  <linearGradient id="shell" gradientUnits="userSpaceOnUse" x1="-70" y1="-60" x2="60" y2="110">${stops([[0, "#ffffff"], [.5, "#f3f4f7"], [1, "#a7aab8"]])}</linearGradient>
-  <linearGradient id="cut" gradientUnits="userSpaceOnUse" x1="-90" y1="-40" x2="80" y2="50">${stops([[0, "#8a8d9b"], [.5, "#5b5d69"], [1, "#25262c"]])}</linearGradient>
-  <linearGradient id="key" gradientUnits="userSpaceOnUse" x1="-90" y1="-40" x2="80" y2="50">${stops([[0, "#b9bcc8"], [.5, "#8c8f9c"], [1, "#4c4e59"]])}</linearGradient>
-  <linearGradient id="cap" x1=".2" y1="0" x2=".7" y2="1">${stops([[0, "#ffffff"], [1, "#b3b6c3"]])}</linearGradient><linearGradient id="dish" x1=".3" y1="0" x2=".7" y2="1">${stops([[0, "#b6b9c6"], [1, "#fbfbfd"]])}</linearGradient>
-  <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">${stops([[0, "#ffffff"], [.55, "#ffffff00"]])}</linearGradient>
-  <filter id="soft" x="-60%" y="-30%" width="220%" height="160%"><feGaussianBlur stdDeviation="11"/></filter>
-  <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000" flood-opacity=".55"/></filter>
-  <clipPath id="body"><path d="${SHELL}"/></clipPath></defs>`;
-const ART = `<g filter="url(#shadow)"><g transform="translate(${POSE.x} ${POSE.y}) rotate(${POSE.angle}) scale(${POSE.scale})">
-  <path d="${SHELL}" fill="url(#shell)"/><g clip-path="url(#body)"><path d="${GRIP}" fill="#5d6072" fill-opacity=".5" filter="url(#soft)"/><path d="${SHELL}" fill="none" stroke="url(#rim)" stroke-width="5"/></g>
-  <rect x="-13" y="-30" width="26" height="5" rx="2.5" fill="url(#cut)"/>
-  <path d="${DPAD}${BUTTONS}${WELLS}" fill="url(#cut)"/><path d="${DPAD_CAP}${CAPS}" fill="url(#key)"/>
-  ${STICKS.map(x => `<circle cx="${x}" cy="18.4" r="13.4" fill="url(#cap)"/><circle cx="${x}" cy="18.4" r="8.6" fill="url(#dish)"/>`).join("")}</g></g>
+const DEFS = `<defs><linearGradient id="bg" x1=".3" y1="1" x2=".6" y2="0">${stops(SKY)}</linearGradient>
+  <linearGradient id="shell" x1=".2" y1="0" x2=".6" y2="1">${stops([[0, "#ffffff"], [.5, "#f4f5f8"], [1, "#b4b7c4"]])}</linearGradient>
+</defs>`;
+const ART = `<g transform="translate(${POSE.x} ${POSE.y}) rotate(${POSE.angle}) scale(${POSE.scale})"><path d="${LOGO}" fill="url(#shell)" fill-rule="evenodd"/></g>
   <path d="${ZS.map(zed).join("")}" fill="#fff" stroke="#fff" stroke-width=".6" stroke-linejoin="round"/>`;
 const svg = (box, inner, clip = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}">${DEFS}${clip}${inner}</svg>`;
 const BACK = `<rect width="108" height="108" fill="url(#bg)"/>`;
@@ -64,11 +53,7 @@ const background = `<!-- Generated by tools/make_icon.mjs -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear" android:startX="32" android:startY="108" android:endX="65" android:endY="0">
-                <item android:offset="0.08" android:color="#74747F" />
-                <item android:offset="0.42" android:color="#2C2C33" />
-                <item android:offset="0.8" android:color="#08080A" />
-                <item android:offset="1" android:color="#000000" />
-            </gradient>
+${SKY.map(([offset, color]) => `                <item android:offset="${offset}" android:color="${color.toUpperCase()}" />\n`).join("")}            </gradient>
         </aapt:attr>
     </path>
 </vector>
