@@ -66,7 +66,8 @@ Steam
 - The CM list changes and often uses ports 27015-27050, blocked on some networks: after a failed connect we pick a
   `:443` server. The sandbox allows only some `cmp*` hosts, so a few "connection lost" lines before connecting are normal.
 - Login QR codes rotate every ~20 s and only work with the scanner inside the Steam app. Opening their `s.team` link
-  (tap, camera, Google Lens) opens the app and does nothing, so on the same phone the way in is password + approval.
+  (tap, camera, Google Lens) opens the app and does nothing, so on the same phone the way in is password +
+  approval (we open the Steam app right after the password). Steam's own login page has no app link for the QR either.
 
 DST
 - The API never tells the weekly total; `accounts.klei.com/account/transactions` does ("Don't Starve Together … 8 / 8"),

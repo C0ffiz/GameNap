@@ -327,7 +327,7 @@ const ACTIONS = {
   language: v => set({ language: v }), theme: v => set({ theme: v }), mode: v => set({ twitch: { priorityMode: v } }),
   set(value, path) { return set(nest(path, value)); },
   guard: form => engine.call("steam.code", { code: form.code.value }),
-  password: form => { ui.account = form.account.value; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
+  password: form => { ui.account = form.account.value; ui.approve = true; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
 };
 /** Android back button: true if the app handled it. */
 window.goBack = () => {
@@ -368,5 +368,12 @@ function render() {
   if (ui.sheet) patch(sheet, String(sheetView())); else sheet.textContent = "";
 }
 let frame;
-engine.listen((topic, data) => { S[topic] = data; if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); });
+/** Password accepted, Steam wants the approval: go straight to its app (once per sign-in, only from this screen). */
+function openForApproval() {
+  const guard = S.steam && S.steam.guard;
+  if (!ui.approve || !guard || !engine.native) return;
+  ui.approve = false;
+  if (guard.type === "confirm") engine.native.openSteam();
+}
+engine.listen((topic, data) => { S[topic] = data; if (topic === "steam") openForApproval(); if (!frame) frame = requestAnimationFrame(() => { frame = 0; render(); }); });
 engine.call("state").then(all => { Object.assign(S, all); render(); });

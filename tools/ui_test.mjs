@@ -41,11 +41,13 @@ async function called(match, what, from = 0) {
 }
 const check = (ok, what) => { if (!ok) failures.push(what); };
 
-async function open({ width = 390, height = 844, change = () => {} } = {}) {
+async function open({ width = 390, height = 844, change = () => {}, native = false } = {}) {
   const state = sampleState(); change(state);
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: +process.env.SCALE || 1, locale: "pt-BR", hasTouch: true });
   page.on("pageerror", e => failures.push("page error: " + e.message));
   page.on("console", m => m.type() === "error" && failures.push("console: " + m.text()));
+  // the Android bridge (MainActivity.Bridge), with the same engine behind it
+  if (native) await page.addInitScript(() => { window.opened = 0; window.Native = { ready() {}, openSteam() { window.opened++; }, call(id, method, args) { fetch("/api/" + method, { method: "POST", body: args }).then(r => r.json()).then(answer => App.reply(id, answer)); } }; });
   // stand-in artwork: no network in the test, same picture every run
   await page.route(/^https:/, r => {
     const hue = [...r.request().url()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -122,6 +124,12 @@ const jobs = [
     await go(qr, "steam"); await shot(qr, "steam-qr");
     const guard = await open({ change: s => { signedOut(s); s.steam.status = { code: "guard", arg: "confirm" }; s.steam.guard = { type: "confirm", canType: true }; } });
     await go(guard, "steam"); await shot(guard, "steam-guard");
+    const phone = await open({ change: signedOut, native: true });
+    await go(phone, "steam"); await phone.fill("[name=account]", "someone"); await phone.fill("[name=password]", "secret"); await phone.locator("form .primary").click();
+    await called((m, a) => m === "steam.password" && a.account === "someone", "password sign-in reaches the engine");
+    const push = guard => phone.evaluate(g => App.push("steam", { ...S.steam, status: { code: "guard", arg: g.type }, guard: g }), guard);
+    await push({ type: "confirm", canType: true }); await push({ type: "confirm", canType: true });
+    check(await phone.evaluate(() => opened) === 1, "the Steam app opens once for the approval");
     const failed = await open({ change: s => { signedOut(s); s.steam.status = { code: "error", arg: "wrong_password" }; } });
     await go(failed, "steam"); await shot(failed, "steam-error");
   },

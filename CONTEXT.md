@@ -581,5 +581,5 @@ unlocking achievements, receiving a DST gift, background behaviour of 2.0.
 Worked: installing over 1.x, Twitch login kept, Steam password + approval, library, cards (Counter-Strike 2 running),
 Klei sign-in and heartbeats, background. Changed after it: English is the default language; DST stops with the Steam
 sign-out; same-phone QR/link sign-in removed (the Steam app ignores the link); weekly DST total read from the Klei
-account page instead of counting only our own gifts. Not yet confirmed: a card or gift actually dropping, connecting the
-Klei account on the phone, unlocking an achievement.
+account page instead of counting only our own gifts. Second round: the user reports everything else working. Not
+yet reported: a card or gift actually dropping, unlocking an achievement.
