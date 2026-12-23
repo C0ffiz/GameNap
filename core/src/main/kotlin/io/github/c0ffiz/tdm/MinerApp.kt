@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit
 interface Platform {
     val secrets: SecretStore
     val deviceName: String get() = "TwitchDropsMiner"
+
+    /** System version, model and the like for the self-test report. */
+    fun describe(): String = System.getProperty("os.name")
     fun notify(event: Event) {}
 
     /** Something is being farmed or stopped being: keep the process alive (foreground service) or let it go. */
@@ -218,6 +221,13 @@ class MinerApp(
             }
             "steam.clearQueue" -> { steam.clearQueue(args.int("app")); reconcile(); JsonNull }
             "dst.poke" -> { dst.poke(); JsonNull }
+            "diagnose" -> {
+                val d = Diagnostics("TwitchDropsMiner $version | ${platform.describe()} | battery exempt: ${batteryExempt ?: "?"} | metered: $metered", log)
+                twitch.diagnose(d)
+                steam.diagnose(d)
+                dst.diagnose(d, steam.ownsDst)
+                d.result()
+            }
             "history.clear" -> { history.update { it.copy(events = emptyList()) }; touch("history"); JsonNull }
             "log.verbose" -> { log.verbose = args.bool("on") == true; JsonNull }
             "log.clear" -> { log.clear(); JsonNull }

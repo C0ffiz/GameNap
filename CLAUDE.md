@@ -42,8 +42,9 @@ text (`raw()` only for constants).
   (migrated). With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
   `--proxy-token`. Expected in ~6 s: "N campaigns" → "watching X". Video CDN hosts (`*.ttvnw.net`) are blocked in
   the sandbox: watch requests fail, progress comes from GQL.
-- Steam: open the dev server, log in by QR (the user approves in the Steam app). Without an account you can still
-  check connection + QR and the "wrong password" answer.
+- Steam: can't be signed in from a cloud session: the Steam app refuses approvals for a login coming from another
+  country. Here you can only check connection, QR and the "wrong password" answer. For the rest ask the user to sign in
+  on the phone and paste the report of Settings → Autoteste/Self-test (`diagnose`, `Diagnostics.kt`).
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
 ## Pitfalls

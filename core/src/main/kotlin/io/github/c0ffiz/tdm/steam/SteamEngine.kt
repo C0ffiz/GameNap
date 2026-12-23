@@ -153,6 +153,7 @@ class SteamEngine(
     private var playing = Plan("none")
     private var playingSince = 0L
     private var blockedBy = 0
+    private var confirmedApp = 0 // what Steam itself says this account is playing
     private var sessionCards = 0
     private var sessionSeconds = 0L
     private val queue = Store(File(dataDir, "steam-queue.json"), ListSerializer(QueuedUnlock.serializer()), emptyList())
@@ -228,7 +229,7 @@ class SteamEngine(
     }
 
     private fun logOn(account: String, token: String) {
-        setStatus("logging_in", account)
+        setStatus("logging_in")
         val loginId = host.secrets.get("steam.loginId")?.toIntOrNull()
             ?: Random.nextInt(1_000, Int.MAX_VALUE).also { host.secrets.set("steam.loginId", "$it") } // lets the PC client stay logged in
         user.logOn(LogOnDetails(username = account, accessToken = token, shouldRememberPassword = true, loginID = loginId, machineName = deviceName))
@@ -289,6 +290,7 @@ class SteamEngine(
     }
 
     private fun onPlayingElsewhere(state: PlayingSessionStateCallback) {
+        confirmedApp = state.playingAppID
         val app = if (state.isPlayingBlocked) state.playingAppID.takeIf { it != 0 } ?: -1 else 0
         if (app == blockedBy) return
         blockedBy = app
@@ -666,6 +668,30 @@ class SteamEngine(
             if (showPlaying) play.play(before.apps, before.custom)
         }
     }
+
+    suspend fun diagnose(d: Diagnostics) {
+        if (!loggedIn) return d.check("Steam account") { throw Skip("signed out") }
+        d.check("Steam connection") { while (!online) delay(500); "online" }
+        d.check("Steam library") { loadLibrary(); "${library.size} games" }
+        d.check("Steam cards") { withWeb { web.cardGames(steamId, it) }.let { g -> "${g.sumOf { it.cards }} drops left in ${g.size} games, ${g.count { it.hours >= Plan.HOURS_TO_DROP }} past 2 h" } }
+        d.check("Steam achievements") {
+            // reading needs a game that has some: try the most played ones
+            for (game in library.sortedByDescending { it.minutes }.take(8)) {
+                val found = runCatching { appStats(game.appId, "english").achievements }.getOrDefault(emptyList())
+                if (found.isNotEmpty()) return@check "${found.count { it.unlocked }}/${found.size} read in ${game.name}"
+            }
+            throw Skip("no game with achievements among the most played")
+        }
+        d.check("Steam farming") {
+            if (blockedBy != 0) throw Skip("playing on another device")
+            if (playing.kind == "none") throw Skip("nothing on")
+            val minutes = (System.currentTimeMillis() - playingSince) / 60_000
+            check(confirmedApp != 0 || playing.apps.isEmpty()) { "${playing.kind}, but Steam doesn't show a game running" }
+            "${playing.kind}, ${playing.apps.size} games for $minutes min, confirmed by Steam; session: ${sessionSeconds / 60} min, $sessionCards cards"
+        }
+    }
+
+    val ownsDst get() = library.any { it.appId == 322330 }
 
     // ---------------------------------------------------------------- snapshots
 

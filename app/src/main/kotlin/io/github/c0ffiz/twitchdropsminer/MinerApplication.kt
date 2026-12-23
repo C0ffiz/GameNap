@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebView
 import io.github.c0ffiz.tdm.Event
 import io.github.c0ffiz.tdm.Migration
 import io.github.c0ffiz.tdm.MinerApp
@@ -42,6 +43,9 @@ open class MinerApplication : Application() {
             platform = object : Platform {
                 override val secrets = secretStore
                 override val deviceName = "TwitchDropsMiner (${Build.MODEL})"
+                override fun describe() = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) ${Build.MANUFACTURER} ${Build.MODEL}, WebView ${
+                    if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName else "?"
+                }"
                 override fun notify(event: Event) = Notifications.event(this@MinerApplication, event)
                 override fun activityChanged(active: Boolean) {
                     main.post { MinerService.sync(this@MinerApplication, active) }

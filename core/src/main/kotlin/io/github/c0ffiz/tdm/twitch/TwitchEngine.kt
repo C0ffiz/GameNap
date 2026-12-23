@@ -60,6 +60,9 @@ class TwitchEngine(
     private var lastRefresh = 0L
     private var userId = 0L
     var status = Status("stopped"); private set
+    private var watchOk = 0
+    private var watchFailed = 0
+    private var lastWatchError = ""
 
     private val token get() = host.secrets.get("twitch.token")
     val userName get() = host.secrets.get("twitch.user")
@@ -479,8 +482,10 @@ class TwitchEngine(
             val channel = watchingFlow.filterNotNull().first()
             val started = System.currentTimeMillis()
             try {
-                if (!sendWatch(channel)) log.debug("twitch", "Watch request refused for ${channel.name}")
+                if (sendWatch(channel)) watchOk++ else { watchFailed++; lastWatchError = "refused" }
             } catch (e: IOException) {
+                watchFailed++
+                lastWatchError = "${e.javaClass.simpleName}: ${e.message}"
                 log.debug("twitch", "Watch request failed for ${channel.name}: ${e.message}")
             }
             // give PubSub a moment to report the progress of this request
@@ -557,6 +562,16 @@ class TwitchEngine(
     }
 
     private val playerHeaders = mapOf("User-Agent" to TwitchClient.userAgent, "Accept" to "*/*")
+
+    suspend fun diagnose(d: Diagnostics) {
+        d.check("Twitch account") { if (!loggedIn) throw Skip("signed out"); validate(); "valid" }
+        d.check("Twitch campaigns") { if (!running) throw Skip("off"); check(campaigns.isNotEmpty()) { "none loaded (${status.code})" }; "${campaigns.size}, ${campaigns.count { it.canEarn() }} earnable, ${channels.size} channels" }
+        d.check("Twitch watching") {
+            if (watching == null) throw Skip(status.code)
+            check(watchOk > 0) { "0 of ${watchFailed + watchOk} requests accepted, $lastWatchError" }
+            "$watchOk ok, $watchFailed failed; ${activeDrops().joinToString { "${it.realMinutes}+${it.extraMinutes}/${it.requiredMinutes} min" }}"
+        }
+    }
 
     // ------------------------------------------------------------ snapshots for the UI
 

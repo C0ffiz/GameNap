@@ -162,7 +162,11 @@ class MainActivity : Activity() {
 
     private fun openUrl(url: String) {
         val uri = Uri.parse(url)
-        if (uri.scheme == "https") runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+        if (uri.scheme != "https") return
+        val view = Intent(Intent.ACTION_VIEW, uri)
+        // sign-in links go straight to the Steam app, even if links are set to open in the browser
+        if (uri.host == "s.team" && runCatching { startActivity(Intent(view).setPackage(STEAM_APP)) }.isSuccess) return
+        runCatching { startActivity(view) }
     }
 
     /** window.Native in the page (see ui/lib.js). Called on a WebView thread. */
@@ -215,5 +219,6 @@ class MainActivity : Activity() {
     private companion object {
         const val ORIGIN = "https://app.invalid" // reserved name: never resolves, always answered from assets
         const val LOGIN = 1
+        const val STEAM_APP = "com.valvesoftware.android.steam.community"
     }
 }

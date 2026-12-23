@@ -73,6 +73,19 @@ class TwitchEngineTest {
         waitFor("nothing keeps the phone awake") { platform.activity == listOf(true, false) }
     }
 
+    @Test fun `self-test reports what works, without private data`() {
+        start()
+        waitFor("segments requested") { twitch.segmentsWatched >= 2 }
+        waitFor("the watch to count") {
+            val answer = kotlinx.coroutines.runBlocking { app.call("diagnose", obj()) }
+            val checks = answer.arr("checks").associate { it.str("name") to it.bool("ok") }
+            val report = answer.str("report")!!
+            assertFalse("token or user name in the report", "abc" in report || "tester" in report)
+            assertEquals("signed out, not broken", null, checks["Steam account"])
+            checks["Twitch account"] == true && checks["Twitch campaigns"] == true && checks["Twitch watching"] == true
+        }
+    }
+
     @Test fun `token is read from every redirect Twitch uses`() {
         assertEquals("tok1", TwitchLogin.extractToken("https://www.twitch.tv/#access_token=tok1&scope=&token_type=bearer"))
         assertEquals("tok2", TwitchLogin.extractToken("https://m.twitch.tv/?desktop-redirect=true#scope=&access_token=tok2"))

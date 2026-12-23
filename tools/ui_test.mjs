@@ -20,7 +20,7 @@ const serveState = (state, port = 0) => new Promise(done => { const server = cre
     let body = ""; for await (const c of req) body += c;
     const method = path.slice(5), args = JSON.parse(body || "{}");
     calls.push([method, args]);
-    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
+    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
     res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ ok }));
   }
   try {
@@ -104,6 +104,7 @@ const jobs = [
     const page = await open();
     await go(page, "dst"); await shot(page, "dst");
     await go(page, "settings"); await shot(page, "settings");
+    await page.click("[data-act=selftest]"); await page.waitForSelector("#sheet .good"); await shot(page, "selftest"); await page.click("#sheet [data-act=sheet]");
     await page.selectOption("[data-arg=theme]", "light"); await page.selectOption("[data-arg=language]", "en"); await go(page, "home"); await shot(page, "home-light-en");
   },
   async () => {

@@ -244,6 +244,7 @@ function settingsPage() {
       ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
       ${setting(t("badges"), "", toggle(tw.badges, "set", t("badges"), "twitch.badges"))}</div></section>
     <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><span class="grow">TwitchDropsMiner</span><span class="muted num">${S.app.version}</span></div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
+      <button class="btn wide" data-act="selftest">${icon("check", "sm")}${t("selftest")}</button>
       <button class="btn wide" data-act="sheet" data-arg="logs">${icon("list", "sm")}${t("logs")}</button></div></section>`;
 }
 
@@ -252,6 +253,9 @@ function settingsPage() {
 function sheetView() {
   if (ui.sheet === "logs") return html`<div role="dialog" aria-label="${t("logs")}"><div class="row"><h2 class="grow">${t("logs")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("done")}">${icon("close")}</button></div>
     <div class="scroll log">${S.log.slice(-200).reverse().map(([time, level, tag, text]) => html`<div class="${level}">${time} ${tag}: ${text}</div>`)}</div><div class="pair"><button class="btn primary" data-act="copyLog">${t("copy")}</button><button class="btn" data-act="call" data-arg="log.clear">${t("clear")}</button></div></div>`;
+  if (ui.sheet === "selftest") return html`<div role="dialog" aria-label="${t("selftest")}"><div class="row"><div class="grow"><h2>${t("selftest")}</h2><div class="muted small">${t("selftest_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("done")}">${icon("close")}</button></div>
+    <div class="scroll">${ui.test ? html`<div class="list">${ui.test.checks.map(c => html`<div class="row top"><span class="${c.ok ? "good" : c.ok === false ? "bad" : "muted"}">${icon(c.ok ? "check" : c.ok === false ? "close" : "pause", "sm")}</span><div class="grow"><b>${c.name}</b><div class="muted small" style="overflow-wrap:anywhere">${c.detail}</div></div></div>`)}</div>` : html`<div class="empty">${icon("refresh")}<div>${t("testing")}…</div></div>`}</div>
+    <button class="btn primary wide" data-act="copyReport" ${raw(ui.test ? "" : "disabled")}>${t("copy_report")}</button></div>`;
   const search = placeholder => html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${placeholder}" value="${ui.sheetQuery}" data-input="sheetQuery" data-keep></div>`;
   if (ui.sheet === "hours") {
     const chosen = S.settings.steam.hoursApps;
@@ -266,6 +270,7 @@ function sheetView() {
 
 // ---------------------------------------------------------------- actions
 
+const copy = text => { engine.native ? engine.native.copy(text) : navigator.clipboard.writeText(text); toast(t("copied")); };
 const set = patch => engine.call("settings.set", patch).then(s => { S.settings = s; render(); });
 const nest = (path, value) => path.split(".").reduceRight((v, k) => ({ [k]: v }), value);
 const flip = (list, item) => list.includes(item) ? list.filter(x => x !== item) : [...list, item];
@@ -313,9 +318,11 @@ const ACTIONS = {
     await engine.call("steam.queue", { items }); ui.picked.clear(); toast(t("queued_n", items.length));
   },
   sheet(name) { ui.sheet = name || null; ui.sheetQuery = ""; },
+  async selftest() { ui.test = null; ui.sheet = "selftest"; render(); ui.test = await engine.call("diagnose"); },
+  copyReport() { copy(ui.test.report); },
   battery() { engine.native && engine.native.batteryExemption(); },
   logoutTwitch: () => engine.call("twitch.logout"), logoutSteam: () => engine.call("steam.logout"),
-  copyLog() { const text = S.log.map(l => l.join(" ")).join("\n"); engine.native ? engine.native.copy(text) : navigator.clipboard.writeText(text); toast(t("copied")); },
+  copyLog() { copy(S.log.map(l => l.join(" ")).join("\n")); },
   set(value, path) { return set(nest(path, value)); },
   guard: form => engine.call("steam.code", { code: form.code.value }),
   password: form => { ui.passwordLogin = false; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },

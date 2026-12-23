@@ -203,6 +203,21 @@ class DstEngine(
         }
     }
 
+    /** Signs in to Klei and reads the inventory; claims and opens nothing. */
+    suspend fun diagnose(d: Diagnostics, owned: Boolean) = d.check("DST gifts") {
+        if (!steam.loggedIn) throw Skip("needs Steam")
+        if (!owned) throw Skip("game not in the library")
+        val before = status
+        try {
+            if (token == null) login()
+            val items = call("GetAllItems", "ClientToken", "InventoryStateToken" to "", "CheckTwitchEntitlements" to true).arr("Items").size
+            "signed in to Klei (build $build${if (showPlaying) ", game shown as running" else ""}), $items items, ${state.ticks} signals sent, ${thisWeek("timed")}/8 this week"
+        } finally {
+            if (status.code == "logging_in") status = before
+            host.touch("dst")
+        }
+    }
+
     fun snapshot() = obj(
         "running" to running, "status" to status.toJson(), "timed" to thisWeek("timed"), "limit" to WEEKLY_GIFTS, "daily" to thisWeek("daily"),
         "resetAt" to weekStart() + WEEK, "ticks" to state.ticks, "minutes" to state.ticks * 6, "lastTick" to state.lastTick, "nextTick" to nextTick,
