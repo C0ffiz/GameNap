@@ -23,7 +23,7 @@ Send APKs with SendUserFile.
   commands, `snapshot(topic)` for state; `reconcile()` starts/stops engines to match `Settings`.
   - `twitch/TwitchEngine.kt` stage machine (INVENTORY→GAMES→CLEANUP→CHANNELS→SWITCH), `Model.kt` drop rules,
     `Gql.kt` persisted queries, `PubSub.kt`, `Login.kt`.
-  - `steam/SteamEngine.kt` connection, login, farming (`Plan.choose` is the pure decision), achievements;
+  - `steam/LinkKeeper.kt` decides when to connect, wait, linger or close; nothing else may. `steam/SteamEngine.kt` login, farming (`Plan.choose` is the pure decision), achievements;
     `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
   - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
 - `ui/` — no framework, no build step. `lib.js` (`html` escapes every value, `patch` updates the DOM in place,
@@ -61,6 +61,11 @@ Steam
 - JavaSteam 1.8.0's default websocket (ktor) ignores proxies: we plug `OkHttpWebSocketConnection` and exclude ktor.
 - Its `pollingWaitForResult` asks every 5 ms (not 5 s): we poll ourselves in `signIn`. Steam also drops clients that
   haven't logged on after ~65 s ("TryAnotherCM"), so a sign-in (`SignIn`) outlives the connection and resumes.
+- Connection events arrive late: 2.0.0 took the old connection's "disconnected" for the new one's and reconnected every
+  2 s until Steam rejected the session. `LinkKeeper` numbers each attempt and ignores stale news; waits only reset after
+  a minute online. Watch "N connections since the app started" in the self-test report.
+- A refused saved sign-in (InvalidPassword) may be temporary: the token is dropped only after refusals for 2+ minutes.
+  Token renewal cancels the old token, so it is only asked for near expiry.
 - Its `SteamAuthTicket` waits for a job id Steam no longer echoes: use our `TicketHandler` (matches by CRC).
 - Steam only stores achievements of a game it believes is running (`setAchievements` plays it for a moment).
 - Cards drop with ONE game running and, for restricted accounts, only after 2 h of play.

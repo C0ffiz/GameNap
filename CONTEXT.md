@@ -590,3 +590,11 @@ The app is no longer only about Twitch drops. New name, icon (all-white tilted c
 Zs) and package `io.github.c0ffiz.gamenap`. A new package is a new app for Android: it doesn't update TwitchDropsMiner
 and can't read its data, so the 1.x settings migration was removed. Done before 2.0.0 was published. In the UI only the
 Home title and Settings → About changed.
+
+### 2026-12-24 — 2.0.1: Steam reconnect loop
+
+Reported from the phone a day after 2.0.0: with nothing to farm, Steam connected and dropped every 2 s for minutes and
+then the session was refused. Cause: leaving the app with nothing to farm closed the connection, reopening it connected
+again at once, and the late "disconnected" of the first one scheduled a reconnect that killed the second, which produced
+another late event, and so on. The scattered flags were replaced by `LinkKeeper` (numbered attempts, one-minute linger,
+growing waits) with tests of that exact sequence, checked against the real Steam network.

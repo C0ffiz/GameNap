@@ -29,8 +29,6 @@ import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.LoggedOnCallba
 import `in`.dragonbra.javasteam.steam.handlers.steamuser.callback.PlayingSessionStateCallback
 import `in`.dragonbra.javasteam.steam.steamclient.SteamClient
 import `in`.dragonbra.javasteam.steam.steamclient.callbackmgr.CallbackManager
-import `in`.dragonbra.javasteam.steam.steamclient.callbacks.ConnectedCallback
-import `in`.dragonbra.javasteam.steam.steamclient.callbacks.DisconnectedCallback
 import `in`.dragonbra.javasteam.steam.steamclient.configuration.SteamConfiguration
 import `in`.dragonbra.javasteam.types.KeyValue
 import `in`.dragonbra.javasteam.types.SteamID
@@ -42,6 +40,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import okio.ByteString.Companion.decodeBase64
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.concurrent.thread
@@ -100,12 +99,20 @@ class SteamEngine(
         val http = host.http.client
         SteamClient(SteamConfiguration.create {
             it.withProtocolTypes(ProtocolTypes.WEB_SOCKET)
-            it.withConnectionFactory(IConnectionFactory { _, _ -> OkHttpWebSocketConnection(http) { log.warn("steam", "connection lost: $it") } })
+            it.withConnectionFactory(IConnectionFactory { _, _ ->
+                val id = opening
+                created = id
+                OkHttpWebSocketConnection(
+                    http, { log.warn("steam", "connection lost: $it") },
+                    onOpened = { scope.launch { link.opened(id) } }, onClosed = { scope.launch { link.closed(id) } },
+                )
+            })
             it.withHttpClient(http)
         }).apply { addHandler(play); addHandler(stats); addHandler(tickets) }
     }
-    /** Doesn't create the client just to answer no. */
-    private val connected get() = pump != null && client.isConnected
+    @Volatile private var opening = 0
+    @Volatile private var created = 0
+    private val link = LinkKeeper(scope, ::openConnection, { client.disconnect() }, ::onConnecting, ::onUp, ::onDown, hurry = { signingIn })
     private val user get() = client.getHandler(SteamUser::class.java)!!
     private val friends get() = client.getHandler(SteamFriends::class.java)!!
 
@@ -114,13 +121,10 @@ class SteamEngine(
     val online get() = status.code == "online"
     val loggedIn get() = host.secrets.get("steam.token") != null
     private var pump: Thread? = null
-    private var connecting = false
-    private var failedConnects = 0
-    private var wanted = false
+    private var refusals = 0
+    private var refusedSince = 0L
     private var attempt: SignIn? = null
     private var login: Job? = null
-    private var reconnect: Job? = null
-    private val backoff = Backoff(120.0)
     private var qrUrl: String? = null
     private var guard: JsonObject? = null
     private var steamId = 0L
@@ -130,7 +134,7 @@ class SteamEngine(
 
     /** The app is on screen: stay connected so the Steam tab is live even with nothing to farm. */
     var visible = false
-        set(value) { field = value; update() }
+        set(value) { field = value; update(); if (value && needed) link.now() } // someone is looking: skip a long wait
 
     /** Set by the DST module while it needs tickets. */
     var neededByOthers = false
@@ -176,39 +180,37 @@ class SteamEngine(
 
     /** Connects, disconnects or re-plans after any change of settings, visibility or queue. */
     fun update() {
-        wanted = needed
-        if (wanted && !connected && !connecting && reconnect?.isActive != true) connect()
-        if (!wanted && connected) { log.info("steam", "nothing to do, disconnecting"); client.disconnect() }
+        if (!allowed) link.stop() else link.want(needed)
         signal.trySend(Unit)
         host.touch("steam")
     }
 
-    fun reconnectNow() { if (connected && !signingIn) client.disconnect() }
+    fun reconnectNow() = link.restart()
 
-    private fun connect() {
-        if (pump == null) {
-            val callbacks = CallbackManager(client)
-            callbacks.subscribe(ConnectedCallback::class.java) { scope.launch { onConnected() } }
-            callbacks.subscribe(DisconnectedCallback::class.java) { scope.launch { onDisconnected() } }
-            callbacks.subscribe(LoggedOnCallback::class.java) { scope.launch { onLoggedOn(it) } }
-            callbacks.subscribe(LoggedOffCallback::class.java) { log.info("steam", "logged off: ${it.result}") }
-            callbacks.subscribe(AccountInfoCallback::class.java) { scope.launch { persona = it.personaName; host.touch("steam") } }
-            callbacks.subscribe(PersonaStateCallback::class.java) { if (it.friendId.convertToUInt64() == steamId) scope.launch { onPersona(it) } }
-            callbacks.subscribe(PlayingSessionStateCallback::class.java) { scope.launch { onPlayingElsewhere(it) } }
-            callbacks.subscribe(ItemAnnouncementsCallback::class.java) {
-                if (it.count > 0) scope.launch { nextCardCheck = minOf(nextCardCheck, System.currentTimeMillis() + 5_000); signal.trySend(Unit) }
-            }
-            pump = thread(name = "steam-callbacks", isDaemon = true) {
-                while (true) runCatching { callbacks.runWaitCallbacks(5_000) }.onFailure { log.warn("steam", "callback: ${it.message}") }
-            }
+    private suspend fun openConnection(id: Int, failures: Int) {
+        if (pump == null) startCallbacks()
+        val server = if (failures > 0) webPortServer() else null
+        opening = id
+        runCatching { client.connect(server) }.onFailure { log.warn("steam", "connect: ${it.message}") }
+        if (created != id) scope.launch { link.closed(id) } // JavaSteam found no server to try
+    }
+
+    private fun startCallbacks() {
+        val callbacks = CallbackManager(client)
+        callbacks.subscribe(LoggedOnCallback::class.java) { scope.launch { onLoggedOn(it) } }
+        callbacks.subscribe(LoggedOffCallback::class.java) { log.info("steam", "logged off: ${it.result}") }
+        callbacks.subscribe(AccountInfoCallback::class.java) { scope.launch { persona = it.personaName; host.touch("steam") } }
+        callbacks.subscribe(PersonaStateCallback::class.java) { if (it.friendId.convertToUInt64() == steamId) scope.launch { onPersona(it) } }
+        callbacks.subscribe(PlayingSessionStateCallback::class.java) { scope.launch { onPlayingElsewhere(it) } }
+        callbacks.subscribe(ItemAnnouncementsCallback::class.java) {
+            if (it.count > 0) scope.launch { nextCardCheck = minOf(nextCardCheck, System.currentTimeMillis() + 5_000); signal.trySend(Unit) }
         }
-        connecting = true
-        if (attempt?.session == null) setStatus("connecting")
-        val retrying = failedConnects > 0
-        scope.launch(Dispatchers.IO) {
-            runCatching { client.connect(if (retrying) webPortServer() else null) }.onFailure { scope.launch { log.warn("steam", "connect: ${it.message}"); onDisconnected() } }
+        pump = thread(name = "steam-callbacks", isDaemon = true) {
+            while (true) runCatching { callbacks.runWaitCallbacks(5_000) }.onFailure { log.warn("steam", "callback: ${it.message}") }
         }
     }
+
+    private fun onConnecting() { if (attempt?.session == null) setStatus("connecting") }
 
     /**
      * Steam's nearest servers often listen on ports 27015-27050, which some networks block (offices,
@@ -220,11 +222,9 @@ class SteamEngine(
             .filter { it.endsWith(":443") }.randomOrNull()?.let(ServerRecord::createWebSocketServer)
     }.getOrNull()
 
-    private fun onConnected() {
-        connecting = false
-        failedConnects = 0
+    private fun onUp() {
         attempt?.let { login = scope.launch { signIn(it) }; return }
-        val token = host.secrets.get("steam.token") ?: return client.disconnect()
+        val token = host.secrets.get("steam.token") ?: return link.stop()
         logOn(host.secrets.get("steam.account").orEmpty(), token)
     }
 
@@ -235,34 +235,34 @@ class SteamEngine(
         user.logOn(LogOnDetails(username = account, accessToken = token, shouldRememberPassword = true, loginID = loginId, machineName = deviceName))
     }
 
-    private fun onDisconnected() {
-        if (connecting) failedConnects++
-        connecting = false
+    private fun onDown(retryIn: Long?) {
         farm?.cancel()
         farm = null
         playing = Plan("none")
         accessToken = null
         blockedBy = 0
         login?.cancel() // the attempt itself stays and resumes on the next connection
-        if (!needed) return setStatus(if (loggedIn) "offline" else if (status.code == "error") return else "signed_out")
-        // someone is looking at the login screen: don't make them wait
-        val wait = if (signingIn) 1_000 else backoff.nextMillis().coerceAtLeast(2_000)
-        if (attempt?.session == null) setStatus("reconnecting", "${wait / 1000}") // else keep showing the QR / code form
-        reconnect?.cancel()
-        reconnect = scope.launch { delay(wait); if (needed) connect() }
+        if (retryIn != null) {
+            if (attempt?.session == null) setStatus("reconnecting", "${retryIn / 1000}") // else keep showing the QR / code form
+        } else if (status.code != "error") setStatus(if (loggedIn) "offline" else "signed_out")
     }
 
-    private suspend fun onLoggedOn(callback: LoggedOnCallback) {
+    private fun onLoggedOn(callback: LoggedOnCallback) {
+        // a refusal often arrives just after the connection is closed: it still counts
+        if (!loggedIn || callback.result == EResult.OK && !link.up) return
         when (callback.result) {
             EResult.OK -> Unit
-            EResult.InvalidPassword, EResult.InvalidSignature, EResult.AccessDenied, EResult.Expired, EResult.Revoked,
-            EResult.AccountLogonDenied, EResult.AccountLoginDeniedNeedTwoFactor -> {
-                host.secrets.set("steam.token", null)
-                return fail("session_expired", "${callback.result}")
+            EResult.Expired, EResult.Revoked -> return sessionLost(callback.result)
+            EResult.InvalidPassword, EResult.InvalidSignature, EResult.AccessDenied, EResult.AccountLogonDenied, EResult.AccountLoginDeniedNeedTwoFactor -> {
+                // Steam also answers this to a good session now and then: only believe it when it insists for a while
+                if (refusals++ == 0) refusedSince = System.currentTimeMillis()
+                if (refusals >= 4 && System.currentTimeMillis() - refusedSince > 120_000) return sessionLost(callback.result)
+                log.warn("steam", "Steam refused the saved sign-in (${callback.result}), trying again")
+                return link.restart(seconds = 30)
             }
             else -> return log.warn("steam", "log on refused: ${callback.result} / ${callback.extendedResult}") // Steam disconnects us; we retry
         }
-        backoff.reset()
+        refusals = 0
         steamId = callback.clientSteamID!!.convertToUInt64()
         host.secrets.set("steam.id", "$steamId")
         setStatus("online")
@@ -272,6 +272,12 @@ class SteamEngine(
             launch { guarded(log, "steam", "Library") { loadLibrary() } }
             farmLoop()
         }
+    }
+
+    private fun sessionLost(why: EResult?) {
+        refusals = 0
+        host.secrets.set("steam.token", null)
+        fail("session_expired", "$why")
     }
 
     fun applyPersona() {
@@ -313,21 +319,19 @@ class SteamEngine(
         attempt = null; qrUrl = null; guard = null
         setStatus("error", code)
         log.warn("steam", "$code: $detail")
-        client.disconnect()
+        link.stop()
     }
 
     private fun startSignIn(begin: suspend () -> AuthSession) {
         cancelLogin()
         attempt = SignIn(begin)
-        reconnect?.cancel()
-        backoff.reset()
-        if (connected) onConnected() else { connecting = false; connect() }
+        if (link.up) { link.want(true); onUp() } else link.now()
     }
 
     fun cancelLogin() {
         login?.cancel(); login = null
         attempt = null; qrUrl = null; guard = null
-        if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); if (connected) client.disconnect() }
+        if (!loggedIn && status.code != "signed_out") { setStatus("signed_out"); link.stop() }
         host.touch("steam")
     }
 
@@ -381,7 +385,7 @@ class SteamEngine(
             currentCoroutineContext().ensureActive()
             if (++a.problems > 5) return fail("login_refused", "${e.message}")
             log.debug("steam", "sign-in interrupted (${e.javaClass.simpleName}), reconnecting")
-            client.disconnect()
+            link.restart()
         }
     }
 
@@ -433,7 +437,8 @@ class SteamEngine(
         library = emptyList(); cardGames = null; persona = ""; avatar = ""; steamId = 0
         queue.update { emptyList() }
         host.updateSettings { it.copy(steam = it.steam.copy(cards = false, hours = false), dst = it.dst.copy(enabled = false)) }
-        if (connected) { runCatching { user.logOff() }; client.disconnect() }
+        if (link.up) runCatching { user.logOff() }
+        link.stop()
         setStatus("signed_out")
         host.touch("library")
     }
@@ -441,7 +446,9 @@ class SteamEngine(
     private suspend fun webToken(renew: Boolean = false): String {
         accessToken?.takeIf { !renew }?.let { return it }
         val refresh = host.secrets.get("steam.token") ?: throw SteamError("signed out")
-        val result = client.authentication.generateAccessTokenForApp(SteamID(steamId), refresh, true).await()
+        // a renewal cancels the old token, so if its answer gets lost we are signed out: only near the end
+        val renewal = tokenExpiry(refresh) - System.currentTimeMillis() < 30 * 86_400_000L
+        val result = client.authentication.generateAccessTokenForApp(SteamID(steamId), refresh, renewal).await()
         if (result.refreshToken.isNotEmpty()) host.secrets.set("steam.token", result.refreshToken)
         return result.accessToken.also { accessToken = it }
     }
@@ -489,7 +496,7 @@ class SteamEngine(
                     try { loadLibrary() } catch (e: Exception) {
                         currentCoroutineContext().ensureActive()
                         log.warn("steam", "No answer from Steam (${e.message}), reconnecting")
-                        client.disconnect()
+                        link.restart()
                     }
                 }
             }
@@ -510,7 +517,8 @@ class SteamEngine(
                 if (plan.kind != "none") log.info("steam", "${plan.kind}: ${(listOf(plan.custom).filter { it.isNotEmpty() } + plan.apps.map(::gameName)).take(4).joinToString()}${if (plan.apps.size > 4) " +${plan.apps.size - 4}" else ""}")
             }
             host.touch("steam")
-            withTimeoutOrNull(minOf(60_000L, if (queue.value.isEmpty()) 60_000L else (nextUnlock - now).coerceAtLeast(1_000))) { signal.receive() }
+            val unlockIn = if (queue.value.isEmpty() || blockedBy != 0) 60_000L else nextUnlock - System.currentTimeMillis()
+            withTimeoutOrNull(unlockIn.coerceIn(1_000, 60_000)) { signal.receive() }
         }
         @Suppress("UNREACHABLE_CODE") Unit
     }
@@ -673,7 +681,7 @@ class SteamEngine(
 
     suspend fun diagnose(d: Diagnostics) {
         if (!loggedIn) return d.check("Steam account") { throw Skip("signed out") }
-        d.check("Steam connection") { while (!online) delay(500); "online" }
+        d.check("Steam connection") { while (!online) delay(500); "online for ${(System.currentTimeMillis() - link.upSince) / 60_000} min, ${link.connections} connections since the app started" }
         d.check("Steam library") { loadLibrary(); "${library.size} games" }
         d.check("Steam cards") { withWeb { web.cardGames(steamId, it) }.let { g -> "${g.sumOf { it.cards }} drops left in ${g.size} games, ${g.count { it.hours >= Plan.HOURS_TO_DROP }} past 2 h" } }
         d.check("Steam achievements") {
@@ -737,6 +745,11 @@ class SteamEngine(
 
         /** While warming up, a check reads every badge page: do it less often. */
         private fun checkEvery(kind: String) = if (kind == "warmup") 3 * CHECK_EVERY else CHECK_EVERY
+
+        /** When a Steam token (a JWT) expires, in epoch ms; far away if it can't be read. */
+        fun tokenExpiry(token: String): Long = runCatching {
+            json.parseToJsonElement(token.split('.')[1].decodeBase64()!!.utf8()).long("exp")!! * 1000
+        }.getOrDefault(Long.MAX_VALUE / 2)
 
         fun header(app: Int) = "https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/$app/header.jpg"
         private fun icon(app: Int, file: String) = if (file.isEmpty()) "" else "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/$app/$file"

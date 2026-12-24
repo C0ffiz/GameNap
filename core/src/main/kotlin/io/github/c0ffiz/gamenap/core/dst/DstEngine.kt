@@ -141,7 +141,7 @@ class DstEngine(
         if (weekDone && !dailyDue) {
             steam.needed = false // nothing to earn: let Steam disconnect
             set("week_done")
-            return minOf(weekStart() + WEEK, maxOf(state.lastDaily + 20 * 3_600_000L, nextDaily)) - now + 1_000
+            return (minOf(weekStart() + WEEK, maxOf(state.lastDaily + 20 * 3_600_000L, nextDaily)) - now + 1_000).coerceAtLeast(60_000)
         }
         if (!steam.loggedIn) { set("needs_steam"); return 600_000 }
         steam.needed = true

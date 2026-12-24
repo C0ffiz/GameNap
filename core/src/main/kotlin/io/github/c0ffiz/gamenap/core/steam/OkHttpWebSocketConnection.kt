@@ -20,7 +20,13 @@ import java.util.concurrent.atomic.AtomicReference
  * Steam CM connection over an OkHttp WebSocket (JavaSteam 1.8.0 ships a ktor one, which ignores
  * system proxies and adds ~2 MB). Modelled after the OkHttp connection on JavaSteam's master (MIT).
  */
-class OkHttpWebSocketConnection(private val http: OkHttpClient, private val onProblem: (String) -> Unit = {}) : Connection() {
+class OkHttpWebSocketConnection(
+    private val http: OkHttpClient,
+    private val onProblem: (String) -> Unit = {},
+    private val onOpened: () -> Unit = {},
+    /** Once per connection, however it ended. */
+    private val onClosed: () -> Unit = {},
+) : Connection() {
     private val current = AtomicReference<Attempt?>(null)
 
     @Volatile private var endpoint: InetSocketAddress? = null
@@ -52,6 +58,7 @@ class OkHttpWebSocketConnection(private val http: OkHttpClient, private val onPr
         old.release(close)
         onDisconnected(userInitiated)
         endpoint = null
+        onClosed()
     }
 
     override fun send(data: ByteArray) {
@@ -76,6 +83,7 @@ class OkHttpWebSocketConnection(private val http: OkHttpClient, private val onPr
             if (current.get() !== this) return webSocket.cancel()
             opened = true
             onConnected()
+            onOpened()
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {

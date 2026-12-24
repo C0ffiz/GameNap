@@ -25,7 +25,7 @@ class Diagnostics(private val header: String, private val log: Log) {
             Check(name, false, "no answer in 40 s")
         } catch (e: Exception) {
             if (e is CancellationException) currentCoroutineContext().ensureActive()
-            Check(name, false, "${e.javaClass.simpleName}: ${e.message}")
+            Check(name, false, if (e is CancellationException) "the connection dropped meanwhile" else "${e.javaClass.simpleName}: ${e.message}")
         }
     }
 
