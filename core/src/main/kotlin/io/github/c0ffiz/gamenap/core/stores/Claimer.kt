@@ -7,7 +7,7 @@ enum class ClaimEnd(val code: String) {
     CLAIMED("claimed"), OWNED("owned"), NEEDS_USER("needs_user"), SIGNED_OUT("signed_out"), UNAVAILABLE("unavailable"), NOT_FREE("not_free"), FAILED("failed")
 }
 
-class ClaimResult(val end: ClaimEnd, val detail: String, val steps: List<String>)
+class ClaimResult(val end: ClaimEnd, val detail: String, val steps: List<String>, val page: String = "")
 
 /**
  * Claims one offer on its page. The shop's script looks and presses once a second; this decides how long to wait, when
@@ -23,6 +23,7 @@ class Claimer(private val shop: Shop, private val page: Page, /** Length of a se
         var renewed = false
         var reloaded = false
         var signedOut = 0
+        var checking = 0
         var last = ""
         var left = PAGE_SECONDS
         page.open(offer.url)
@@ -32,7 +33,9 @@ class Claimer(private val shop: Shop, private val page: Page, /** Length of a se
             val step = page.run(shop.claimScript(act)).ifEmpty { "wait" }
             if (step != last) { last = step; onStep(step); if (step != "wait") steps += step }
             signedOut = if (step == "signed_out") signedOut + 1 else 0
+            checking = if (step == "user:security") checking + 1 else 0
             when {
+                checking in 1..CHECK_SECONDS -> Unit // the browser check usually lets a normal browser through by itself
                 step == "done" -> return end(ClaimEnd.CLAIMED)
                 step == "owned" -> return end(if (pressed) ClaimEnd.CLAIMED else ClaimEnd.OWNED)
                 step == "unavailable" -> return end(ClaimEnd.UNAVAILABLE)
@@ -65,11 +68,14 @@ class Claimer(private val shop: Shop, private val page: Page, /** Length of a se
         }
     }
 
-    private fun end(end: ClaimEnd, detail: String = "") = ClaimResult(end, detail, steps.takeLast(12))
+    private suspend fun end(end: ClaimEnd, detail: String = "") = ClaimResult(
+        end, detail, steps.takeLast(12), if (end in setOf(ClaimEnd.CLAIMED, ClaimEnd.OWNED)) "" else page.run(shop.describeScript).take(600),
+    )
 
     private companion object {
         const val PAGE_SECONDS = 45
         const val ORDER_SECONDS = 60
+        const val CHECK_SECONDS = 25
         const val USER_SECONDS = 600
     }
 }

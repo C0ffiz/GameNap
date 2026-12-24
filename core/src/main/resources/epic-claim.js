@@ -76,6 +76,18 @@
     });
   }
 
+  if (act === "describe") { // for the log: buttons that matter, never names, e-mails or addresses with queries
+    const names = (root, selector) => all(root, selector).slice(0, 8).map(b => label(b).slice(0, 30) + (usable(b) ? "" : " (off)")).filter(Boolean).join(", ");
+    const header = document.querySelector("egs-navigation");
+    return [location.hostname + location.pathname, "signed in: " + (header ? header.getAttribute("isloggedin") : "?"), "buy: " + names(document, '[data-testid="purchase-cta-button"], button[class*="_sidebarBuyButton_"]')]
+      .concat(all(document, '[role="dialog"], [aria-modal="true"]').slice(0, 2).map(d => "dialog: " + names(d, "button")))
+      .concat(all(document, "iframe").slice(0, 6).map(frame => {
+        let doc = null; try { doc = frame.contentDocument; } catch (e) { /* another site */ }
+        const box = frame.getBoundingClientRect(), from = /^https?:\/\/[^/?#]+[^?#]*/.exec(frame.src || "");
+        return `frame ${from ? from[0].replace("https://", "").slice(0, 60) : "-"} ${Math.round(box.width)}x${Math.round(box.height)}${doc && doc.body ? ": " + names(doc, "button") : ""}`;
+      })).join("; ");
+  }
+
   // ---- what is on the page, most decisive first
   if (/^\/id\/(login|register)/.test(location.pathname)) return "signed_out";
   if (/^just a moment/i.test(document.title.trim()) || document.querySelector(".cf_challenge_container, #challenge-form, #challenge-running")) return "user:security";

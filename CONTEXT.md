@@ -598,3 +598,17 @@ then the session was refused. Cause: leaving the app with nothing to farm closed
 again at once, and the late "disconnected" of the first one scheduled a reconnect that killed the second, which produced
 another late event, and so on. The scattered flags were replaced by `LinkKeeper` (numbered attempts, one-minute linger,
 growing waits) with tests of that exact sequence, checked against the real Steam network.
+
+### 2026-12-24 — 2.1.0: stores, starting with Epic
+
+The user asked for Epic sign-in, automatic claims of the free games and the library, thinking of more stores and more
+single games later. Read before writing: Legendary/GameNative (API sign-in, library), free-games-claimer,
+epicgames-freegames-node, spin311's extension and three Android WebView ports (claiming). Decisions:
+- `Shop` holds what differs between stores; schedule, claiming, notifications and screens are shared.
+- Sign-in through Epic's page with the launcher's public client id, like every open source launcher. The API session can
+  create the browser session (`/id/exchange`), so claims survive expired cookies and work after a pasted code.
+- Claims happen in a WebView with the user's own session and network. The page only confirms free orders; anything else is
+  handed to the user with a notification. Captcha solvers and stealth plugins used by other projects were left out.
+- No foreground service: JobScheduler wakes the app. 2.0.1 stays the stable release until this is tried on the phone.
+- The navigation has fixed tabs now: Stores and Games grow inside, not in the bar.
+Not verified here: Epic's real product page and checkout (Cloudflare refuses the sandbox).

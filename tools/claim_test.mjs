@@ -57,6 +57,9 @@ await Promise.all(Object.entries(cases).map(async ([name, c]) => {
   }
   const presses = String(await page.evaluate(() => presses.join()));
   if (step !== c.ends || presses !== c.presses) failures.push(`${name}: ended ${steps.join(" > ")} with presses [${presses}]; expected ${c.ends} [${c.presses}]`);
+  const told = await page.evaluate(script.replace("__ACT__", '"describe"'));
+  if (!told.startsWith("store.epicgames.com/en-US/p/game; signed in:") || told.includes("?offers")) failures.push(`${name}: describes itself as ${told}`);
+  if (name.startsWith("checkout wants") && !told.includes("frame store.epicgames.com/purchase 384x504: pay now")) failures.push(`${name}: the frame is missing in ${told}`);
   if (look.startsWith("press")) failures.push(`${name}: looking pressed a button`);
   await page.close();
 }));

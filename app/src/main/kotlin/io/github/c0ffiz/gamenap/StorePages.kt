@@ -39,6 +39,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
 import kotlin.coroutines.resume
 
 /** The shops' web pages: a WebView the user sees ([StoreActivity]) or not ([StorePages.hidden]). */
@@ -211,6 +212,8 @@ class StoreActivity : Activity() {
                 hint.text = app.localized.getString(R.string.sign_in_problem, e.message)
                 hint.visibility = View.VISIBLE
                 delay(5_000)
+                // codes work once: get a new one. Other problems (new terms to accept) are explained on this page
+                if (e is IOException) page.open(app.miner.stores.loginUrl(shop))
             }
         }
     }

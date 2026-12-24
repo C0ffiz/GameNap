@@ -52,6 +52,8 @@ class MinerApp(
     echoLog: Boolean = false,
     twitchEndpoints: TwitchEndpoints = TwitchEndpoints(),
     epicEndpoints: EpicEndpoints = EpicEndpoints(),
+    /** Length of a second when claiming in a store's page; tests shorten it. */
+    claimSecond: Long = 1_000,
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
 ) : Host {
     /** Every engine runs on this one-at-a-time dispatcher: no locks anywhere. */
@@ -68,7 +70,7 @@ class MinerApp(
     val twitch = TwitchEngine(this, scope, twitchEndpoints)
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
     val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
-    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints)), platform.pages)
+    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints)), platform.pages, claimSecond)
 
     /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
     @Volatile var listener: ((topic: String, data: String) -> Unit)? = null

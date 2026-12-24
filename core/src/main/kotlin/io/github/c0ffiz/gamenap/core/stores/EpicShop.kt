@@ -137,6 +137,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
     }
 
     override fun claimScript(act: Boolean) = SCRIPT.replace("__ACT__", "$act")
+    override val describeScript get() = SCRIPT.replace("__ACT__", "\"describe\"")
 
     // ---------------------------------------------------------------- library
 
@@ -183,6 +184,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
         private const val REDIRECT = "$WEB/id/api/redirect"
         private const val CLIENT = "34a02cf8f4414e29b15921876da36f9a"
         private const val PUBLIC_KEY = "daafbccc737745039dffe53d94fc76cf" // printed in every launcher's source: identifies the app, protects nothing
+        private val SLUG = Regex("[\\w-]+")
         private val CODE = Regex("[0-9a-zA-Z]{20,64}")
         private val SCRIPT by lazy { EpicShop::class.java.getResource("/epic-claim.js")!!.readText() }
 
@@ -221,14 +223,19 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
                 val (start, end) = (free("promotionalOffers") + free("upcomingPromotionalOffers")).minByOrNull { it.first } ?: return@mapNotNull null
                 val bundle = e.arr("categories").any { it.str("path") == "bundles" } || e.str("offerType") == "BUNDLE"
                 val pages = e.obj("catalogNs").arr("mappings") + e.arr("offerMappings")
-                val slug = ((pages.firstOrNull { it.str("pageType") == "productHome" } ?: pages.firstOrNull()).str("pageSlug") ?: e.str("productSlug") ?: e.str("urlSlug")).orEmpty().trim('/').substringBefore('/')
+                val home = pages.firstOrNull { it.str("pageType") == "productHome" }
+                // announced surprise games have the text "[]" for a slug
+                val slug = listOf(home.str("pageSlug"), pages.firstOrNull().str("pageSlug"), e.str("productSlug"), e.str("urlSlug"))
+                    .map { it.orEmpty().trim('/').substringBefore('/') }.firstOrNull { SLUG.matches(it) }.orEmpty()
                 val price = e.path("price", "totalPrice", "fmtPrice").str("originalPrice").orEmpty()
                 Offer(
                     id = "${e.str("namespace")}:${e.str("id")}", title = e.str("title").orEmpty().trim(),
                     image = image(e, "OfferImageWide", "featuredMedia", "DieselStoreFrontWide", "Thumbnail"), price = if (price == "0") "" else price,
-                    url = "https://store.epicgames.com/en-US/" + (if (slug.isEmpty()) "free-games" else "${if (bundle) "bundles" else "p"}/${slug.enc()}") + "?lang=en-US",
+                    url = "https://store.epicgames.com/en-US/" + (if (slug.isEmpty()) "free-games" else "${if (bundle) "bundles" else "p"}/$slug") + "?lang=en-US",
                     start = start, end = end,
-                    key = if (bundle || e.str("offerType") in setOf("DLC", "ADD_ON")) "" else e.str("namespace").orEmpty(),
+                    // without a home page of its own the namespace is one that Epic's holiday giveaways share: owning
+                    // last year's gift would look like owning this one
+                    key = if (home == null || bundle || e.str("offerType") in setOf("DLC", "ADD_ON")) "" else e.str("namespace").orEmpty(),
                 )
             }.distinctBy { it.id }.sortedWith(compareBy({ it.start > now }, { it.start }, { it.title }))
         }

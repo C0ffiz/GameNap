@@ -169,7 +169,8 @@ class StoresEngine(
             val result = Claimer(shop, page, second).claim(offer, interactive, onStep)
             val before = state(shop.id).claims[offer.id]
             val now = System.currentTimeMillis()
-            log.info(shop.id, "${offer.title}: ${result.end.code} ${result.detail} [${result.steps.joinToString(" ")}]")
+            log.info(shop.id, "${offer.title}: ${result.end.code} ${result.detail} [${result.steps.joinToString(" > ")}]")
+            if (result.page.isNotEmpty()) log.info(shop.id, "page: ${result.page}")
             change(shop.id) { it.copy(claims = it.claims + (offer.id to Claim(result.end.code, now, result.detail, (before?.tries ?: 0) + 1))) }
             if (result.end == ClaimEnd.CLAIMED) host.event(Event(now, shop.id, "game", offer.title, offer.price, offer.image), notify = !interactive)
             // said once per offer: it is still in the list
@@ -237,11 +238,17 @@ class StoresEngine(
                 var seen = ""
                 pages.hidden { page ->
                     page.open(offer.url)
-                    withTimeoutOrNull(30 * second) { while (seen.isEmpty()) { delay(second); page.run(shop.claimScript(false)).let { if (it != "wait") seen = it } } }
+                    withTimeoutOrNull(30 * second) {
+                        while (true) {
+                            delay(second)
+                            seen = page.run(shop.claimScript(false))
+                            if (seen.isNotEmpty() && seen !in setOf("wait", "signed_out", "user:security")) break // these may still change
+                        }
+                    }
+                    seen = "${seen.ifEmpty { "nothing" }} (${page.run(shop.describeScript).take(300)})"
                 }
-                check(seen.isNotEmpty()) { "the page never showed its button" }
-                check(seen != "signed_out" && !seen.startsWith("user:")) { "the page shows: $seen" }
-                "the page shows: $seen"
+                check(listOf("see:", "owned", "hold:").any(seen::startsWith)) { seen }
+                seen
             }
         }
     }

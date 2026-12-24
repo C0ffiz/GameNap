@@ -2,7 +2,7 @@
 
 Formerly TwitchDropsMiner-Android (package `io.github.c0ffiz.twitchdropsminer` up to 1.x; now `io.github.c0ffiz.gamenap`).
 
-Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts on a phone.
+Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts and claims Epic's free games on a phone.
 Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
 a computer and on the phone, so almost everything can be tested here without a device.
 
@@ -11,6 +11,7 @@ a computer and on the phone, so almost everything can be tested here without a d
 ```bash
 tools/dev.sh test          # everything: UI ~2 s, engine + Android shell ~20 s after a change
 tools/dev.sh ui            # after touching only ui/ ; look at .dev/preview/*.png
+tools/dev.sh claim         # only epic-claim.js, against stand-ins of Epic's pages
 tools/dev.sh run --data /tmp/x --minutes 1    # real engine against the real services, headless
 tools/dev.sh apk release   # signed APK in dist/ (needs ANDROID_KEYSTORE_FILE/_PASSWORD, ANDROID_KEY_ALIAS/_PASSWORD)
 ```
@@ -26,10 +27,15 @@ Send APKs with SendUserFile.
   - `steam/LinkKeeper.kt` decides when to connect, wait, linger or close; nothing else may. `steam/SteamEngine.kt` login, farming (`Plan.choose` is the pure decision), achievements;
     `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
   - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
+  - `stores/` shops that give games away. `StoresEngine` visits every signed-in `Shop` (6 h, or when the next offer
+    starts), `Claimer` drives one claim on a `Page`, `EpicShop` is the only shop so far; `resources/epic-claim.js` runs
+    in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp` and in `SHOPS` (ui/app.js).
+    **New game** (like DST) = its own package + a page in `GAMES` (ui/app.js).
 - `ui/` — no framework, no build step. `lib.js` (`html` escapes every value, `patch` updates the DOM in place,
   `engine` bridge), `app.js` screens, `i18n.js` pt-BR + en (add both), `style.css`.
 - `app/` — `MinerApplication` owns the `MinerApp`; `MainActivity` WebView + `window.Native`; `MinerService` only
-  keeps the process alive; `TwitchLoginActivity`; `KeystoreSecrets`.
+  keeps the process alive; `TwitchLoginActivity`; `KeystoreSecrets`; `StorePages.kt` = the shops' web pages: hidden
+  (on a private virtual display, so animations run), on screen (`StoreActivity`) and the wake-ups (`StoreVisitService`).
 - `dev/` — desktop server: same UI over HTTP + SSE.
 - `tools/make_icon.mjs` — draws the icon (launcher, themed, status bar, splash, docs/icon.png). Edit it, not the images.
 - `legacy/` — the 1.x Python/Kivy app, for reference only. Not built.
@@ -47,6 +53,8 @@ text (`raw()` only for constants).
 - Steam: don't try to sign in from a cloud session (approval fails: the login comes from another country, and s.team
   links do nothing). Here you can only check connection, QR and the "wrong password" answer. For the rest ask the user
   to paste the report of Settings → Self-test (`diagnose`, `Diagnostics.kt`) or the logs.
+- Epic: the list of free games and the API's answers to bad codes work from here. The store and sign-in pages don't
+  (Cloudflare refuses the sandbox; don't work around it): ask for the self-test report, which says what the page showed.
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
 ## Pitfalls
@@ -82,6 +90,16 @@ DST
   its text in a WebView: `KleiActivity` connects once, `KleiPage.read` refreshes off-screen, `KleiAccount.parse` parses.
 - User-Agent must carry the current game build (from `dstbuilds/builds.json`). `Tick` uses the field `Token`,
   the other endpoints `ClientToken`; `SetItemOpened` needs `ItemID` exactly. Unopened boxes block new gifts.
+
+Stores (Epic)
+- Never confirm anything but the button the store labels as free ("Add to library"); "Place order"/"Pay" are paid orders.
+  Captchas, terms, age and PIN screens belong to the user: report `user:X`, never solve or skip them.
+- Orders start at the product page's "Get"; the bare `/purchase` URL fails in the current store. The checkout is an
+  iframe of the same site. Press each button once: a second press during the animation cancels the order.
+- Epic's pages follow the account's language, even with `?lang=en-US`: `WORDS` has six languages.
+- Holiday gifts share one namespace (`d5241c76…`) and may have the text `[]` as slug: `key` stays empty for them.
+- Each refresh cancels the previous refresh token: only `EpicShop.access()` may refresh (mutex), and it is saved at once.
+- The reference projects are GPL/AGPL: learn facts from them, don't copy code.
 
 Android / build
 - Language: English by default, chosen in the app (`Settings.language`), not the phone's. Notifications use `localized`.

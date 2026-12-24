@@ -66,5 +66,8 @@ interface Shop {
      */
     fun claimScript(act: Boolean): String
 
+    /** Script that tells what buttons the page shows, for the log when a claim didn't go as expected. No personal data. */
+    val describeScript: String
+
     suspend fun check(): String
 }

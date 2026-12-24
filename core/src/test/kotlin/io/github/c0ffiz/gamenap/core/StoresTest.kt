@@ -34,6 +34,10 @@ private class FakeEpic : Dispatcher() {
             obj("startDate" to at(start), "endDate" to at(end), "discountSetting" to obj("discountPercentage" to percent)))))),
     )
 
+    /** As Epic listed its 2026 holiday gifts: a namespace shared by all of them, no page mapping, slugs of all sorts. */
+    @Volatile var surprises = emptyArray<JsonObject>()
+    fun surprise(id: String, slug: String, start: Int) = JsonObject(element(id, "shared", start, start + 24, upcoming = start > 0) + obj("offerType" to "OTHERS", "productSlug" to slug, "urlSlug" to "mystery-$id", "catalogNs" to obj("mappings" to emptyList<Any>())))
+
     override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.url.encodedPath
         val body = request.body?.utf8().orEmpty()
@@ -48,7 +52,7 @@ private class FakeEpic : Dispatcher() {
                 }
             }
             path == "/promotions" -> MockResponse(body = obj("data" to obj("Catalog" to obj("searchStore" to obj("elements" to listOf(
-                element("a", "ns-a", -20, 50), element("old", "ns-old", -20, 50), element("soon", "ns-soon", 50, 90, upcoming = true),
+                *surprises, element("a", "ns-a", -20, 50), element("old", "ns-old", -20, 50), element("soon", "ns-soon", 50, 90, upcoming = true),
                 element("sale", "ns-sale", -20, 50, percent = 50), element("gone", "ns-gone", -90, -50), obj("title" to "no promotion", "promotions" to null),
             ))))).toString())
             !signedIn -> MockResponse(code = 401, body = "{}")
@@ -96,7 +100,7 @@ class StoresTest {
     private val login = """{"authorizationCode":"0123456789abcdef0123456789abcdef","exchangeCode":null}"""
 
     private fun app(pages: Pages?, platform: (Pages?) -> FakePlatform = { p -> object : FakePlatform(MemorySecrets()) { override val pages = p } }) =
-        platform(pages).let { it to MinerApp(tempDir(), it, "test", epicEndpoints = epic.endpoints) }
+        platform(pages).let { it to MinerApp(tempDir(), it, "test", epicEndpoints = epic.endpoints, claimSecond = 5) }
 
     private fun MinerApp.offerState(id: String) = snapshot("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "ns-$id:$id" }.str("state")
     private fun MinerApp.signIn() = runBlocking { assertTrue(storeSignIn("epic", "https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code", "raw $login")) }
@@ -112,6 +116,20 @@ class StoresTest {
         assertEquals("https://store.epicgames.com/en-US/p/game-a?lang=en-US", a.url)
         assertEquals("https://cdn1.epicgames.com/a%20wide.jpg?resize=1&w=640&quality=medium", a.image)
         assertEquals("R$ 99,00", a.price)
+    }
+
+    @Test fun `holiday gifts are claimed even if an older gift is owned`() {
+        epic.owned += "shared"
+        epic.surprises = arrayOf(epic.surprise("today", "sea-of-stars-c9cf97", -2), epic.surprise("tomorrow", "[]", 22))
+        val pages = FakePages { FakePage("press:get", "done") }
+        val (_, app) = app(pages)
+        app.start(); app.signIn()
+        fun state(id: String) = app.snapshot("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "shared:$id" }.str("state")
+        waitFor("claim") { state("today") == "claimed" }
+        assertEquals("upcoming", state("tomorrow"))
+        val urls = app.stores.state("epic").offers.associate { it.id to it.url }
+        assertEquals("https://store.epicgames.com/en-US/p/sea-of-stars-c9cf97?lang=en-US", urls["shared:today"])
+        assertEquals("https://store.epicgames.com/en-US/p/mystery-tomorrow?lang=en-US", urls["shared:tomorrow"])
     }
 
     @Test fun `signs in, claims what is missing, reads the library and plans the next visit`() {
@@ -170,14 +188,14 @@ class StoresTest {
         waitFor("library") { app.stores.state("epic").library.isNotEmpty() }
         assertEquals("the new refresh token is kept", epic.refresh, app.secrets.get("epic.token"))
         epic.sessionAlive = false
-        val again = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints)
+        val again = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, claimSecond = 5)
         again.start()
         waitFor("signed out") { again.secrets.get("epic.token") == null && platform.events.any { it.kind == "signed_out" } }
     }
 
     private fun claim(page: FakePage, interactive: Boolean = false) = runBlocking {
         val platform = FakePlatform(MemorySecrets("epic.token" to "refresh-1", "epic.id" to "acc"))
-        val shop = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints).stores.shops[0]
+        val shop = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, claimSecond = 5).stores.shops[0]
         Claimer(shop, page, second = 1).claim(offer, interactive)
     }
 
@@ -201,6 +219,9 @@ class StoresTest {
         assertEquals(ClaimEnd.NOT_FREE, claim(FakePage("press:get", "hold:pay now")).end)
         assertEquals(ClaimEnd.UNAVAILABLE, claim(FakePage("unavailable")).end)
         assertEquals(ClaimEnd.FAILED, claim(FakePage("wait")).end)
+        val check = List(12) { "user:security" }.toTypedArray()
+        assertEquals("a browser check that passes by itself", ClaimEnd.CLAIMED, claim(FakePage(*check, "press:get", "done")).end)
+        assertEquals("security", claim(FakePage("user:security")).detail)
     }
 
     @Test fun `explains a sign-in the shop didn't finish`() = runBlocking {
