@@ -7,6 +7,17 @@
     <string name="got_card">Card received</string>
     <string name="got_gift">Gift received</string>
     <string name="got_achievement">Achievement unlocked</string>
+    <string name="got_game">Free game claimed</string>
+    <string name="finish_claim">Free game: finish the claim</string>
+    <string name="new_game">Free game available</string>
+    <string name="store_signed_out">Sign in to the store again</string>
+    <string name="claim_working">GameNap is claiming the game. Just wait.</string>
+    <string name="claim_your_turn">Your turn: finish what the store asks. GameNap goes on by itself.</string>
+    <string name="claim_done">Claimed! It is in your library.</string>
+    <string name="claim_owned">You already have this game.</string>
+    <string name="claim_unavailable">Not available in your region.</string>
+    <string name="claim_not_free">The store is charging for this order, so GameNap stopped.</string>
+    <string name="sign_in_problem">The store did not finish the sign-in: %s</string>
     <color name="surface">#0B0912</color>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/window</item>

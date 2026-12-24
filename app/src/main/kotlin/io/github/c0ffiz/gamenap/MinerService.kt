@@ -23,12 +23,13 @@ object Notifications {
     const val STATUS_ID = 7001
     private var nextId = 8000
 
-    fun builder(context: Context, channel: String): Notification.Builder {
+    /** [page]: the tab of the app it opens. */
+    fun builder(context: Context, channel: String, page: String? = null): Notification.Builder {
         @Suppress("DEPRECATION")
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channel) else Notification.Builder(context)
-        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.PAGE, page)
         return builder.setSmallIcon(R.drawable.ic_stat).setColor(0xFFA67CFF.toInt())
-            .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(PendingIntent.getActivity(context, page.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
 
     fun event(context: MinerApplication, event: Event) {
@@ -36,10 +37,15 @@ object Notifications {
             "drop" -> R.string.got_drop
             "card" -> R.string.got_card
             "gift" -> R.string.got_gift
+            "game" -> R.string.got_game
+            "finish" -> R.string.finish_claim
+            "new_game" -> R.string.new_game
+            "signed_out" -> R.string.store_signed_out
             else -> R.string.got_achievement
         }
         val text = listOf(event.title, event.detail).filter { it.isNotEmpty() }.joinToString(" · ")
-        val notification = builder(context, REWARDS).setContentTitle(context.localized.getString(title)).setContentText(text).setAutoCancel(true).build()
+        val page = if (event.kind in setOf("game", "finish", "new_game", "signed_out")) "stores" else null
+        val notification = builder(context, REWARDS, page).setContentTitle(context.localized.getString(title)).setContentText(text).setAutoCancel(true).build()
         runCatching { context.getSystemService(NotificationManager::class.java).notify(nextId++, notification) }
     }
 }

@@ -1,0 +1,70 @@
+package io.github.c0ffiz.gamenap.core.stores
+
+import kotlinx.serialization.Serializable
+
+/** A game a shop is giving away now or soon. */
+@Serializable
+data class Offer(
+    val id: String,
+    val title: String,
+    val image: String,
+    /** What it normally costs, as the shop writes it; empty if unknown. */
+    val price: String,
+    val url: String,
+    val start: Long,
+    val end: Long,
+    /** What the library calls this game ([StoreGame.key]), to tell what is already owned; empty if it can't tell. */
+    val key: String = "",
+)
+
+@Serializable
+data class StoreGame(val id: String, val key: String, val title: String, val image: String, val minutes: Long = 0, val added: Long = 0)
+
+/** A browser page of this device, with the shops' own cookies. */
+interface Page {
+    suspend fun open(url: String)
+
+    /** Runs [script] in the page and returns its answer; empty while the page isn't ready. */
+    suspend fun run(script: String): String
+}
+
+class SignedOut(why: String) : Exception(why)
+
+/**
+ * A shop that gives games away. To add one: implement this, list it in MinerApp and give it a name and
+ * colour in ui/app.js (SHOPS). Schedule, claiming, notifications, screens and sign-in page are shared.
+ */
+interface Shop {
+    val id: String
+    val loggedIn: Boolean
+    val user: String
+
+    /** The shop's sign-in page; [signIn] is called as it changes. */
+    val loginUrl: String
+
+    /** Looks at the sign-in page; true once the account is signed in here. */
+    suspend fun signIn(url: String, pageText: String): Boolean
+
+    /** For accounts that can't sign in inside an app (Google): what the page showed in the browser. */
+    suspend fun signInWithCode(text: String)
+    suspend fun signOut()
+
+    /** Sites whose cookies are the browser session, forgotten on sign-out. */
+    val sites: List<String>
+
+    /** Free now and announced; works signed out too. */
+    suspend fun offers(): List<Offer>
+    suspend fun library(): List<StoreGame>
+
+    /** Address that signs a browser page in and continues to [url]. Single use and secret: never log it. */
+    suspend fun webSession(url: String): String
+
+    /**
+     * Script that says what an offer's page shows and, with [act], presses the next button of a FREE order.
+     * Answers: `wait`, `press:X` (pressed X), `see:X` (would press X), `hold:X` (not free, may still load),
+     * `done`, `owned`, `signed_out`, `unavailable`, `user:X` (only the user can go on: captcha, terms…).
+     */
+    fun claimScript(act: Boolean): String
+
+    suspend fun check(): String
+}

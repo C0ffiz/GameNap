@@ -2,12 +2,17 @@
 // Screens. `S` holds the latest engine snapshots, `ui` what only the screen knows.
 // Every change ends in render(), which patches the page in place.
 
-const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, history: null, log: [] };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "" };
+const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], history: null, log: [] };
+const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", paste: null };
 
-const PAGES = { home: "home", twitch: "twitch", steam: "steam", dst: "dst", settings: "gear" };
-const TITLES = { twitch: "Twitch", steam: "Steam", dst: "DST" };
-const color = page => TITLES[page] ? raw(`style="--c:var(--${page})"`) : "";
+const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
+const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
+// Shops that give games away (core: stores/Shop.kt) and games with a page of their own: a new one goes here.
+const SHOPS = { epic: "Epic Games" };
+const GAMES = { dst: "Don't Starve Together" };
+const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "dst", dst: "dst", ...Object.fromEntries(Object.keys(SHOPS).map(id => [id, "stores"])) };
+const color = page => COLORS[page] ? raw(`style="--c:var(--${COLORS[page]})"`) : "";
+const serviceIcon = id => icon(SHOPS[id] ? "stores" : id);
 
 // ---------------------------------------------------------------- pieces
 
@@ -23,9 +28,9 @@ const status = (prefix, s) => t(prefix + s.code, s.arg);
 // ---------------------------------------------------------------- home
 
 /** One service: what it is doing (with a switch) and, while it runs, the thing being farmed. */
-function serviceCard(page, name, line, control, now) {
-  return html`<section class="card stack ${now ? "now" : ""}" ${color(page)} data-key="${page}">
-    <div class="row"><button class="row grow" data-act="go" data-arg="${page}"><span class="svc">${icon(page)}</span>
+function serviceCard(id, name, line, control, now, page = id) {
+  return html`<section class="card stack ${now ? "now" : ""}" ${color(id)} data-key="${id}">
+    <div class="row"><button class="row grow" data-act="go" data-arg="${page}"><span class="svc">${serviceIcon(id)}</span>
       <span class="grow"><h2>${name}</h2><span class="muted small clip2">${line}</span></span></button>${control}</div>${now}</section>`;
 }
 function homePage() {
@@ -43,14 +48,21 @@ function homePage() {
     steam.loggedIn ? toggle(s.steam.cards || s.steam.hours, "steamOn", "Steam") : html`<button class="btn slim" data-act="go" data-arg="steam">${t("sign_in")}</button>`,
     p.kind !== "none" && html`<div class="row">${app && img(app.image, "cover")}<div class="grow"><b class="clip">${app ? app.name : p.custom}</b><div class="muted small clip num">${p.kind === "cards" ? t("cards_left", steam.cards.total) : t("games_running", p.apps.length + (p.custom ? 1 : 0))}</div></div></div>`)}
       ${serviceCard("dst", "Don't Starve Together", dst.running ? status("d_", dst.status) : t("d_stopped"), toggle(s.dst.enabled, "dstOn", "Don't Starve Together"),
-    dst.running && html`${bar(dst.timed / dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${dst.timed}/${dst.limit}</span><span>${t("resets")} ${until(dst.resetAt)}</span></div>`)}
+    dst.running && html`${bar(dst.timed / dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${dst.timed}/${dst.limit}</span><span>${t("resets")} ${until(dst.resetAt)}</span></div>`, "games")}
+      ${S.stores.shops.map(shopCard)}
     </div>
     <section class="card stats num">
-      ${[[h.drops, "drops"], [h.cards, "cards"], [fmt.hours(h.seconds / 3600), "hours"], [h.gifts, "gifts"]].map(([n, k]) => html`<div><b>${n}</b><span class="muted small">${t(k)}</span></div>`)}
+      ${[[h.drops, "drops"], [h.cards, "cards"], [fmt.hours(h.seconds / 3600), "hours"], [h.gifts, "gifts"], [h.games, "free_games"], [h.achievements, "achievements"]].map(([n, k]) => html`<div><b>${n}</b><span class="muted small">${t(k)}</span></div>`)}
     </section>
     <section class="stack"><h2>${t("activity")}</h2>
-      ${h.events.length ? html`<div class="card flush list">${h.events.slice(0, 15).map(e => html`<div class="row">${e.image ? img(e.image, "thumb") : html`<span class="svc" ${color(e.service)}>${icon(e.service)}</span>`}<div class="grow"><b class="clip2">${e.title}</b><div class="muted small clip">${t("kind_" + e.kind)}${e.detail && ` · ${e.detail}`}</div></div><span class="muted small">${fmt.ago(e.time)}</span></div>`)}</div>`
+      ${h.events.length ? html`<div class="card flush list">${h.events.slice(0, 15).map(e => html`<div class="row">${e.image ? img(e.image, "thumb") : html`<span class="svc" ${color(e.service)}>${serviceIcon(e.service)}</span>`}<div class="grow"><b class="clip2">${e.title}</b><div class="muted small clip">${t("kind_" + e.kind)}${e.detail && ` · ${e.detail}`}</div></div><span class="muted small">${fmt.ago(e.time)}</span></div>`)}</div>`
     : empty("trophy", t("no_activity"))}</section>`;
+}
+function shopCard(shop) {
+  const waiting = shop.offers.filter(o => needsYou(o)), claiming = shop.offers.find(o => o.state === "claiming");
+  return serviceCard(shop.id, SHOPS[shop.id], claiming ? t("o_claiming") : shopLine(shop),
+    shop.loggedIn ? toggle(shop.auto, "autoClaim", t("auto_claim"), shop.id) : html`<button class="btn slim" data-act="go" data-arg="stores">${t("sign_in")}</button>`,
+    shop.loggedIn && waiting.length > 0 && html`<div class="row">${img(waiting[0].image, "cover")}<div class="grow"><b class="clip2">${waiting[0].title}</b><div class="muted small">${t("ends", fmt.date(waiting[0].end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${shop.id}|${waiting[0].id}">${t("claim")}</button></div>`, "stores");
 }
 const networkNote = () => S.app.blockedByNetwork && html`<div class="card note">${icon("alert", "sm")}<div>${t("network_blocked")}</div></div>`;
 
@@ -202,7 +214,65 @@ function achievementsPage() {
     ${n > 0 && html`<div class="bulk stack"><div class="small muted">${t("selected", n)}</div><div class="pair"><button class="btn primary" data-act="applyAch" data-arg="${locking ? "" : "1"}">${t(locking ? "lock_now" : "unlock_now")}</button><button class="btn" style="background:var(--surface)" data-act="queueAch" ${raw(locking ? "disabled" : "")}>${t("queue_it")}</button></div></div>`}`;
 }
 
-// ---------------------------------------------------------------- DST
+// ---------------------------------------------------------------- stores
+
+const isFree = o => !["upcoming", "claimed", "owned"].includes(o.state);
+/** Free now and the app can't (or may not) finish it alone. */
+const needsYou = o => ["free", "needs_user", "signed_out", "failed"].includes(o.state);
+function shopLine(shop) {
+  if (!shop.loggedIn) return t("s_signed_out");
+  if (shop.problem) return t("shop_" + shop.problem);
+  if (!shop.checkedAt) return t("loading");
+  const now = shop.offers.filter(o => o.state !== "upcoming"), open = now.filter(isFree).length;
+  return !now.length ? t("nothing_free") : open ? t(open === 1 ? "free_1" : "free_n", open) : t("all_claimed");
+}
+function storesPage() {
+  const shops = S.stores.shops;
+  return html`${pageHead(t("stores"), html`<button class="icon-btn" data-act="call" data-arg="stores.refresh" aria-label="${t("check_now")}">${icon("refresh")}</button>`)}${networkNote()}
+    ${shops.filter(s => !s.loggedIn).map(shopLogin)}
+    ${shops.some(s => s.loggedIn) && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
+    ${ui.stores === "library" && shops.some(s => s.loggedIn) ? storeLibrary() : shops.map(shopOffers)}`;
+}
+function shopLogin(shop) {
+  const name = SHOPS[shop.id], paste = ui.paste === shop.id;
+  return html`<section class="card now stack" data-key="login-${shop.id}"><div class="row"><span class="svc">${icon("stores")}</span><div class="grow"><h2>${name}</h2><div class="muted small">${t("shop_pitch")}</div></div></div>
+    ${shop.problem === "signed_out" && html`<div class="bad small">${t("shop_signed_out")}</div>`}
+    ${engine.native && html`<button class="btn primary wide" data-act="shopLogin" data-arg="${shop.id}">${t("login_shop", name)}</button>`}
+    ${engine.native && !paste ? html`<button class="btn wide" data-act="paste" data-arg="${shop.id}">${t("login_google")}</button>`
+    : html`<div class="muted small">${t("paste_hint")}</div><button class="btn wide" data-act="shopBrowser" data-arg="${shop.id}">${icon("link", "sm")}${t("open_browser")}</button>
+      <form class="stack" data-submit="shopCode" data-shop="${shop.id}"><input class="field" name="code" autocomplete="off" autocapitalize="none" placeholder="${t("paste_ph")}" aria-label="${t("paste_ph")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`}</section>`;
+}
+function offerTag(o) {
+  const kind = { claimed: "good", owned: "good", claiming: "gold", needs_user: "gold", signed_out: "gold", unavailable: "bad", not_free: "bad" }[o.state] || "";
+  return html`<span class="tag ${kind}">${t("o_" + o.state)}</span>`;
+}
+function shopOffers(shop) {
+  const now = shop.offers.filter(o => o.state !== "upcoming").sort((a, b) => isFree(b) - isFree(a)), soon = shop.offers.filter(o => o.state === "upcoming");
+  const price = o => o.price && html`<span class="old">${o.price}</span> `;
+  return html`${shop.loggedIn && html`<section class="card stack" data-key="auto-${shop.id}">${setting(html`<b>${t("auto_claim")}</b>`, t("auto_claim_hint"), toggle(shop.auto, "autoClaim", t("auto_claim"), shop.id))}
+      <div class="muted small">${shop.busy ? t("checking") : shop.problem ? t("shop_" + shop.problem) : shop.nextCheck > Date.now() ? html`${t("next_check")} ${until(shop.nextCheck)}` : ""}</div></section>`}
+    ${now.map(o => html`<section class="card stack ${isFree(o) ? "now" : ""}" ${color(shop.id)} data-key="o${o.id}">${img(o.image, "poster")}
+      <div class="row top"><div class="grow"><h2 class="clip2">${o.title}</h2><div class="muted small">${price(o)}${t("free")} · ${t("ends", fmt.date(o.end))}</div></div>${offerTag(o)}</div>
+      ${o.state === "needs_user" && html`<div class="muted small">${t(["captcha", "terms", "age", "pin", "base_game", "security"].includes(o.detail) ? "u_" + o.detail : "u_other")}</div>`}
+      ${(shop.loggedIn ? needsYou(o) : true) && html`<button class="btn ${shop.loggedIn ? "primary" : ""} wide" data-act="claim" data-arg="${shop.id}|${o.id}">${t(shop.loggedIn ? "claim" : "see_store")}</button>`}</section>`)}
+    ${!shop.offers.length && empty("stores", t(shop.checkedAt ? "nothing_free" : shop.problem ? "shop_" + shop.problem : "loading"))}
+    ${soon.length > 0 && html`<section class="stack"><h2>${t("soon_free")}</h2><div class="card flush list">${soon.map(o => html`<div class="row" data-key="s${o.id}">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${price(o)}${t("starts", fmt.date(o.start))}</div></div></div>`)}</div></section>`}`;
+}
+function storeLibrary() {
+  const q = ui.query.toLowerCase(), list = S.storeLibrary.filter(g => !q || g.title.toLowerCase().includes(q)), many = S.stores.shops.length > 1;
+  if (!S.storeLibrary.length) return empty("stores", t(S.stores.shops.some(s => s.busy) ? "loading" : "store_library_empty"));
+  return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", S.storeLibrary.length)}" value="${ui.query}" data-input="query" data-keep></div>
+    ${list.length ? html`<section class="card flush list">${list.slice(0, ui.shown).map(g => html`<div class="row" data-key="l${g.shop}${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[many && SHOPS[g.shop], g.minutes > 0 && `${fmt.hours(g.minutes / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div></div>`)}</section>` : empty("search", t("no_match"))}
+    ${list.length > ui.shown && html`<button class="btn wide" data-act="more">${t("show_more", Math.min(30, list.length - ui.shown))}</button>`}`;
+}
+
+// ---------------------------------------------------------------- games
+
+/** One page per game; the picker shows up with the second one. */
+function gamesPage() {
+  const ids = Object.keys(GAMES), id = ui.game || ids[0];
+  return html`${ids.length > 1 && seg("game", id, ids.map(g => [g, GAMES[g]]))}${{ dst: dstPage }[id]()}`;
+}
 
 function dstPage() {
   const d = S.dst, s = S.settings.dst;
@@ -230,7 +300,8 @@ function settingsPage() {
     ${S.app.battery === false && html`<section class="card row"><div class="grow"><b>${t("battery")}</b><div class="muted small">${t("battery_hint")}</div></div><button class="btn primary slim" data-act="battery">${t("allow")}</button></section>`}
     <section class="stack"><h2>${t("accounts")}</h2><div class="card flush list">
       <div class="row"><span class="svc" ${color("twitch")}>${icon("twitch")}</span><div class="grow"><b class="clip">${S.twitch.loggedIn ? S.twitch.user : "Twitch"}</b><div class="muted small">${S.twitch.loggedIn ? "Twitch" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${S.twitch.loggedIn ? "logoutTwitch" : "twitchLogin"}">${t(S.twitch.loggedIn ? "sign_out" : "sign_in")}</button></div>
-      <div class="row"><span class="svc" ${color("steam")}>${icon("steam")}</span><div class="grow"><b class="clip">${st.loggedIn ? st.user.name : "Steam"}</b><div class="muted small">${st.loggedIn ? "Steam · DST" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${st.loggedIn ? "logoutSteam" : "go"}" data-arg="steam">${t(st.loggedIn ? "sign_out" : "sign_in")}</button></div></div></section>
+      <div class="row"><span class="svc" ${color("steam")}>${icon("steam")}</span><div class="grow"><b class="clip">${st.loggedIn ? st.user.name : "Steam"}</b><div class="muted small">${st.loggedIn ? "Steam · DST" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${st.loggedIn ? "logoutSteam" : "go"}" data-arg="steam">${t(st.loggedIn ? "sign_out" : "sign_in")}</button></div>
+      ${S.stores.shops.map(shop => html`<div class="row"><span class="svc" ${color(shop.id)}>${icon("stores")}</span><div class="grow"><b class="clip">${shop.loggedIn && shop.user || SHOPS[shop.id]}</b><div class="muted small">${shop.loggedIn ? SHOPS[shop.id] : t("s_signed_out")}</div></div><button class="btn slim" data-act="${shop.loggedIn ? "shopLogout" : "go"}" data-arg="${shop.loggedIn ? shop.id : "stores"}">${t(shop.loggedIn ? "sign_out" : "sign_in")}</button></div>`)}</div></section>
     <section class="stack"><h2>${t("general")}</h2><div class="card flush list">
       ${pick(t("language"), "language", lang(), [["en", "English"], ["pt-BR", "Português"]])}
       ${pick(t("theme"), "theme", s.theme, [["dark", t("dark")], ["light", t("light")]])}
@@ -277,7 +348,22 @@ const flip = (list, item) => list.includes(item) ? list.filter(x => x !== item) 
 const steamSet = patch => set({ steam: patch });
 
 const ACTIONS = {
-  go(page) { ui.page = page; ui.ach = null; ui.query = ""; ui.shown = 30; render(); document.getElementById("page").scrollTop = 0; },
+  go(page) {
+    ui.page = page; ui.ach = null; ui.query = ""; ui.shown = 30; ui.paste = null; render(); document.getElementById("page").scrollTop = 0;
+    // what is free shows before signing in too
+    if (page === "stores" && S.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
+  },
+  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, game(id) { ui.game = id; },
+  autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
+  shopLogin(shop) { engine.native.openStore(shop, ""); }, paste(shop) { ui.paste = shop; },
+  async shopBrowser(shop) { ACTIONS.open(await engine.call("stores.loginUrl", { shop })); },
+  async shopCode(form) { try { await engine.call("stores.code", { shop: form.dataset.shop, code: form.code.value }); } catch (e) { throw new Error(e.message === "bad_code" ? t("bad_code") : e.message); } ui.paste = null; },
+  shopLogout: shop => engine.call("stores.logout", { shop }),
+  claim(arg) {
+    const [shop, id] = arg.split("|"), s = S.stores.shops.find(x => x.id === shop);
+    if (s.loggedIn && engine.native) return engine.native.openStore(shop, id);
+    ACTIONS.open(s.offers.find(o => o.id === id).url);
+  },
   open(url) { if (/^https:/.test(url)) engine.native ? engine.native.openUrl(url) : window.open(url, "_blank", "noopener"); },
   call(method) { return engine.call(method); },
   twitchTab(v) { ui.twitch = v; ui.query = ""; }, steamTab(v) { ui.steam = v; ui.query = ""; },
@@ -330,6 +416,7 @@ const ACTIONS = {
   password: form => { ui.account = form.account.value; ui.approve = true; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
 };
 /** Android back button: true if the app handled it. */
+window.openPage = page => { if (VIEWS[page]) { ui.page = page; if (S.settings) run("go", page); } };
 window.goBack = () => {
   if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
@@ -351,16 +438,16 @@ document.addEventListener("error", e => { if (e.target.tagName === "IMG") e.targ
 
 // ---------------------------------------------------------------- render
 
-const VIEWS = { home: homePage, twitch: twitchPage, steam: steamPage, dst: dstPage, settings: settingsPage };
+const VIEWS = { home: homePage, twitch: twitchPage, steam: steamPage, stores: storesPage, games: gamesPage, settings: settingsPage };
 let lastPage;
 function render() {
-  if (!S.settings || !S.steam || !S.twitch || !S.dst || !S.history) return;
+  if (!S.settings || !S.steam || !S.twitch || !S.dst || !S.stores || !S.history) return;
   const root = document.documentElement;
   root.dataset.theme = S.settings.theme; root.lang = lang();
-  const live = { twitch: S.twitch.running && S.twitch.channel, steam: S.steam.playing.kind !== "none", dst: S.dst.status.code === "running" };
+  const live = { twitch: S.twitch.running && S.twitch.channel, steam: S.steam.playing.kind !== "none", games: S.dst.status.code === "running" };
   patch(document.getElementById("nav"), String(html`${Object.keys(PAGES).map(p => html`<button data-act="go" data-arg="${p}" class="${p === ui.page ? "on" : ""} ${live[p] ? "live" : ""}" ${color(p)} ${raw(p === ui.page ? 'aria-current="page"' : "")}>${icon(PAGES[p])}<span>${TITLES[p] || t(p)}</span></button>`)}`));
   const page = document.getElementById("page");
-  page.style.setProperty("--c", TITLES[ui.page] ? `var(--${ui.page})` : "var(--accent)");
+  page.style.setProperty("--c", COLORS[ui.page] ? `var(--${COLORS[ui.page]})` : "var(--accent)");
   if (lastPage !== ui.page) { page.textContent = ""; lastPage = ui.page; }
   patch(page, String(VIEWS[ui.page]()));
   const sheet = document.getElementById("sheet");

@@ -10,8 +10,8 @@ interface Host {
     /** Marks a UI topic as changed; the UI gets a fresh snapshot at most twice per second. */
     fun touch(topic: String)
 
-    /** Adds something that happened (drop claimed, card received…) to the history; may notify the user. */
-    fun event(event: Event, notify: Boolean = true)
+    /** Adds something that happened (drop claimed, card received…) to the history unless [record] is false; may notify the user. */
+    fun event(event: Event, notify: Boolean = true, record: Boolean = true)
 
     fun played(seconds: Long)
     fun updateSettings(change: (Settings) -> Settings)

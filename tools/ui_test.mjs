@@ -104,9 +104,9 @@ const jobs = [
   },
   async () => {
     const page = await open();
-    await go(page, "dst"); await shot(page, "dst");
+    await go(page, "games"); await shot(page, "dst");
     const own = await open({ change: s => { s.dst = { ...s.dst, official: false, timed: 0, lastDaily: 0, gifts: [] }; } });
-    await go(own, "dst"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
+    await go(own, "games"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
     await go(page, "settings"); await shot(page, "settings");
     await page.click("[data-act=selftest]"); await page.waitForSelector("#sheet .good"); await shot(page, "selftest"); await page.click("#sheet [data-act=sheet]");
     check((await page.innerText("#nav")).includes("Settings"), "English is the default");
@@ -118,7 +118,7 @@ const jobs = [
     const signedOut = s => { s.twitch = { ...s.twitch, loggedIn: false, running: false, channel: null, drops: [], queue: [], status: { code: "stopped", arg: "" } }; s.campaigns = []; s.channels = []; s.steam = { ...s.steam, loggedIn: false, online: false, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], since: 0, custom: "" } }; s.library = []; s.dst = { ...s.dst, running: false, timed: 0, gifts: [], status: { code: "stopped", arg: "" } }; s.history = { events: [], drops: 0, cards: 0, gifts: 0, seconds: 0, secondsByDay: {} }; s.settings.dst.enabled = s.settings.steam.cards = false; };
     const page = await open({ change: signedOut });
     await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await shot(page, "steam-login");
-    await go(page, "dst"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
+    await go(page, "games"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
     await page.fill("[name=account]", "someone"); await page.evaluate(() => render()); check(await page.inputValue("[name=account]") === "someone", "typed text survives an engine update");
     const qr = await open({ change: s => { signedOut(s); s.steam.status = { code: "qr", arg: "" }; s.steam.qr = sampleState.qr; } });
     await go(qr, "steam"); await shot(qr, "steam-qr");
@@ -134,8 +134,25 @@ const jobs = [
     await go(failed, "steam"); await shot(failed, "steam-error");
   },
   async () => {
+    const page = await open({ native: true });
+    await page.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); });
+    await go(page, "stores"); await shot(page, "stores-free");
+    check(await page.locator("[data-act=claim]").count() === 1, "only the game that needs the user has a button");
+    await page.click("[data-act=claim]"); check(await page.evaluate(() => stores.join("|")) === "epic,ns:2", "claiming opens the store on that game");
+    await page.locator("[data-change=autoClaim]").first().click();
+    await called((m, a) => m === "settings.set" && a.stores?.epic?.autoClaim === false, "automatic claims can be switched off");
+    await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "stores-library");
+    await page.fill("[data-input=query]", "celeste 2"); check(await page.locator(".list .row").count() < 12, "search filters the library");
+    const signedOut = s => { Object.assign(s.stores.shops[0], { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); s.stores.shops[0].offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); s.storeLibrary = []; };
+    const out = await open({ native: true, change: signedOut });
+    const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=paste]"); await shot(out, "stores-login");
+    await called(m => m === "stores.refresh", "opening the tab looks for free games", before);
+    await out.click("[data-act=paste]"); await out.fill("[name=code]", '{"authorizationCode":"x"}'); await shot(out, "stores-paste"); await out.click("[data-submit=shopCode] .primary");
+    await called((m, a) => m === "stores.code" && a.shop === "epic" && a.code.includes("authorizationCode"), "a pasted code reaches the engine");
+  },
+  async () => {
     const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");
-    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "dst"); await shot(small, "small-dst");
+    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "games"); await shot(small, "small-dst");
   },
 ];
 await Promise.all(jobs.map(j => j().catch(e => failures.push(e.message.split("\n").slice(0, 3).join(" ")))));

@@ -48,7 +48,7 @@ class DstEngineTest {
         override val log = Log(null)
         override val http = Http(OkHttpClient(), log)
         override fun touch(topic: String) {}
-        override fun event(event: Event, notify: Boolean) { events += event }
+        override fun event(event: Event, notify: Boolean, record: Boolean) { events += event }
         override fun played(seconds: Long) {}
         override fun updateSettings(change: (Settings) -> Settings) {}
     }

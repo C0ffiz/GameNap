@@ -2,6 +2,7 @@
 # One entry point for everything a change needs. See CLAUDE.md.
 #   tools/dev.sh test               every test: UI (~2 s) + engine + Android shell (~1 min cold, seconds warm)
 #   tools/dev.sh ui                 only the UI test; screenshots in .dev/preview/
+#   tools/dev.sh claim              only the free-game claim script, against stand-ins of the store
 #   tools/dev.sh apk [release]      debug APK (or signed release, needs ANDROID_KEYSTORE_*) into dist/
 #   tools/dev.sh run [options]      the real engine + UI on http://localhost:8787 (--data DIR, --minutes N…)
 #   tools/dev.sh setup              installs the Android SDK parts (cloud sessions: environment setup script)
@@ -13,12 +14,14 @@ gradle() { ./gradlew -q "$@" 2>&1 | { grep -vE '^Picked up |^$|^Wrote (HTML|SARI
 
 case "${1:-test}" in
   ui) node tools/ui_test.mjs ;;
+  claim) node tools/claim_test.mjs ;;
   test)
     # the UI's sample data is compared with the engine's real snapshots in AppTest
     node -e 'import("./tools/ui_sample.mjs").then(m => require("fs").writeFileSync("tools/ui_sample.json", JSON.stringify(m.sampleState())))'
     node tools/ui_test.mjs & ui=$!
+    node tools/claim_test.mjs & claim=$!
     gradle --continue :core:test :app:testDebugUnitTest :app:lintDebug
-    wait $ui
+    wait $ui; wait $claim
     python3 - <<'PY'
 import glob, re
 total = 0
@@ -51,5 +54,5 @@ PY
     yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || [ $? -eq 141 ]
     ./gradlew -q :core:testClasses :dev:installDist :app:assembleDebug :app:testDebugUnitTest || true # fills the caches
     ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  *) sed -n '2,9p' "$0"; exit 1 ;;
 esac

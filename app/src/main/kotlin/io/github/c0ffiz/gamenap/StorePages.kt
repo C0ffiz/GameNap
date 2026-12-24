@@ -1,0 +1,256 @@
+package io.github.c0ffiz.gamenap
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Presentation
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.media.ImageReader
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.LinearLayout
+import android.widget.TextView
+import io.github.c0ffiz.gamenap.core.json
+import io.github.c0ffiz.gamenap.core.stores.ClaimEnd
+import io.github.c0ffiz.gamenap.core.stores.Page
+import io.github.c0ffiz.gamenap.core.stores.Pages
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.coroutines.resume
+
+/** The shops' web pages: a WebView the user sees ([StoreActivity]) or not ([StorePages.hidden]). */
+private class WebPage(private val web: WebView) : Page {
+    override suspend fun open(url: String) = withContext(Dispatchers.Main) { web.loadUrl(url) }
+
+    override suspend fun run(script: String): String = withContext(Dispatchers.Main) {
+        // the answer never comes if the page is replaced meanwhile
+        withTimeoutOrNull(10_000) {
+            suspendCancellableCoroutine { cont ->
+                web.evaluateJavascript(script) { answer ->
+                    if (cont.isActive) cont.resume(runCatching { json.parseToJsonElement(answer).jsonPrimitive }.getOrNull()?.takeIf { it.isString }?.content.orEmpty())
+                }
+            }
+        }.orEmpty()
+    }
+}
+
+private open class StoreClient : WebViewClient() {
+    /** Only web pages: a shop's "open our launcher" links lead nowhere on a phone. */
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "https"
+
+    /** Without this a crash of the page's process would take the whole app (and the farming) down. */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = true
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun storeWebView(context: Context) = WebView(context).apply {
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.allowFileAccess = false
+    settings.allowContentAccess = false
+    settings.useWideViewPort = true
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) // the shops' captchas live on other sites
+    webViewClient = StoreClient()
+}
+
+class StorePages(private val context: Context) : Pages {
+    /**
+     * Shops draw their checkout with animations, which stop in a WebView that is on no screen: give it
+     * one of its own, a private virtual display whose picture goes nowhere.
+     */
+    override suspend fun hidden(use: suspend (Page) -> Unit) = withContext(Dispatchers.Main) {
+        val images = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2)
+        images.setOnImageAvailableListener({ runCatching { it.acquireLatestImage()?.close() } }, Handler(Looper.getMainLooper()))
+        val display = runCatching {
+            context.getSystemService(DisplayManager::class.java).createVirtualDisplay("claim", WIDTH, HEIGHT, DPI, images.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
+        }.getOrNull()
+        var web: WebView? = null
+        val window = runCatching {
+            Presentation(context, display!!.display).also { web = storeWebView(it.context); it.setContentView(web!!); it.show() }
+        }.getOrNull()
+        if (window == null) { // no such display on this device: a page that is only laid out works for most shops too
+            web?.destroy()
+            web = storeWebView(context).apply {
+                measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY))
+                layout(0, 0, WIDTH, HEIGHT)
+            }
+        }
+        try {
+            use(WebPage(web!!))
+            CookieManager.getInstance().flush()
+        } finally {
+            runCatching { window?.dismiss() }
+            web?.destroy()
+            display?.release()
+            images.close()
+        }
+    }
+
+    override fun forget(sites: List<String>) {
+        Handler(Looper.getMainLooper()).post {
+            val cookies = CookieManager.getInstance()
+            for (site in sites) for (cookie in cookies.getCookie(site).orEmpty().split(';')) {
+                val name = cookie.substringBefore('=').trim().ifEmpty { continue }
+                val domain = site.substringAfter("//").split('.').takeLast(2).joinToString(".")
+                for (where in listOf("", "; Domain=.$domain", "; Domain=${site.substringAfter("//")}")) cookies.setCookie(site, "$name=; Path=/; Max-Age=0; Secure$where")
+            }
+            cookies.flush()
+        }
+    }
+
+    override fun wakeAt(time: Long?) {
+        val jobs = context.getSystemService(JobScheduler::class.java)
+        if (time == null) return jobs.cancel(JOB)
+        val wifiOnly = (context as MinerApplication).miner.settings.wifiOnly
+        val job = JobInfo.Builder(JOB, ComponentName(context, StoreVisitService::class.java))
+            .setMinimumLatency((time - System.currentTimeMillis()).coerceAtLeast(60_000))
+            .setRequiredNetworkType(if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
+            .setPersisted(true)
+        runCatching { jobs.schedule(job.build()) }
+    }
+
+    private companion object {
+        const val JOB = 1
+        const val WIDTH = 720
+        const val HEIGHT = 1440
+        const val DPI = 280 // a 411 dp wide phone
+    }
+}
+
+/** Android starts the app here when a visit is due: no service runs in between. */
+class StoreVisitService : JobService() {
+    private var visit: Job? = null
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        val miner = (application as MinerApplication).miner
+        visit = miner.scope.launch {
+            runCatching { miner.checkStores() } // also schedules the next one
+            jobFinished(params, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean { visit?.cancel(); return true }
+}
+
+/** A shop's page on screen: to sign in, or to finish a claim that needs the user. */
+class StoreActivity : Activity() {
+    private lateinit var web: WebView
+    private lateinit var hint: TextView
+    private val app get() = application as MinerApplication
+    private var work: Job? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val shop = intent.getStringExtra(SHOP)!!
+        val offer = intent.getStringExtra(OFFER)
+        web = storeWebView(this)
+        val density = resources.displayMetrics.density
+        hint = TextView(this).apply {
+            setTextColor(0xFFF3F0FA.toInt()); setBackgroundColor(0xFF1F1A2D.toInt())
+            textSize = 14f; gravity = Gravity.CENTER
+            val pad = (12 * density).toInt(); setPadding(pad, pad, pad, pad)
+            visibility = if (offer == null) View.GONE else View.VISIBLE
+        }
+        say(R.string.claim_working)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B0912.toInt())
+            addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(hint, LinearLayout.LayoutParams(-1, -2))
+        }
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { view, insets ->
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            view.setPadding(i.left, i.top, i.right, i.bottom)
+            WindowInsets.CONSUMED
+        }
+        work = app.miner.scope.launch(Dispatchers.Main) { if (offer == null) signIn(shop) else claim(shop, offer) }
+    }
+
+    private fun say(text: Int) { hint.text = app.localized.getString(text) }
+
+    private suspend fun signIn(shop: String) {
+        val page = WebPage(web)
+        page.open(app.miner.stores.loginUrl(shop))
+        while (true) {
+            delay(700)
+            val text = page.run("document.body && document.body.innerText.length < 4000 ? document.body.innerText : ''")
+            try {
+                if (!app.miner.storeSignIn(shop, web.url.orEmpty(), text)) continue
+                CookieManager.getInstance().flush()
+                return finish()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) { // the page explains itself; the code goes to the log for a report
+                app.miner.log.warn(shop, "sign-in: ${e.message}")
+                hint.text = app.localized.getString(R.string.sign_in_problem, e.message)
+                hint.visibility = View.VISIBLE
+                delay(5_000)
+            }
+        }
+    }
+
+    private suspend fun claim(shop: String, offer: String) {
+        val end = try {
+            app.miner.claimOnScreen(WebPage(web), shop, offer) { step ->
+                runOnUiThread { say(if (step.startsWith("user:") || step == "signed_out") R.string.claim_your_turn else R.string.claim_working) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            app.miner.log.warn(shop, "claim: ${e.message}")
+            ClaimEnd.FAILED
+        }
+        CookieManager.getInstance().flush()
+        say(when (end) {
+            ClaimEnd.CLAIMED -> R.string.claim_done
+            ClaimEnd.OWNED -> R.string.claim_owned
+            ClaimEnd.UNAVAILABLE -> R.string.claim_unavailable
+            ClaimEnd.NOT_FREE -> R.string.claim_not_free
+            else -> R.string.claim_your_turn
+        })
+        if (end == ClaimEnd.CLAIMED || end == ClaimEnd.OWNED) { delay(1_800); finish() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        @Suppress("DEPRECATION")
+        if (intent.getStringExtra(OFFER) == null && web.canGoBack()) web.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        work?.cancel()
+        web.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val SHOP = "shop"
+        const val OFFER = "offer"
+    }
+}

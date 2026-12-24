@@ -21,7 +21,7 @@ class MemorySecrets(vararg start: Pair<String, String>) : SecretStore {
     override fun set(name: String, value: String?) { if (value == null) map.remove(name) else map[name] = value }
 }
 
-class FakePlatform(override val secrets: SecretStore) : Platform {
+open class FakePlatform(override val secrets: SecretStore) : Platform {
     val events = CopyOnWriteArrayList<Event>()
     val activity = CopyOnWriteArrayList<Boolean>()
     override fun notify(event: Event) { events += event }

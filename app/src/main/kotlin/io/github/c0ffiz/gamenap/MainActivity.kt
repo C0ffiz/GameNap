@@ -28,6 +28,7 @@ import io.github.c0ffiz.gamenap.core.obj
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The screen: /ui in a WebView, wired to the engine through [Bridge]. */
 class MainActivity : Activity() {
@@ -58,9 +59,24 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         web.loadUrl("$ORIGIN/index.html")
+        openPage(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+    }
+
+    private var wantedPage: String? = null
+
+    /** From a notification: straight to its tab, now or as soon as the page is there. */
+    private fun openPage(intent: Intent?) {
+        wantedPage = intent?.getStringExtra(PAGE) ?: return
+        if (web.progress == 100) showWantedPage()
+    }
+    private fun showWantedPage() { wantedPage?.let { script("window.App && App.open(${JsonPrimitive(it)})") }; wantedPage = null }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openPage(intent)
     }
 
     override fun onStart() {
@@ -162,7 +178,7 @@ class MainActivity : Activity() {
             return true
         }
 
-        override fun onPageFinished(view: WebView, url: String) = applyTheme()
+        override fun onPageFinished(view: WebView, url: String) { applyTheme(); showWantedPage() }
     }
 
     private fun openUrl(url: String) {
@@ -209,6 +225,12 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun connectKlei() = runOnUiThread { startActivityForResult(Intent(this@MainActivity, KleiActivity::class.java), KLEI) }
 
+        /** [offer] empty: the shop's sign-in. */
+        @JavascriptInterface
+        fun openStore(shop: String, offer: String) = runOnUiThread {
+            startActivity(Intent(this@MainActivity, StoreActivity::class.java).putExtra(StoreActivity.SHOP, shop).putExtra(StoreActivity.OFFER, offer.ifEmpty { null }))
+        }
+
         @JavascriptInterface
         fun openSteam() = runOnUiThread {
             val app = packageManager.getLaunchIntentForPackage(STEAM_APP)
@@ -228,10 +250,11 @@ class MainActivity : Activity() {
         }
     }
 
-    private companion object {
-        const val ORIGIN = "https://app.invalid" // reserved name: never resolves, always answered from assets
-        const val LOGIN = 1
-        const val KLEI = 2
-        const val STEAM_APP = "com.valvesoftware.android.steam.community"
+    companion object {
+        const val PAGE = "page"
+        private const val ORIGIN = "https://app.invalid" // reserved name: never resolves, always answered from assets
+        private const val LOGIN = 1
+        private const val KLEI = 2
+        private const val STEAM_APP = "com.valvesoftware.android.steam.community"
     }
 }

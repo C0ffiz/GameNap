@@ -4,6 +4,12 @@ import io.github.c0ffiz.gamenap.core.dst.DstEngine
 import io.github.c0ffiz.gamenap.core.dst.TicketSource
 import io.github.c0ffiz.gamenap.core.steam.QueuedUnlock
 import io.github.c0ffiz.gamenap.core.steam.SteamEngine
+import io.github.c0ffiz.gamenap.core.stores.ClaimEnd
+import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
+import io.github.c0ffiz.gamenap.core.stores.EpicShop
+import io.github.c0ffiz.gamenap.core.stores.Page
+import io.github.c0ffiz.gamenap.core.stores.Pages
+import io.github.c0ffiz.gamenap.core.stores.StoresEngine
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEngine
 import io.github.c0ffiz.gamenap.core.twitch.TwitchLogin
@@ -27,6 +33,9 @@ interface Platform {
     suspend fun kleiPageText(): String? = null
     fun forgetKlei() {}
 
+    /** Browser pages for claiming free games; null on a computer. */
+    val pages: Pages? get() = null
+
     /** Something is being farmed or stopped being: keep the process alive (foreground service) or let it go. */
     fun activityChanged(active: Boolean) {}
 }
@@ -42,6 +51,7 @@ class MinerApp(
     val version: String,
     echoLog: Boolean = false,
     twitchEndpoints: TwitchEndpoints = TwitchEndpoints(),
+    epicEndpoints: EpicEndpoints = EpicEndpoints(),
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
 ) : Host {
     /** Every engine runs on this one-at-a-time dispatcher: no locks anywhere. */
@@ -58,6 +68,7 @@ class MinerApp(
     val twitch = TwitchEngine(this, scope, twitchEndpoints)
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
     val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
+    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints)), platform.pages)
 
     /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
     @Volatile var listener: ((topic: String, data: String) -> Unit)? = null
@@ -121,6 +132,8 @@ class MinerApp(
         if (s.twitch.enabled && allowed && twitch.loggedIn) twitch.start() else if (twitch.running) twitch.stop()
         syncDst()
         steam.update()
+        stores.allowed = !(s.wifiOnly && metered) // a short visit now and then: not held back like farming
+        stores.update()
         checkActive()
         TOPICS.forEach(::touch)
     }
@@ -161,8 +174,8 @@ class MinerApp(
 
     private fun push(topic: String) { listener?.invoke(topic, snapshot(topic).toString()) }
 
-    override fun event(event: Event, notify: Boolean) {
-        history.update { it.add(event) }
+    override fun event(event: Event, notify: Boolean, record: Boolean) {
+        if (record) history.update { it.add(event) }
         log.info(event.service, "${event.kind}: ${event.title}${if (event.detail.isEmpty()) "" else " (${event.detail})"}")
         if (notify && settings.notifications) platform.notify(event)
         touch("history")
@@ -176,6 +189,15 @@ class MinerApp(
         scope.launch { reconcile() }
     }
 
+    // ---------------------------------------------------------------- stores (sign-in and claim screens, scheduled visits)
+
+    private suspend fun <T> onEngine(block: suspend () -> T): T = withContext(scope.coroutineContext.minusKey(Job)) { block() }
+
+    /** For the system's wake-up: returns when the visits (and claims) that are due are done. */
+    suspend fun checkStores() = onEngine { stores.check() }
+    suspend fun storeSignIn(shop: String, url: String, pageText: String): Boolean = onEngine { stores.signIn(shop, url, pageText) }
+    suspend fun claimOnScreen(page: Page, shop: String, offer: String, onStep: (String) -> Unit): ClaimEnd = onEngine { stores.claimOnScreen(page, shop, offer, onStep) }
+
     // ---------------------------------------------------------------- UI
 
     fun snapshot(topic: String): JsonElement = when (topic) {
@@ -186,6 +208,8 @@ class MinerApp(
         "steam" -> steam.snapshot()
         "library" -> steam.librarySnapshot()
         "dst" -> JsonObject(dst.snapshot() + ("canReadKlei" to toJson(platform.canReadKlei)))
+        "stores" -> stores.snapshot()
+        "storeLibrary" -> stores.librarySnapshot()
         "history" -> json.encodeToJsonElement(History.serializer(), history.value)
         "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
         "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
@@ -240,6 +264,10 @@ class MinerApp(
             "steam.clearQueue" -> { steam.clearQueue(args.int("app")); reconcile(); JsonNull }
             "dst.kleiPage" -> JsonPrimitive(dst.kleiPage(args.str("text").orEmpty()))
             "dst.poke" -> { dst.poke(); JsonNull }
+            "stores.loginUrl" -> JsonPrimitive(stores.loginUrl(args.str("shop")!!))
+            "stores.code" -> { stores.signInWithCode(args.str("shop")!!, args.str("code").orEmpty()); JsonNull }
+            "stores.logout" -> { stores.signOut(args.str("shop")!!); JsonNull }
+            "stores.refresh" -> { scope.launch { stores.check(force = true) }; JsonNull }
             "diagnose" -> {
                 val d = Diagnostics("GameNap $version | ${platform.describe()} | battery exempt: ${batteryExempt ?: "?"} | metered: $metered", log)
                 twitch.diagnose(d)
@@ -251,6 +279,7 @@ class MinerApp(
                     check(dst.kleiPage(text)) { "page read, total not found; numbers on it: ${Regex("\\d+ ?/ ?\\d+").findAll(text).take(4).joinToString { it.value }}" }
                     dst.state.klei!!.let { "${it.earned}/${it.limit}" }
                 }
+                stores.diagnose(d)
                 d.result()
             }
             "history.clear" -> { history.update { it.copy(events = emptyList()) }; touch("history"); JsonNull }
@@ -261,6 +290,6 @@ class MinerApp(
     }
 
     companion object {
-        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "history", "log")
+        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "history", "log")
     }
 }

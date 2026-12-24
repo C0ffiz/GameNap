@@ -73,6 +73,9 @@ data class SteamSettings(
 data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = true)
 
 @Serializable
+data class StoreSettings(val autoClaim: Boolean = true)
+
+@Serializable
 data class Settings(
     /** en | pt-BR */
     val language: String = "en",
@@ -83,6 +86,8 @@ data class Settings(
     val twitch: TwitchSettings = TwitchSettings(),
     val steam: SteamSettings = SteamSettings(),
     val dst: DstSettings = DstSettings(),
+    /** By shop id; a missing one has the defaults. */
+    val stores: Map<String, StoreSettings> = emptyMap(),
 )
 
 @Serializable
@@ -95,6 +100,7 @@ data class History(
     val cards: Int = 0,
     val gifts: Int = 0,
     val achievements: Int = 0,
+    val games: Int = 0,
     /** Seconds of Steam play time per ISO day (last 30 days) and in total. */
     val secondsByDay: Map<String, Long> = emptyMap(),
     val seconds: Long = 0,
@@ -105,6 +111,7 @@ data class History(
         cards = cards + if (e.kind == "card") 1 else 0,
         gifts = gifts + if (e.kind == "gift") 1 else 0,
         achievements = achievements + if (e.kind == "achievement") 1 else 0,
+        games = games + if (e.kind == "game") 1 else 0,
     )
 
     fun played(seconds: Long): History {

@@ -6,4 +6,15 @@
     <string name="got_card">Carta recebida</string>
     <string name="got_gift">Presente recebido</string>
     <string name="got_achievement">Conquista desbloqueada</string>
+    <string name="got_game">Jogo grátis resgatado</string>
+    <string name="finish_claim">Jogo grátis: conclua o resgate</string>
+    <string name="new_game">Jogo grátis disponível</string>
+    <string name="store_signed_out">Entre de novo na loja</string>
+    <string name="claim_working">O GameNap está resgatando o jogo. É só esperar.</string>
+    <string name="claim_your_turn">Sua vez: conclua o que a loja pede. O GameNap continua sozinho.</string>
+    <string name="claim_done">Resgatado! Já está na sua biblioteca.</string>
+    <string name="claim_owned">Você já tem este jogo.</string>
+    <string name="claim_unavailable">Indisponível na sua região.</string>
+    <string name="claim_not_free">A loja está cobrando por este pedido, então o GameNap parou.</string>
+    <string name="sign_in_problem">A loja não concluiu o login: %s</string>
 </resources>

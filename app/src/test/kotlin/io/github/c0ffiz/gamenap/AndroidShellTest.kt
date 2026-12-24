@@ -4,7 +4,9 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.webkit.WebView
 import io.github.c0ffiz.gamenap.core.Event
+import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -16,8 +18,9 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 
-/** Twitch is a closed local port: the engine keeps retrying, which counts as running. */
+/** Twitch and Epic are a closed local port: the engine keeps retrying, which counts as running. */
 class OfflineApplication : MinerApplication() {
+    override val epicEndpoints = "http://127.0.0.1:9".let { EpicEndpoints(it, it, it, it) }
     override val twitchEndpoints = "http://127.0.0.1:9".let { TwitchEndpoints(it, it, it, it, it) }
 }
 
@@ -97,6 +100,39 @@ class AndroidShellTest {
         val klei = Robolectric.buildActivity(KleiActivity::class.java).setup().get()
         val web = (klei.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
         waitFor("page") { shadowOf(web).lastLoadedUrl.orEmpty().startsWith("https://accounts.klei.com/login/steam") }
+    }
+
+    @Test fun `store sign-in opens the shop's own page`() {
+        val controller = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "epic")).setup()
+        val web = (controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        waitFor("page") { shadowOf(web).lastLoadedUrl.orEmpty().startsWith("https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId") }
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun `hidden store pages open and close on every version`() {
+        var opened = false
+        val job = app.miner.scope.launch { StorePages(app).hidden { it.open("https://store.epicgames.com/"); opened = true } }
+        waitFor("page") { opened && job.isCompleted }
+        assertFalse(job.isCancelled)
+    }
+
+    @Test fun `the system wakes the app for the next visit, without a service in between`() {
+        val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
+        StorePages(app).wakeAt(System.currentTimeMillis() + 3_600_000)
+        val job = jobs.allPendingJobs.single()
+        assertTrue(job.isPersisted && job.minLatencyMillis in 3_500_000..3_600_000)
+        val service = Robolectric.buildService(StoreVisitService::class.java).create().get()
+        assertEquals(StoreVisitService::class.java.name, job.service.className)
+        assertNotNull(service)
+        StorePages(app).wakeAt(null)
+        assertTrue(jobs.allPendingJobs.isEmpty())
+    }
+
+    @Test fun `free game notifications open the stores tab`() {
+        Notifications.event(app, Event(0, "epic", "finish", "Control"))
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.last()
+        assertEquals("Free game: finish the claim", shadowOf(shown).contentTitle.toString())
+        assertEquals("stores", shadowOf(shown.contentIntent).savedIntent.getStringExtra(MainActivity.PAGE))
     }
 
     @Test fun `twitch login returns the redirect with the token`() {
