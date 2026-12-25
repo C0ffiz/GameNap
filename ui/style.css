@@ -78,6 +78,9 @@ h2 { font-size: 17px; line-height: 1.25; font-weight: 650; }
 .switch input:checked + i { background: var(--c, var(--accent)); } .switch input:checked + i::after { transform: translateX(20px); } .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tick { width: 26px; height: 26px; border-radius: 9px; border: 2px solid var(--faint); display: grid; place-items: center; flex: none; color: transparent; } .on > .tick, .tick.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
+.chips.line { flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; } .chips.line::-webkit-scrollbar { display: none; } .chips.line .chip { flex: none; padding: 0 11px; }
+.libhead { position: sticky; top: -18px; /* #page has 18px on top */ z-index: 1; background: var(--bg); padding: 8px 0 10px; }
+
 /* pictures */
 img { display: block; background: var(--raised); object-fit: cover; flex: none; } img[data-failed] { visibility: hidden; }
 .art { width: 48px; height: 64px; border-radius: 10px; } .cover { width: 92px; height: 43px; border-radius: 8px; } .thumb { width: 44px; height: 44px; border-radius: 10px; } .face { width: 40px; height: 40px; border-radius: 12px; }

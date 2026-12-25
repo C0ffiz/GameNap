@@ -57,7 +57,7 @@ async function open({ width = 390, height = 844, change = () => {}, native = fal
   return page;
 }
 async function shot(page, name) {
-  const wide = await page.evaluate(() => { const p = document.getElementById("page"); return [...p.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1 && !e.closest(".frame,svg,.switch")).slice(0, 3).map(e => e.className || e.tagName); });
+  const wide = await page.evaluate(() => { const p = document.getElementById("page"); return [...p.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1 && !e.closest(".frame,svg,.switch,.line")).slice(0, 3).map(e => e.className || e.tagName); });
   check(!wide.length, `${name}: wider than the screen: ${wide}`);
   const empty = await page.evaluate(() => /undefined|NaN|\[object|null\b/.exec(document.body.innerText)?.[0]);
   check(!empty, `${name}: shows "${empty}"`);
@@ -142,7 +142,18 @@ const jobs = [
     await page.locator("[data-change=autoClaim]").first().click();
     await called((m, a) => m === "settings.set" && a.stores?.epic?.autoClaim === false, "automatic claims can be switched off");
     await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "stores-library");
-    await page.fill("[data-input=query]", "celeste 2"); check(await page.locator(".list .row").count() < 12, "search filters the library");
+    check(await page.locator(".libhead h2").allInnerTexts().then(String) === "Epic Games,GOG,Steam", "the library is grouped by store");
+    check((await page.innerText(".chips")).replace(/\s+/g, " ") === "All 230 Epic 214 GOG 4 Steam 12", "each store tells how many games it has: " + await page.innerText(".chips"));
+    await page.click("[data-act=library][data-arg=gog]"); await shot(page, "stores-library-gog");
+    check(String(await page.locator(".list .clip2").allInnerTexts()) === "Ábaco Místico,Beneath a Steel Sky,Circle Empires,The Witcher 3: Wild Hunt", "one store's games, A to Z");
+    await page.click("[data-act=library][data-arg='']");
+    for (let i = 0; i < 12; i++) { await page.evaluate(() => { const p = document.getElementById("page"); p.scrollTop = p.scrollHeight; }); await page.waitForTimeout(40); }
+    check(await page.locator(".list .row").count() === 230, "scrolling shows every game, got " + await page.locator(".list .row").count()); await shot(page, "stores-library-end");
+    const gap = await page.evaluate(() => document.querySelectorAll(".libhead")[2].getBoundingClientRect().top - document.getElementById("page").getBoundingClientRect().top); check(Math.abs(gap) < 1, `the store's name stays at the very top, got ${gap}`);
+    const big = await open({ change: s => { s.storeLibrary = Array.from({ length: 1500 }, (_, i) => ({ shop: "epic", id: "b" + i, title: "Game " + i, image: "", minutes: 0, added: 0 })); } });
+    await go(big, "stores"); await big.click("[data-act=storesTab][data-arg=library]"); const slow = await big.context().newCDPSession(big); await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    const cost = await big.evaluate(() => { ui.shown = 2000; render(); document.body.offsetHeight; const t0 = performance.now(); render(); return Math.round(performance.now() - t0); }); console.log(`1500 games on screen, CPU 6x slower: update ${cost} ms`); check(cost < 700, `updating 1500 games took ${cost} ms`);
+    await page.fill("[data-input=query]", "witcher"); check(String(await page.locator(".libhead h2").allInnerTexts()) === "GOG,Steam", "search looks in every store and hides the ones without it");
     const signedOut = s => { for (const shop of s.stores.shops) { Object.assign(shop, { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); shop.offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); } s.storeLibrary = []; };
     const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
     await go(half, "stores"); check(await half.locator("[data-act=shopLogin]").count() === 1, "the other store can still be connected"); await half.evaluate(() => document.getElementById("page").scrollTop = 1e6); await shot(half, "stores-one");

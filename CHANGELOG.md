@@ -8,12 +8,14 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 - The app tells you when there is a new version and installs it for you
 - GOG: sign in, automatic claims of its giveaways and your library
 - One list with the free games of every store, each with the store's logo
+- Library grouped by store, with your Steam games too
 
 **Português**
 
 - O app avisa quando há versão nova e faz a atualização para você
 - GOG: login, resgate automático dos jogos grátis e a sua biblioteca
 - Uma lista só com os jogos grátis de todas as lojas, cada um com o logo da loja
+- Biblioteca separada por loja, com os seus jogos da Steam também
 
 ## 2.1.0
 

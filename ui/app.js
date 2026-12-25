@@ -3,7 +3,7 @@
 // Every change ends in render(), which patches the page in place.
 
 const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], update: {}, history: null, log: [] };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free" };
+const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", library: "" };
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
@@ -13,7 +13,8 @@ const GAMES = { dst: "Don't Starve Together" };
 const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "dst", dst: "dst", ...Object.fromEntries(Object.keys(SHOPS).map(id => [id, "stores"])) };
 const color = page => COLORS[page] ? raw(`style="--c:var(--${COLORS[page]})"`) : "";
 /** A service's icon in its square: the drawing in its colour, or a store's logo on grey. */
-const badge = id => LOGOS[id] ? html`<span class="shop">${logo(id)}</span>` : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
+const storeBadge = id => html`<span class="shop">${logo(id)}</span>`;
+const badge = id => SHOPS[id] ? storeBadge(id) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
 
 // ---------------------------------------------------------------- pieces
 
@@ -229,11 +230,11 @@ function shopLine(shop) {
   return !now.length ? t("nothing_free") : open ? t(open === 1 ? "free_1" : "free_n", open) : t("all_claimed");
 }
 function storesPage() {
-  const shops = S.stores.shops, mine = shops.filter(s => s.loggedIn), library = ui.stores === "library" && mine.length > 0;
+  const shops = S.stores.shops, mine = shops.filter(s => s.loggedIn), owner = mine.length > 0 || S.steam.loggedIn, library = ui.stores === "library" && owner;
   const logins = shops.filter(s => !s.loggedIn).map(shopLogin);
   return html`${pageHead(t("stores"), html`<button class="icon-btn" data-act="call" data-arg="stores.refresh" aria-label="${t("check_now")}">${icon("refresh")}</button>`)}${networkNote()}
-    ${mine.length > 0 && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
-    ${!mine.length && html`<div class="muted">${t("shop_pitch")}</div>${logins}`}
+    ${owner && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
+    ${!mine.length && !library && html`<div class="muted">${t("shop_pitch")}</div>${logins}`}
     ${library ? storeLibrary() : html`${mine.length > 0 && autoClaimCard(mine)}${freeGames(shops)}`}
     ${mine.length > 0 && !library && logins}`;
 }
@@ -262,13 +263,41 @@ function freeGames(shops) {
     ${!all.length && empty("stores", t(waiting ? "loading" : shops.every(s => s.problem) ? "shop_error" : "nothing_free"))}
     ${soon.length > 0 && html`<section class="stack"><h2>${t("soon_free")}</h2><div class="card flush list">${soon.map(o => html`<div class="row" data-key="s${o.id}">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${price(o)}${t("starts", fmt.date(o.start))}</div></div></div>`)}</div></section>`}`;
 }
-function storeLibrary() {
-  const q = ui.query.toLowerCase(), list = S.storeLibrary.filter(g => !q || g.title.toLowerCase().includes(q)), many = S.stores.shops.filter(s => s.loggedIn).length > 1;
-  if (!S.storeLibrary.length) return empty("stores", t(S.stores.shops.some(s => s.busy) ? "loading" : "store_library_empty"));
-  return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", S.storeLibrary.length)}" value="${ui.query}" data-input="query" data-keep></div>
-    ${list.length ? html`<section class="card flush list">${list.slice(0, ui.shown).map(g => html`<div class="row" data-key="l${g.shop}${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[many && SHOPS[g.shop], g.minutes > 0 && `${fmt.hours(g.minutes / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div></div>`)}</section>` : empty("search", t("no_match"))}
-    ${list.length > ui.shown && html`<button class="btn wide" data-act="more">${t("show_more", Math.min(30, list.length - ui.shown))}</button>`}`;
+/** Every game of every connected store, A to Z, one group per store. Sorted again only when a list changes. */
+const LIBRARIES = { ...SHOPS, steam: "Steam" };
+let sorted = {};
+function libraries() {
+  if (sorted.shops !== S.storeLibrary || sorted.steam !== S.library) {
+    const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true }).compare, groups = {};
+    for (const g of S.storeLibrary) (groups[g.shop] = groups[g.shop] || []).push(g);
+    groups.steam = S.library.map(g => ({ shop: "steam", id: g.id, title: g.name, image: g.image, minutes: g.minutes, added: 0 }));
+    for (const id in groups) groups[id].sort((a, b) => byName(a.title, b.title));
+    sorted = { shops: S.storeLibrary, steam: S.library, groups };
+  }
+  const connected = id => id === "steam" ? S.steam.loggedIn : (S.stores.shops.find(s => s.id === id) || {}).loggedIn;
+  return Object.keys(LIBRARIES).filter(connected).map(id => ({ id, games: sorted.groups[id] || [] }));
 }
+function storeLibrary() {
+  const all = libraries(), only = all.some(l => l.id === ui.library) ? ui.library : "", q = ui.query.trim().toLowerCase(), total = all.reduce((n, l) => n + l.games.length, 0);
+  const chip = (id, name, n) => html`<button class="chip ${id === only ? "on" : ""}" aria-pressed="${id === only}" data-act="library" data-arg="${id}">${name} <span class="num">${fmt.number(n)}</span></button>`;
+  const waiting = id => id === "steam" ? !S.steam.online : S.stores.shops.some(s => s.id === id && s.busy);
+  let left = ui.shown;
+  const groups = all.filter(l => !only || l.id === only).map(l => ({ ...l, found: q ? l.games.filter(g => g.title.toLowerCase().includes(q)) : l.games })).filter(l => !q || l.found.length).map(l => {
+    const rows = l.found.slice(0, Math.max(0, left)); left -= l.found.length;
+    return html`<section data-key="lib-${l.id}"><div class="row libhead">${storeBadge(l.id)}<div class="grow"><h2>${LIBRARIES[l.id]}</h2><div class="muted small num">${l.found.length === 1 ? t("game_1") : t("game_n", fmt.number(l.found.length))}</div></div></div>
+      ${l.found.length === 0 ? html`<div class="card muted">${t(waiting(l.id) ? "loading" : "store_library_empty")}</div>` : rows.length > 0 && html`<div class="card flush list">${rows.map(g => html`<div class="row" data-key="l${g.shop}${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[g.minutes > 0 && `${fmt.hours(g.minutes / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div></div>`)}</div>`}</section>`;
+  });
+  return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", fmt.number(total))}" value="${ui.query}" data-input="query" data-keep></div>
+    ${all.length > 1 && html`<div class="chips line">${chip("", t("all"), total)}${all.map(l => chip(l.id, LIBRARIES[l.id].replace(" Games", ""), l.games.length))}</div>`}
+    ${groups.length ? groups : empty("search", t("no_match"))}
+    ${left < 0 && html`<div data-more></div>`}`;
+}
+/** Long lists grow while scrolling: every row is there without drawing hundreds at once. */
+function growList() {
+  const end = document.querySelector("[data-more]");
+  if (end && end.getBoundingClientRect().top < innerHeight * 2) { ui.shown += 60; render(); }
+}
+document.getElementById("page").addEventListener("scroll", growList, { passive: true });
 
 // ---------------------------------------------------------------- games
 
@@ -368,7 +397,7 @@ const ACTIONS = {
     // what is free shows before signing in too
     if (page === "stores" && S.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
   },
-  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, game(id) { ui.game = id; },
+  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, library(id) { ui.library = id; ui.shown = 30; }, game(id) { ui.game = id; },
   autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
   async shopLogin(shop) {
     if (engine.native) return engine.native.openStore(shop, "");
