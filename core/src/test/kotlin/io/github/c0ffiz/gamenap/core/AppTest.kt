@@ -48,6 +48,13 @@ class AppTest {
         assertFalse(app.isActive())
     }
 
+    @Test fun `the log of the last run is still there after a restart`() {
+        val file = File(tempDir(), "app.log")
+        Log(file).run { info("epic@2", "sign-in: closed on www.epicgames.com/id/login"); warn("net", "x") }
+        val again = Log(file)
+        assertEquals(listOf("epic@2" to "sign-in: closed on www.epicgames.com/id/login", "net" to "x"), again.snapshot().map { it.tag to it.text })
+    }
+
     @Test fun `history keeps totals and a day-by-day log`() {
         var h = History()
         repeat(250) { h = h.add(Event(it.toLong(), "steam", "card", "Game")) }

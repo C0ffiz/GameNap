@@ -58,7 +58,7 @@ internal class FakeEpic : Dispatcher() {
                 element("sale", "ns-sale", -20, 50, percent = 50), element("gone", "ns-gone", -90, -50), obj("title" to "no promotion", "promotions" to null),
             ))))).toString())
             !signedIn -> MockResponse(code = 401, body = "{}")
-            path.startsWith("/account/public/account/") -> MockResponse(body = """{"displayName":"${person.second}","country":"BR"}""")
+            path.startsWith("/account/public/account/") -> MockResponse(body = """{"displayName":"${person.second}","email":"${person.first}@example.com","country":"BR"}""")
             path == "/account/oauth/exchange" -> MockResponse(body = """{"code":"one-time"}""")
             path == "/library/items" -> {
                 val second = request.url.queryParameter("cursor") == "c2"
@@ -96,7 +96,7 @@ private class FakeGog : Dispatcher() {
             ) + "</script></html>")
         }
         "/auth/token" -> { tokenQueries += request.url.encodedQuery!!; MockResponse(body = """{"access_token":"g","refresh_token":"r2","expires_in":3600,"user_id":"9"}""") }
-        "/embed/userData.json" -> MockResponse(body = """{"isLoggedIn":true,"username":"gogger","country":"BR"}""")
+        "/embed/userData.json" -> MockResponse(body = """{"isLoggedIn":true,"username":"gogger","email":"gog@example.com","country":"BR"}""")
         "/embed/account/getFilteredProducts" -> if (loginPages-- > 0) MockResponse(body = "<!DOCTYPE html><title>Redirecting to /en##openlogin</title>") else {
             val page = request.url.queryParameter("page")
             MockResponse(body = obj("totalPages" to 2, "products" to listOf(obj("id" to "10$page".toInt(), "title" to "Game $page", "image" to "//images-1.gog.com/$page"))).toString())

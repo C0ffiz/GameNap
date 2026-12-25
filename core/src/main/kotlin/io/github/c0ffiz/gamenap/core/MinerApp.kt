@@ -265,6 +265,8 @@ class MinerApp(
     /** Pages where the user signs in: a shop's (`epic`, `epic@2`), or `valorant`. */
     fun signInPage(site: String): String = if (seatBase(site) == "valorant") valorant.loginUrl else stores.loginUrl(site)
     suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (seatBase(site) == "valorant") signInValorant(seatId(site), url) else stores.signIn(site, url, pageText) }
+    /** Where to continue a sign-in that ended on another page of the shop; null: it is still going on. */
+    fun strayed(site: String, url: String): String? = shops.firstOrNull { it.id == site }?.strayed(url)
     private suspend fun signInValorant(id: String, url: String): Boolean {
         if (!valorants[id].signIn(url)) return false
         if (valorants.twice(id)) { valorants[id].signOut(); throw SameAccount() }
@@ -351,6 +353,8 @@ class MinerApp(
                 }
                 snapshot("settings")
             }
+            // only the screen cares: nothing to start or stop, nothing to send back
+            "ui.open" -> { store.update { it.copy(open = it.open + (args.str("key")!! to (args.bool("on") == true))) }; JsonNull }
             "account.add" -> {
                 val seats = service(args.str("service"))
                 val shared = seats.service !in setOf("twitch", "steam") && platform.pages?.separate == false

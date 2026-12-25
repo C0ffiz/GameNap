@@ -21,7 +21,7 @@ const serveState = (state, port = 0) => new Promise(done => { const server = cre
     const method = path.slice(5), args = JSON.parse(body || "{}");
     calls.push([method, args]);
     if (method === "account.add" && args.service === "steam") state["steam@3"] = { ...state.steam, loggedIn: false, online: false, user: { name: "", avatar: "" }, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], custom: "", since: 0 } };
-    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "account.add" ? "3" : method === "valorant.buy" ? { paid: args.cost, left: 100 } : method === "valorant.skins" ? sampleState.skins : method === "valorant.skin" ? sampleState.skin(args.id) : method === "valorant.match" ? sampleState.match(args.id) : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
+    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "ui.open" ? void (state.settings.open = { ...state.settings.open, [args.key]: args.on }) : method === "account.add" ? (args.service === "gog" && !state.stores.shops.some(s => s.id === "gog" && s.loggedIn) ? "" : "3") : method === "valorant.buy" ? { paid: args.cost, left: 100 } : method === "valorant.skins" ? sampleState.skins : method === "valorant.skin" ? sampleState.skin(args.id) : method === "valorant.match" ? sampleState.match(args.id) : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
     res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ ok }));
   }
   try {
@@ -64,6 +64,9 @@ async function shot(page, name) {
   check(!empty, `${name}: shows "${empty}"`);
   await page.screenshot({ path: `${OUT}${name}.png` });
 }
+/** Opens or closes a drop-down by its key: "game:valorant", "twitch:2", "lib:gog"… */
+const fold = (page, key) => page.locator(`[data-act=fold][data-arg^="${key}|"]`).first().click();
+const inside = (page, key) => page.locator(`[data-key="fold-${key}"] > .inside`);
 const go = (page, p) => page.click(`#nav [data-arg=${p}]`);
 
 const jobs = [
@@ -83,7 +86,7 @@ const jobs = [
     // the 1.x app froze ~15 s here: re-rendering every campaign must stay cheap even on a slow phone
     await page.click("[data-arg=campaigns]");
     const cdp = await page.context().newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-    const ms = await page.evaluate(() => { ui.filters.clear(); ui.shown = 1000; const t0 = performance.now(); render(); document.body.offsetHeight; const first = performance.now() - t0; const t1 = performance.now(); render(); return [first, performance.now() - t1].map(Math.round); });
+    const ms = await page.evaluate(() => { within("twitch", () => { ui.filters.clear(); ui.shown = 1000; }); const t0 = performance.now(); render(); document.body.offsetHeight; const first = performance.now() - t0; const t1 = performance.now(); render(); return [first, performance.now() - t1].map(Math.round); });
     console.log(`170 campaigns at once, CPU 6x slower: first render ${ms[0]} ms, update ${ms[1]} ms`);
     check(ms[0] < 1500, `rendering 170 campaigns took ${ms[0]} ms`);
   },
@@ -105,9 +108,9 @@ const jobs = [
   },
   async () => {
     const page = await open();
-    await go(page, "games"); await shot(page, "games"); await page.click("[data-act=openGame][data-arg=dst]"); await shot(page, "dst");
+    await go(page, "games"); await shot(page, "games"); await fold(page, "game:dst"); await shot(page, "dst");
     const own = await open({ change: s => { s.dst = { ...s.dst, official: false, timed: 0, lastDaily: 0, gifts: [] }; } });
-    await go(own, "games"); await own.click("[data-act=openGame][data-arg=dst]"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
+    await go(own, "games"); await fold(own, "game:dst"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
     await go(page, "settings"); await shot(page, "settings");
     await page.click("[data-act=selftest]"); await page.waitForSelector("#sheet .good"); await shot(page, "selftest"); await page.click("#sheet [data-act=sheet]");
     check((await page.innerText("#nav")).includes("Settings"), "English is the default");
@@ -119,7 +122,7 @@ const jobs = [
     const signedOut = s => { s.twitch = { ...s.twitch, loggedIn: false, running: false, channel: null, drops: [], queue: [], status: { code: "stopped", arg: "" } }; s.campaigns = []; s.channels = []; s.steam = { ...s.steam, loggedIn: false, online: false, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], since: 0, custom: "" } }; s.library = []; s.dst = { ...s.dst, running: false, timed: 0, gifts: [], status: { code: "stopped", arg: "" } }; s.history = { events: [], drops: 0, cards: 0, gifts: 0, seconds: 0, secondsByDay: {} }; s.settings.dst.enabled = s.settings.steam.cards = false; };
     const page = await open({ change: signedOut });
     await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await shot(page, "steam-login");
-    await go(page, "games"); await page.click("[data-act=openGame][data-arg=dst]"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
+    await go(page, "games"); await fold(page, "game:dst"); await page.click(".inside .inside [data-act=account]"); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
     await page.fill("[name=account]", "someone"); await page.evaluate(() => render()); check(await page.inputValue("[name=account]") === "someone", "typed text survives an engine update");
     const qr = await open({ change: s => { signedOut(s); s.steam.status = { code: "qr", arg: "" }; s.steam.qr = sampleState.qr; } });
     await go(qr, "steam"); await shot(qr, "steam-qr");
@@ -143,32 +146,32 @@ const jobs = [
     await page.locator("[data-change=autoClaim]").first().click();
     await called((m, a) => m === "settings.set" && a.stores?.epic?.autoClaim === false, "automatic claims can be switched off");
     await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "stores-library");
-    check(await page.locator(".libhead h2").allInnerTexts().then(String) === "Epic Games,GOG,Steam", "the library is grouped by store");
-    check((await page.innerText(".chips")).replace(/\s+/g, " ") === "All 230 Epic 214 GOG 4 Steam 12", "each store tells how many games it has: " + await page.innerText(".chips"));
-    await page.click("[data-act=library][data-arg=gog]"); await shot(page, "stores-library-gog");
+    check(await page.locator("#page .fold h2").allInnerTexts().then(String) === "conta_epic,conta_gog,Conta Teste" && await page.locator(".fold .inside").count() === 0, "the library has a drop-down per account");
+    check(/Epic Games · 214[^]*GOG · 4[^]*Steam · 12/.test(await page.innerText("#page")), "each account tells its store and how many games it has");
+    await fold(page, "lib:gog"); await shot(page, "stores-library-gog");
     check(String(await page.locator(".list .clip2").allInnerTexts()) === "Ábaco Místico,Beneath a Steel Sky,Circle Empires,The Witcher 3: Wild Hunt", "one store's games, A to Z");
-    await page.click("[data-act=library][data-arg='']");
+    await fold(page, "lib:epic"); await fold(page, "lib:steam");
     for (let i = 0; i < 12; i++) { await page.evaluate(() => { const p = document.getElementById("page"); p.scrollTop = p.scrollHeight; }); await page.waitForTimeout(40); }
     check(await page.locator(".list .row").count() === 230, "scrolling shows every game, got " + await page.locator(".list .row").count()); await shot(page, "stores-library-end");
-    const gap = await page.evaluate(() => document.querySelectorAll(".libhead")[2].getBoundingClientRect().top - document.getElementById("page").getBoundingClientRect().top); check(Math.abs(gap) < 1, `the store's name stays at the very top, got ${gap}`);
+    const gap = await page.evaluate(() => document.querySelector('[data-key="fold-lib:steam"] > .row').getBoundingClientRect().top - document.getElementById("page").getBoundingClientRect().top); check(gap >= -1, `the account's name stays in view while its games scroll, got ${gap}`);
     const big = await open({ change: s => { s.storeLibrary = Array.from({ length: 1500 }, (_, i) => ({ shop: "epic", id: "b" + i, title: "Game " + i, image: "", minutes: 0, added: 0 })); } });
     await go(big, "stores"); await big.click("[data-act=storesTab][data-arg=library]"); const slow = await big.context().newCDPSession(big); await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-    const cost = await big.evaluate(() => { ui.shown = 2000; render(); document.body.offsetHeight; const t0 = performance.now(); render(); return Math.round(performance.now() - t0); }); console.log(`1500 games on screen, CPU 6x slower: update ${cost} ms`); check(cost < 700, `updating 1500 games took ${cost} ms`);
-    await page.fill("[data-input=query]", "witcher"); check(String(await page.locator(".libhead h2").allInnerTexts()) === "GOG,Steam", "search looks in every store and hides the ones without it");
+    await fold(big, "lib:epic"); const cost = await big.evaluate(() => { within("lib-epic", () => { ui.shown = 2000; }); render(); document.body.offsetHeight; const t0 = performance.now(); render(); return Math.round(performance.now() - t0); }); console.log(`1500 games on screen, CPU 6x slower: update ${cost} ms`); check(cost < 700, `updating 1500 games took ${cost} ms`);
+    await page.fill("[data-input=query]", "witcher"); check(String(await page.locator("#page .fold h2").allInnerTexts()) === "conta_gog,Conta Teste" && await page.locator(".fold .inside").count() === 2, "search opens the accounts that have it and hides the others");
     const signedOut = s => { for (const shop of s.stores.shops) { Object.assign(shop, { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); shop.offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); } s.storeLibrary = []; };
     const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
-    await go(half, "stores"); check(await half.locator("[data-act=shopLogin]").count() === 1, "the other store can still be connected"); await half.evaluate(() => document.getElementById("page").scrollTop = 1e6); await shot(half, "stores-one");
+    await go(half, "stores"); await half.click("[data-act=chooseService]"); check(String(await half.locator("#sheet [data-act=addAccount]").evaluateAll(x => x.map(e => e.dataset.arg))) === "epic,gog", "one button, then the store"); await shot(half, "stores-add"); await half.click("#sheet [data-act=sheet]"); await half.evaluate(() => document.getElementById("page").scrollTop = 1e6); await shot(half, "stores-one");
     const out = await open({ native: true, change: signedOut });
-    const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=shopLogin]"); await shot(out, "stores-login");
+    const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=chooseService]"); await shot(out, "stores-login");
     await called(m => m === "stores.refresh", "opening the tab looks for free games", before);
-    await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); }); await out.locator("[data-act=shopLogin]").nth(1).click();
+    await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); }); await out.click("[data-act=chooseService]"); await out.click("#sheet [data-act=addAccount][data-arg=gog]"); await out.waitForFunction(() => stores.length);
     check(await out.evaluate(() => stores.join("|")) === "gog,", "sign in opens the store's own page");
   },
   async () => {
-    const page = await open({ change: s => { s.settings.language = "pt-BR"; } }), open1 = () => page.locator("[data-act=openGame][data-arg=valorant]");
+    const page = await open({ change: s => { s.settings.language = "pt-BR"; } }), open1 = () => page.locator('[data-act=fold][data-arg^="game:valorant|"]').first(), arrowOf = () => page.locator('[data-key="fold-game:valorant"] > .row .arrow svg');
     await go(page, "games");
-    const arrow = () => open1().locator("svg").last().innerHTML(), closed = await arrow();
-    check(closed.includes("M6 15l6-6 6 6"), "a closed game shows an arrow up"); check(await page.locator(".game .inside").count() === 0, "games start closed");
+    const arrow = () => arrowOf().innerHTML(), closed = await arrow();
+    check(closed.includes("M6 15l6-6 6 6"), "a closed game shows an arrow up"); check(await page.locator(".fold .inside").count() === 0, "games start closed");
     await open1().click(); check((await arrow()).includes("M6 9l6 6 6-6"), "an open game shows an arrow down");
     await called(m => m === "valorant.refresh", "opening the game reads what is old"); await shot(page, "valorant-shop");
     await page.evaluate(() => { document.getElementById("page").scrollTop = 430; }); await shot(page, "valorant-scrolled"); await page.evaluate(() => { document.getElementById("page").scrollTop = 0; });
@@ -181,48 +184,59 @@ const jobs = [
     await page.click("[data-act=valTab][data-arg=skins]"); await page.waitForSelector(".skins .skin"); await shot(page, "valorant-skins");
     await page.click("[data-act=valOnly][data-arg=wished]"); check(await page.locator(".skins .skin").count() === 3, "wished skins only, the new one too");
     await page.click("[data-act=valOnly][data-arg='']"); await page.click("[data-act=valWeapon][data-arg=Vandal]"); check(await page.locator(".skins .skin").count() === 2, "one weapon only");
-    await page.click("[data-act=valTab][data-arg=pass]"); await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 2100 }); await shot(page, "games-both");
-    check(await page.evaluate(() => { const [a, b] = document.querySelectorAll(".game.open"); return a.querySelector(".inside").getBoundingClientRect().bottom <= a.getBoundingClientRect().bottom && a.getBoundingClientRect().bottom < b.getBoundingClientRect().top && getComputedStyle(a).backgroundColor !== getComputedStyle(b).backgroundColor; }), "two open games are two boxes, each in its color");
-    await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 844 });
-    await open1().click(); check(await page.locator(".game .inside").count() === 0, "it closes again");
+    await page.click("[data-act=valTab][data-arg=pass]"); await fold(page, "game:dst"); await page.setViewportSize({ width: 390, height: 2100 }); await shot(page, "games-both");
+    check(await page.evaluate(() => { const [a, b] = document.querySelectorAll("#page > .fold.open"); return a.querySelector(".inside").getBoundingClientRect().bottom <= a.getBoundingClientRect().bottom && a.getBoundingClientRect().bottom < b.getBoundingClientRect().top && getComputedStyle(a).backgroundColor !== getComputedStyle(b).backgroundColor; }), "two open games are two boxes, each in its color");
+    await fold(page, "game:dst"); await page.setViewportSize({ width: 390, height: 844 });
+    await open1().click(); check(await page.locator(".fold .inside").count() === 0, "it closes again");
     await go(page, "twitch"); await page.click("[data-arg=campaigns]"); for (let i = 0; i < 2; i++) await page.locator("[data-act=openCampaign]").first().click();
-    await go(page, "games"); check(await page.locator(".game").count() === 2, "games still open after a Twitch campaign was opened and closed");
+    await go(page, "games"); check(await page.locator("#page > .fold").count() === 2, "games still open after a Twitch campaign was opened and closed");
     const out = await open({ native: true, change: s => { s.valorant = { ...s.valorant, loggedIn: false, shop: null, rank: null, matches: [], pass: null, owned: [], days: [] }; } });
     await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); App.open("valorant"); }); await out.waitForSelector("[data-act=valorantLogin]"); await shot(out, "valorant-login");
     await out.click(".inside [data-act=valorantLogin]"); check(await out.evaluate(() => stores.join()) === "valorant,", "sign in opens Riot's page");
   },
   async () => {
-    const page = await open({ change: s => { s.settings.language = "pt-BR"; sampleState.family(s); } }), acc = (service, id) => page.click(`#page .accounts [data-arg="${service}|${id}"]`);
-    await page.setViewportSize({ width: 390, height: 2300 }); await shot(page, "family-home");
-    check(await page.locator('[data-key="twitch"] .list > div').count() === 2, "home lists both Twitch accounts");
-    let from = calls.length;
-    await page.locator('[data-acc="twitch@2"] .switch input').first().click({ force: true }); await called((m, a) => m === "settings.set" && a.account === "2" && "enabled" in a.twitch, "a switch on the home screen is that account's own", from);
-    from = calls.length; await page.locator('[data-acc="twitch"] .switch input').first().click({ force: true }); await called((m, a) => m === "settings.set" && !a.account && a.twitch, "and the first account's needs no number", from);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await go(page, "twitch"); check(await page.locator("#page section.card").count() === 2, "Twitch opens on both accounts"); await shot(page, "family-twitch");
-    await acc("twitch", "2"); await page.click("[data-arg=campaigns]"); check(await page.locator("article").count() <= 2, "one account shows its own campaigns"); await shot(page, "family-twitch-one");
-    from = calls.length; await page.locator("[data-act=pauseCampaign]").first().click(); await called((m, a) => m === "twitch.pause" && a.account === "2", "its buttons act on it", from);
-    check(await page.evaluate(() => App.back()) && await page.locator("#page .accounts .chip.on").innerText() === "Todas", "back returns to all accounts");
-    await go(page, "steam"); await shot(page, "family-steam"); await acc("steam", "2"); await shot(page, "family-steam-one");
-    await go(page, "stores"); await page.setViewportSize({ width: 390, height: 1500 }); await shot(page, "family-stores");
-    from = calls.length; await page.click('[data-act=claim][data-arg^="epic|"]'); await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "family-library");
-    const all = await page.locator('[data-key="lib-epic"] .list > .row').count();
-    check(await page.locator('[data-key="lib-epic"] .owners').first().locator(".who").count() === 2, "a game of both accounts is one line with both owners");
-    await page.click('[data-act=owner][data-arg="epic@2"]'); check(await page.locator('[data-key="lib-epic"] .list > .row').count() === 2 && all > 2, "the library of one account");
-    await go(page, "games"); await page.click("[data-act=openGame][data-arg=valorant]"); await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 1500 }); await shot(page, "family-games");
-    await page.click('.mine[data-arg="valorant|2"]'); check(await page.locator(".vcard").innerText().then(x => x.includes("Mana")), "one VALORANT account"); await shot(page, "family-valorant-one");
-    from = calls.length; await page.locator("[data-act=wantBuy]").first().click(); check(await page.locator("#sheet [data-act=buy]").isDisabled(), "not enough balance: no button to press");
-    await page.click("#sheet [data-act=sheet]"); await acc("valorant", ""); await page.locator("[data-act=wantBuy]").first().click(); await page.waitForSelector("#sheet [data-act=buy]"); await shot(page, "buy");
+    const page = await open({ change: s => { s.settings.language = "pt-BR"; sampleState.family(s); } }); let from;
+    const tall = h => page.setViewportSize({ width: 390, height: h }), since = () => { from = calls.length; };
+    await tall(2500); await shot(page, "family-home");
+    check(await inside(page, "home:twitch").locator(".list > div").count() === 2, "home: a platform opens to its accounts");
+    since(); await page.locator('#page [data-acc="twitch@2"] .switch input').click({ force: true }); await called((m, a) => m === "settings.set" && a.account === "2" && "enabled" in a.twitch, "a switch on the home screen is that account's own", from);
+    since(); await page.locator('#page [data-acc="twitch"] .switch input').click({ force: true }); await called((m, a) => m === "settings.set" && !a.account && a.twitch, "and the first account's needs no number", from);
+    check((await inside(page, "home:valorant").innerText()).match(/Coelho Noturno[^]*Mana/), "home: each VALORANT account on its own");
+    since(); for (const id of ["twitch", "steam", "dst", "valorant", "epic", "gog"]) await fold(page, "home:" + id); await called((m, a) => m === "ui.open" && a.key === "home:gog" && a.on === false, "what is closed stays closed next time", from);
+    check(await page.locator(".services .inside").count() === 0, "home: everything closes"); await tall(844); await shot(page, "family-home-closed");
+
+    await go(page, "twitch"); check(await page.locator("#page > .fold").count() === 2 && await page.locator("#page > .fold.open").count() === 0, "Twitch: a closed drop-down per account"); await shot(page, "family-twitch");
+    await fold(page, "twitch:"); await fold(page, "twitch:2"); const second = inside(page, "twitch:2"), first = inside(page, "twitch:");
+    await second.locator("[data-act=twitchTab][data-arg=campaigns]").click(); check(await first.locator("[data-act=twitchTab].on").getAttribute("data-arg") === "now", "each open account is on its own tab"); await tall(1700); await shot(page, "family-twitch-open");
+    check(await second.locator("article").count() <= 2, "with its own campaigns"); since(); await second.locator("[data-act=pauseCampaign]").first().click(); await called((m, a) => m === "twitch.pause" && a.account === "2", "and its buttons act on it", from);
+    await second.locator("input[type=search]").fill("zzz"); check(await second.locator("article").count() === 0, "a search is only of its own account");
+
+    await go(page, "steam"); await fold(page, "steam:2"); await shot(page, "family-steam");
+    const steam = inside(page, "steam:2"); await steam.locator("[data-arg=achievements]").click(); await steam.locator("[data-act=achievements]").first().click(); await steam.locator("[data-act=pick]").first().waitFor(); check(await page.evaluate(() => App.back()) && await steam.locator("[data-act=achievements]").count() > 0, "back leaves the achievements, not the page");
+
+    await go(page, "stores"); await tall(1500); await shot(page, "family-stores"); check((await page.locator("#page").innerText()).includes("mana@example.com"), "stores: accounts show their e-mail"); check(await page.locator("#page [data-act=chooseService]").count() === 1 && await page.locator("#page [data-act=addAccount]").count() === 0, "stores: one button to add an account");
+    await page.click("[data-act=storesTab][data-arg=library]"); await fold(page, "lib:epic@2"); check(await inside(page, "lib:epic@2").locator(".list > .row").count() === 2, "library: each account has its own games"); await shot(page, "family-library");
+
+    await go(page, "games"); await fold(page, "game:valorant"); await fold(page, "game:dst"); check(await inside(page, "game:valorant").locator("> .fold").count() === 2 && await inside(page, "game:dst").locator("> .fold").count() === 2, "games: a drop-down per account inside each game"); await tall(1000); await shot(page, "family-games");
+    await fold(page, "valorant:"); await fold(page, "valorant:2"); await fold(page, "dst:"); await tall(3600); await shot(page, "family-games-open"); const mana = inside(page, "valorant:2"), coelho = inside(page, "valorant:");
+    await mana.locator("[data-act=valTab][data-arg=career]").click(); check(await coelho.locator("[data-act=valTab].on").getAttribute("data-arg") === "shop", "each VALORANT account is on its own tab"); await mana.locator("[data-act=valTab][data-arg=shop]").click();
+    since(); await mana.locator("[data-act=wantBuy]").first().click(); check(await page.locator("#sheet [data-act=buy]").isDisabled() && (await page.locator("#sheet").innerText()).includes("Mana#SIS"), "not enough balance: no button to press");
+    await page.click("#sheet [data-act=sheet]"); await tall(844); await coelho.locator("[data-act=wantBuy]").first().click(); await page.waitForSelector("#sheet [data-act=buy]"); await shot(page, "buy");
     check(!calls.slice(from).some(([m]) => m === "valorant.buy"), "nothing is bought before the last button");
     await page.locator("[data-act=buy]").click(); await called((m, a) => m === "valorant.buy" && a.cost > 0 && a.item && a.currency && !a.account, "buys on the account shown, at the price shown", from);
-    await go(page, "settings"); await page.setViewportSize({ width: 390, height: 1900 }); await shot(page, "family-settings");
+
+    await go(page, "settings"); await tall(1900); await fold(page, "set:2"); await shot(page, "family-settings");
+    since(); await inside(page, "set:2").locator("[data-act=mode][data-arg=ENDING_SOONEST]").click(); await called((m, a) => m === "settings.set" && a.account === "2" && a.twitch.priorityMode, "settings: each Twitch account its own", from);
     await page.click('[data-act=editAccount][data-arg="twitch@2"]'); await shot(page, "family-account"); await page.fill("#sheet input", "Mana"); await page.click("#sheet .btn.primary"); await called((m, a) => m === "account.name" && a.account === "2" && a.name === "Mana", "nicknames");
-    await page.click("[data-act=sheet][data-arg=add]"); await shot(page, "family-add"); await page.click('#sheet [data-act=addAccount][data-arg=steam]'); await page.waitForSelector("form[data-submit=password]"); check(await page.locator("#page h1").innerText() === "Adicionar conta", "a new Steam account signs in on its own form"); await shot(page, "family-steam-add");
-    from = calls.length; await page.fill("[name=account]", "a"); await page.fill("[name=password]", "b"); await page.click("form[data-submit=password] button"); await called((m, a) => m === "steam.password" && a.account === "3", "the password goes to the new account's place", from);
+    await page.click("[data-act=chooseService]"); await shot(page, "family-add"); await page.click("#sheet [data-act=addAccount][data-arg=steam]"); await page.waitForSelector("form[data-submit=password]"); check(await page.locator("#page h1").innerText() === "Adicionar conta", "a new Steam account signs in on its own form"); await shot(page, "family-steam-add");
+    since(); await page.fill("[name=account]", "a"); await page.fill("[name=password]", "b"); await page.click("form[data-submit=password] button"); await called((m, a) => m === "steam.password" && a.account === "3" && a.user === "a", "the password goes to the new account's place", from);
     page.on("dialog", d => d.accept()); await go(page, "settings"); await page.click('[data-act=editAccount][data-arg="epic@2"]'); await page.click("#sheet [data-act=removeAccount]"); await called((m, a) => m === "account.remove" && a.service === "epic" && a.account === "2", "signs one account out");
+
     const phone = await open({ native: true, change: sampleState.family }); await phone.evaluate(() => { window.went = []; window.Native.openStore = (...a) => went.push(a.join()); window.Native.twitchLogin = (...a) => went.push(a[1]); App.open("valorant@2"); });
-    await phone.waitForSelector(".vcard"); check(await phone.locator(".vcard").innerText().then(x => x.includes("Mana")), "a notification opens its own account");
-    await go(phone, "stores"); await phone.click('[data-act=addAccount][data-arg=gog], [data-act=addAccount][data-arg=epic]'); await phone.waitForFunction(() => went.length); check(/^(epic|gog)@3,$/.test(await phone.evaluate(() => went[0])), "a new store account signs in apart: " + await phone.evaluate(() => went[0]));
+    await phone.waitForSelector(".vcard"); check(await inside(phone, "valorant:2").count() === 1 && await inside(phone, "valorant:").count() === 0, "a notification opens its own account");
+    await go(phone, "stores"); await phone.click("[data-act=chooseService]"); await phone.click("#sheet [data-act=addAccount][data-arg=gog]"); await phone.waitForFunction(() => went.length); check(await phone.evaluate(() => went[0]) === "gog@3,", "a new store account signs in apart: " + await phone.evaluate(() => went[0]));
+    const old = await open({ native: true, change: s => { sampleState.family(s); s["twitch@2"] = { ...s["twitch@2"], loggedIn: false, running: false, drops: [], channel: null, status: { code: "login", arg: "" } }; } }); await old.evaluate(() => { window.went = []; window.Native.twitchLogin = (...a) => went.push(a[1]); });
+    await go(old, "twitch"); await fold(old, "twitch:2"); await shot(old, "family-expired"); await inside(old, "twitch:2").locator("[data-act=twitchLogin]").click(); await old.waitForFunction(() => went.length); check(await old.evaluate(() => went[0]) === "2", "an account whose session ended signs in again in its own place");
   },
   async () => {
     const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });
@@ -238,7 +252,7 @@ const jobs = [
   },
   async () => {
     const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");
-    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "games"); await small.click("[data-act=openGame][data-arg=valorant]"); await shot(small, "small-valorant"); await small.click("[data-act=openGame][data-arg=valorant]"); await small.click("[data-act=openGame][data-arg=dst]"); await shot(small, "small-dst");
+    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "games"); await fold(small, "game:valorant"); await shot(small, "small-valorant"); await fold(small, "game:valorant"); await fold(small, "game:dst"); await shot(small, "small-dst");
   },
 ];
 await Promise.all(jobs.map(j => j().catch(e => failures.push(e.message.split("\n").slice(0, 3).join(" ")))));

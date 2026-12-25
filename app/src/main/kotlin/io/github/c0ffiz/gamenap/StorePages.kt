@@ -254,17 +254,29 @@ class StoreActivity : Activity() {
         window.post { window.destroy() } // not while it is still calling us
     }
 
+    private var done = false
+    /** An address for the log: no query, it may hold codes. */
+    private fun place(url: String) = url.substringAfter("//").substringBefore('?').substringBefore('#').take(80)
+
     private fun say(text: Int) { hint.text = app.localized.getString(text) }
 
     private suspend fun signIn(shop: String) {
         val page = WebPage(web)
         page.open(app.miner.signInPage(shop))
+        var away = 0
+        var helped = 0
         while (true) {
             val passed = withTimeoutOrNull(700) { visited.receive() }
             val url = passed ?: web.url.orEmpty()
             val text = if (passed != null) "" else page.run("document.body && document.body.innerText.length < 4000 ? document.body.innerText : ''")
             try {
-                if (!app.miner.signIn(shop, url, text)) continue
+                if (!app.miner.signIn(shop, url, text)) {
+                    val next = app.miner.strayed(shop, url)
+                    away = if (next != null && passed == null) away + 1 else if (next == null) 0 else away
+                    if (away >= 4 && helped++ < 3) { away = 0; app.miner.log.info(shop, "sign-in: ended on ${place(url)}, going on"); page.open(next!!) }
+                    continue
+                }
+                done = true
                 Profiles.cookies(shop).flush()
                 return finish()
             } catch (e: CancellationException) {
@@ -313,6 +325,7 @@ class StoreActivity : Activity() {
     }
 
     override fun onDestroy() {
+        if (intent.getStringExtra(OFFER) == null && !done) app.miner.log.info(shop, "sign-in: closed on ${place(web.url.orEmpty())}")
         work?.cancel()
         closePopup()
         web.destroy()

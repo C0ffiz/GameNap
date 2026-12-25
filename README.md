@@ -29,7 +29,7 @@ Formerly TwitchDropsMiner for Android.
 
 **Epic Games Store and GOG**: claims the free games for you and shows your library. The app opens the game's page out of sight, presses the buttons and confirms the order only when the store itself says it is free. If the store asks for a captcha, new terms or your age, you get a notification and finish on its own page. Needs no permanent service: it wakes up a few times a day.
 
-**Many accounts**: add as many as you want of each service. They all work at the same time, side by side on one screen, each with its own switch, settings and nickname. The library shows who owns each game.
+**Many accounts**: add as many as you want of each service. They all work at the same time. Every platform, game and library has a drop-down per account, with its own switch, settings and nickname.
 
 **Updates itself**: when a new version is published here, the app shows what changed, downloads it and opens Android's installer.
 

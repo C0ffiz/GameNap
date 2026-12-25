@@ -12,19 +12,27 @@ const seat = (base, id) => id ? `${base}@${id}` : base, baseOf = key => key.spli
 const S = window.S = {};
 for (const topic of Object.keys(ALL)) if (topic !== "settings") Object.defineProperty(S, topic, { set: v => { ALL[seat(topic, scope[OWNER[topic]])] = v; }, get: () => ALL[seat(topic, scope[OWNER[topic]])] || (topic === "campaigns" || topic === "channels" || topic === "library" ? [] : null) });
 Object.defineProperty(S, "settings", { get: () => ALL.settings && Object.keys(scope).reduce((all, service) => scope[service] ? { ...all, ...(ALL.settings.own || {})[seat(service, scope[service])] } : all, ALL.settings) });
-/** Draws, or starts an action, as one account. */
+/** The account being drawn or acted on; empty outside of any. */
+let here = "";
+/** Draws, or starts an action, as one account: `S`, calls to the engine and what its part of the page remembers are its own. */
 function within(key, block) {
-  const service = baseOf(key), before = scope[service];
-  if (before === undefined) return block();
-  scope[service] = idOf(key);
-  try { return block(); } finally { scope[service] = before; }
+  const service = baseOf(key), known = service in scope, before = scope[service], was = here;
+  if (known) scope[service] = idOf(key);
+  here = key;
+  try { return block(); } finally { if (known) scope[service] = before; here = was; }
 }
+/** To go on as the same account after waiting for an answer. */
+const keep = () => { const key = here; return block => key ? within(key, block) : block(); };
 const plainCall = engine.call;
 engine.call = (method, args = {}) => {
   const id = scope[OWNER[method === "settings.set" ? Object.keys(args)[0] : method.split(".")[0]]];
   return plainCall(method, id && args.account === undefined ? { ...args, account: id } : args);
 };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", library: "", games: {}, val: "shop", valWeapon: "", valOnly: "", match: null, acc: {}, adding: null, buy: null };
+const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null };
+/** What each account's part of a page remembers: several can be open at once, each on its own tab. */
+const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", match: null, bundle: null, valDays: 8, valMatches: 15, sleep: 0 });
+const own = {}, box = () => own[here] || (own[here] = OWN());
+for (const field of Object.keys(OWN())) Object.defineProperty(ui, field, { get: () => box()[field], set: v => { box()[field] = v; } });
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
@@ -36,7 +44,7 @@ const color = page => COLORS[baseOf(page)] ? raw(`style="--c:var(--${COLORS[base
 /** A service's icon in its square: the drawing in its colour, or a store's logo on grey. */
 const storeBadge = id => html`<span class="shop">${logo(id)}</span>`;
 const gameBadge = id => id === "dst" ? html`<span class="shop"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/322330/5176d189ff929acc8d29a2e5f0466e18798db436.ico" alt=""></span>` : html`<span class="shop" ${color(id)}><span style="color:var(--c);display:grid">${logo(id)}</span></span>`;
-const badge = id => GAMES[id] && id !== "dst" ? gameBadge(id) : SHOPS[baseOf(id)] ? storeBadge(baseOf(id)) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
+const badge = id => GAMES[id] ? gameBadge(id) : SHOPS[baseOf(id)] ? storeBadge(baseOf(id)) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
 
 // ---------------------------------------------------------------- pieces
 
@@ -63,36 +71,31 @@ function accounts(service) {
     return d && (d.loggedIn || known) && { key: seat(service, id), id, out: !d.loggedIn, name: nick(id) || known || SERVICES[service], face: service === "steam" ? d.user.avatar : service === "valorant" ? d.face : "" };
   }).filter(Boolean);
 }
-/** What a page shows: "all", or one account's id. One account needs no choice. */
-function chosen(service) {
-  const list = accounts(service);
-  if (ui.adding && ui.adding.service === service) return ui.adding.id;
-  return list.length > 1 ? list.some(a => a.id === ui.acc[service]) ? ui.acc[service] : "all" : list.length ? list[0].id : "";
-}
-/** From here on `S` and the buttons are about the chosen accounts. */
-function focus() {
-  const pick = service => { const id = chosen(service); return id === "all" ? accounts(service)[0].id : id; };
-  scope.twitch = pick("twitch"); scope.steam = pick(ui.page === "games" ? "dst" : "steam"); scope.valorant = pick("valorant");
-}
 const hue = name => [...String(name)].reduce((h, c) => (h * 31 + c.codePointAt(0)) % 997, 7) % 6;
 /** An account at a glance: its picture, or its initial in a colour of its own. */
 const face = (a, cls = "") => a.face ? html`<img class="who ${cls}" src="${a.face}" alt="">` : html`<span class="who w${hue(a.name)} ${cls}" aria-hidden="true">${([...String(a.name || "?")][0]).toUpperCase()}</span>`;
 const addAccount = service => html`<button class="icon-btn" data-act="addAccount" data-arg="${service}" aria-label="${t("add_account")}: ${SERVICES[service]}">${icon("userplus")}</button>`;
-/** Every account side by side; choosing one only changes what is shown, all of them keep working. */
-function accountBar(service, all = true) {
-  const list = accounts(service), now = chosen(service);
-  if (list.length < 2) return "";
-  return html`<div class="chips line accounts" role="group" aria-label="${t("accounts")}">${all && html`<button class="chip ${now === "all" ? "on" : ""}" aria-pressed="${now === "all"}" data-act="account" data-arg="${service}|all">${t("all_accounts")}</button>`}
-    ${list.map(a => html`<button class="chip ${now === a.id || !all && now === "all" && a.id === scope[service] ? "on" : ""}" aria-pressed="${now === a.id}" data-act="account" data-arg="${service}|${a.id}">${face(a, "tiny")}<span class="clip">${a.name}</span></button>`)}
-    ${service !== "dst" && all && html`<button class="chip" data-act="addAccount" data-arg="${service}" aria-label="${t("add_account")}">${icon("plus", "sm")}</button>`}</div>`;
+const addButton = (act, arg = "") => html`<button class="btn wide" data-act="${act}" data-arg="${arg}">${icon("userplus", "sm")}${t("add_account")}</button>`;
+const signAgain = service => html`<button class="btn slim" data-act="signIn" data-arg="${seat(service, scope[service] || "")}">${t("sign_in")}</button>`;
+
+/** What the user opened stays open, also after closing the app; `first` is how it starts. */
+const isOpen = (key, first) => { const saved = (ALL.settings.open || {})[key]; return saved === undefined ? !!first : saved; };
+function setOpen(key, on) {
+  ALL.settings = { ...ALL.settings, open: { ...ALL.settings.open, [key]: on } };
+  plainCall("ui.open", { key, on }).catch(() => {});
 }
-/** One account in an "all" view: who, what it is doing, its own switch. */
-function accountCard(a, line, control, now, service = baseOf(a.key)) {
-  if (a.out) { line = t("shop_signed_out"); control = signAgain(service); now = ""; }
-  return html`<section class="card stack ${now ? "now" : ""}" ${color(service)} data-acc="${a.key}" data-key="acc-${service}${a.id}"><div class="row"><button class="row grow" data-act="account" data-arg="${service}|${a.id}">${face(a)}<span class="grow"><h2 class="clip">${a.name}</h2><span class="muted small clip2">${line}</span></span></button>${control}</div>${now}</section>`;
+/** A drop-down: a line that opens to everything about it. The arrow points up when closed and down when open. */
+function fold(key, { badge, title, line, control = "", body, first = false, attrs = "" }) {
+  const on = isOpen(key, first), arg = `${key}|${on ? "" : 1}`;
+  return html`<section class="fold ${on ? "open" : ""}" ${attrs} data-key="fold-${key}"><div class="row"><button class="row grow" data-act="fold" data-arg="${arg}" aria-expanded="${on}">${badge}<span class="grow"><h2 class="clip">${title}</h2><span class="muted small clip">${line}</span></span></button>${control}<button class="arrow" data-act="fold" data-arg="${arg}" tabindex="-1" aria-hidden="true">${icon(on ? "down" : "up")}</button></div>
+    ${on && html`<div class="inside stack">${body()}</div>`}</section>`;
 }
-const signAgain = service => html`<button class="btn slim" data-act="${{ twitch: "twitchLogin", valorant: "valorantLogin" }[service] || "account"}" data-arg="${service === "dst" ? "steam" : service}|${scope[OWNER[service]]}">${t("sign_in")}</button>`;
-const everyAccount = (service, card) => accounts(service).map(a => within(a.key, () => card(a)));
+/** Everything of one account in a drop-down of its own. The only account of a service starts open. */
+function accountFold(a, area, { line, control = () => "", body, again }) {
+  return within(a.key, () => fold(`${area}:${a.id}`, {
+    badge: face(a), title: a.name, line: a.out ? t("shop_signed_out") : line(), control: a.out ? "" : control(), first: accounts(baseOf(a.key)).length < 2, attrs: raw(`data-acc="${a.key}"`), body: a.out ? again : body,
+  }));
+}
 
 // ---------------------------------------------------------------- home
 
@@ -117,13 +120,18 @@ function steamDoing() {
   return p.kind !== "none" && html`<div class="row">${app && img(app.image, "cover")}<div class="grow"><b class="clip">${app ? app.name : p.custom}</b><div class="muted small clip num">${p.kind === "cards" ? t("cards_left", S.steam.cards.total) : t("games_running", p.apps.length + (p.custom ? 1 : 0))}</div></div></div>`;
 }
 const dstDoing = () => S.dst.running && html`${bar(S.dst.timed / S.dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${S.dst.timed}/${S.dst.limit}</span><span>${t("resets")} ${until(S.dst.resetAt)}</span></div>`;
-/** A service on the home screen: one account as always, more as a list with a switch each. */
-function homeService(id, name, line, control, now, signIn, page = id) {
+/** One account inside a service on the home screen: who, what it does, its switch; the name leads to its page. */
+const homeRow = (id, a, line, control, now) => within(a.key, () => html`<div class="stack" data-acc="${a.key}" data-key="h${id}${a.id}"><div class="row"><button class="row grow" data-act="account" data-arg="${id}|${a.id}">${face(a)}<span class="grow"><b class="clip">${a.name}</b><span class="muted small clip">${a.out ? t("shop_signed_out") : line()}</span></span></button>${a.out ? signAgain(baseOf(a.key)) : control()}</div>${!a.out && now()}</div>`);
+/** A platform or game on the home screen: closed, a summary; open, every account with its own switch. */
+function homeService(id, name, line, control, now, on, signIn) {
   const list = accounts(id);
-  const on = list.length > 0 && !list[0].out;
-  if (list.length < 2) return serviceCard(id, name, on || id === "dst" ? line() : t("s_signed_out"), on || id === "dst" ? control() : signIn, on && now(), page);
-  return html`<section class="card stack ${list.some(a => !a.out && within(a.key, now)) ? "now" : ""}" ${color(id)} data-key="${id}"><button class="row" data-act="go" data-arg="${page}">${badge(id)}<span class="grow"><h2>${name}</h2><span class="muted small">${t("n_accounts", list.length)}</span></span></button>
-    <div class="list">${everyAccount(id, a => html`<div class="stack" data-acc="${a.key}" data-key="h${id}${a.id}"><div class="row"><button class="row grow" data-act="account" data-arg="${id}|${a.id}">${face(a)}<span class="grow"><b class="clip">${a.name}</b><span class="muted small clip">${a.out ? t("shop_signed_out") : line()}</span></span></button>${a.out ? signAgain(id) : control()}</div>${!a.out && now()}</div>`)}</div></section>`;
+  if (!list.length) return serviceCard(id, name, t("s_signed_out"), signIn, "");
+  const busy = list.filter(a => !a.out && within(a.key, on)).length, one = list.length === 1 && !list[0].out;
+  return fold(`home:${id}`, {
+    badge: badge(id), title: name, first: true, attrs: html`${color(id)} ${raw(busy ? 'data-on=""' : "")}`,
+    line: one ? within(list[0].key, line) : html`${t("n_accounts", list.length)}${busy > 0 && (id === "valorant" ? ` · ${within(list.find(a => !a.out && within(a.key, on)).key, valorantLine)}` : ` · ${t(busy === 1 ? "one_on" : "n_on", busy)}`)}`,
+    body: () => html`<div class="list">${list.map(a => homeRow(id, a, line, control, now))}</div>`,
+  });
 }
 function homePage() {
   const h = S.history;
@@ -132,12 +140,12 @@ function homePage() {
   return html`${pageHead("GameNap")}${networkNote()}
     ${!busy && html`<div class="muted">${t("nothing_hint")}</div>`}
     <div class="services stack">
-      ${homeService("twitch", "Twitch", twitchLine, twitchSwitch, twitchDoing, signIn("twitchLogin"))}
-      ${homeService("steam", "Steam", steamLine, steamSwitch, steamDoing, signIn("go", "steam"))}
-      ${homeService("dst", "Don't Starve Together", dstLine, dstSwitch, dstDoing)}
-      ${accounts("valorant").length > 0 && homeService("valorant", "VALORANT", valorantLine, () => "", valorantHome)}
+      ${homeService("twitch", "Twitch", twitchLine, twitchSwitch, twitchDoing, () => S.twitch.running, signIn("signIn", "twitch"))}
+      ${homeService("steam", "Steam", steamLine, steamSwitch, steamDoing, () => S.steam.playing.kind !== "none", signIn("go", "steam"))}
+      ${homeService("dst", "Don't Starve Together", dstLine, dstSwitch, dstDoing, () => S.dst.running, signIn("go", "steam"))}
+      ${homeService("valorant", "VALORANT", valorantLine, () => "", valorantHome, () => wishedNow().length > 0, signIn("signIn", "valorant"))}
       ${Object.keys(SHOPS).some(id => accounts(id).length) ? Object.keys(SHOPS).map(shopHome)
-    : serviceCard("stores", t("free_games_title"), t("shop_pitch"), signIn("go", "stores"))}
+    : serviceCard("stores", t("free_games_title"), t("shop_pitch"), signIn("go", "stores"), "")}
     </div>
     <section class="card stats num">
       ${[[h.drops, "drops"], [h.cards, "cards"], [fmt.hours(h.seconds / 3600), "hours"], [h.gifts, "gifts"], [h.games, "free_games"], [h.achievements, "achievements"]].map(([n, k]) => html`<div><b>${n}</b><span class="muted small">${t(k)}</span></div>`)}
@@ -151,25 +159,25 @@ function valorantHome() {
   return shop && shop.daily.length > 0 && html`<div class="today">${shop.daily.map(x => html`<span class="${x.wished ? "wished" : ""}" ${tierStyle(x.tier)}><img src="${x.image}" alt="${x.name}">${x.wished && icon("heart", "sm")}</span>`)}</div>`;
 }
 function shopHome(id) {
-  const shops = accounts(id).map(a => ALL.stores.shops.find(s => s.id === a.key));
-  if (!shops.length) return "";
-  const line = shop => shop.offers.some(o => o.state === "claiming") ? t("o_claiming") : shopLine(shop), control = shop => toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${shop.name || SHOPS[id]}`, shop.id);
-  const waiting = shop => { const o = shop.offers.find(needsYou); return o && html`<div class="row">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${t("ends", fmt.date(o.end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${shop.id}|${o.id}">${t("claim")}</button></div>`; };
-  if (shops.length === 1) return serviceCard(id, SHOPS[id], line(shops[0]), control(shops[0]), waiting(shops[0]), "stores");
-  return html`<section class="card stack ${shops.some(waiting) ? "now" : ""}" ${color(id)} data-key="${id}"><button class="row" data-act="go" data-arg="stores">${badge(id)}<span class="grow"><h2>${SHOPS[id]}</h2><span class="muted small">${t("n_accounts", shops.length)}</span></span></button>
-    <div class="list">${shops.map(shop => html`<div class="stack" data-key="h${shop.id}"><div class="row">${face({ name: shop.name })}<span class="grow"><b class="clip">${shop.name}</b><span class="muted small clip">${line(shop)}</span></span>${control(shop)}</div>${waiting(shop)}</div>`)}</div></section>`;
+  const list = accounts(id), of = a => ALL.stores.shops.find(s => s.id === a.key);
+  if (!list.length) return "";
+  const line = shop => shop.offers.some(o => o.state === "claiming") ? t("o_claiming") : shopLine(shop), waiting = shop => shop.offers.find(needsYou), left = list.filter(a => waiting(of(a))).length;
+  return fold(`home:${id}`, {
+    badge: badge(id), title: SHOPS[id], first: true, attrs: html`${color(id)} ${raw(left ? 'data-on=""' : "")}`, line: list.length === 1 ? line(of(list[0])) : html`${t("n_accounts", list.length)}${left > 0 && ` · ${t("n_waiting", left)}`}`,
+    body: () => html`<div class="list">${list.map(a => { const shop = of(a), o = waiting(shop); return html`<div class="stack" data-key="h${a.key}"><div class="row">${face(a)}<span class="grow"><b class="clip">${a.name}</b><span class="muted small clip">${a.out ? t("shop_signed_out") : line(shop)}</span></span>${a.out ? html`<button class="btn slim" data-act="signIn" data-arg="${a.key}">${t("sign_in")}</button>` : toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${a.name}`, a.key)}</div>
+      ${o && html`<div class="row">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${t("ends", fmt.date(o.end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${a.key}|${o.id}">${t("claim")}</button></div>`}</div>`; })}</div>`,
+  });
 }
 const networkNote = () => S.app.blockedByNetwork && html`<div class="card note">${icon("alert", "sm")}<div>${t("network_blocked")}</div></div>`;
 
 // ---------------------------------------------------------------- twitch
 
+const twitchLogin = () => html`<section class="card empty now">${raw(`<span class="svc">${icon("twitch")}</span>`)}<div>${t("twitch_pitch")}</div><button class="btn primary wide" data-act="twitchLogin">${t("login_twitch")}</button></section>`;
 function twitchPage() {
-  if (chosen("twitch") !== "all" && !S.twitch.loggedIn) return html`${pageHead("Twitch")}${accountBar("twitch")}<section class="card empty now">${raw(`<span class="svc">${icon("twitch")}</span>`)}<div>${t("twitch_pitch")}</div><button class="btn primary wide" data-act="twitchLogin">${t("login_twitch")}</button></section>`;
-  const one = accounts("twitch").length === 1;
-  if (chosen("twitch") === "all") return html`${pageHead("Twitch")}${networkNote()}${accountBar("twitch")}${everyAccount("twitch", a => accountCard(a, twitchLine(), twitchSwitch(), twitchDoing()))}`;
-  const view = { now: twitchNow, campaigns: twitchCampaigns, channels: twitchChannels }[ui.twitch]();
-  return html`${pageHead("Twitch", html`${one && addAccount("twitch")}${twitchSwitch()}`)}${networkNote()}${accountBar("twitch")}
-    ${seg("twitchTab", ui.twitch, [["now", t("tab_now")], ["campaigns", t("tab_campaigns")], ["channels", t("tab_channels")]])}${view}`;
+  const list = accounts("twitch");
+  if (!list.length) return html`${pageHead("Twitch")}${twitchLogin()}`;
+  return html`${pageHead("Twitch", addAccount("twitch"))}${networkNote()}${list.map(a => accountFold(a, "twitch", { line: twitchLine, control: twitchSwitch, again: twitchLogin, body: () => html`
+    ${seg("twitchTab", ui.twitch, [["now", t("tab_now")], ["campaigns", t("tab_campaigns")], ["channels", t("tab_channels")]])}${{ now: twitchNow, campaigns: twitchCampaigns, channels: twitchChannels }[ui.twitch]()}` }))}`;
 }
 function twitchNow() {
   const tw = S.twitch, c = tw.channel;
@@ -221,14 +229,11 @@ function twitchChannels() {
 // ---------------------------------------------------------------- steam
 
 function steamPage() {
-  const st = S.steam, adding = ui.adding && ui.adding.service === "steam";
-  if (!st.loggedIn && chosen("steam") !== "all") return html`${pageHead(adding ? t("add_account") : "Steam", adding && html`<button class="icon-btn" data-act="stopAdding" aria-label="${t("cancel")}">${icon("close")}</button>`)}${!adding && accountBar("steam")}${steamLogin()}`;
-  if (ui.ach) return achievementsPage();
-  if (chosen("steam") === "all") return html`${pageHead("Steam")}${networkNote()}${accountBar("steam")}${everyAccount("steam", a => accountCard(a, steamLine(), steamSwitch(), steamDoing()))}`;
-  const view = { cards: steamCards, hours: steamHours, achievements: steamAchievements }[ui.steam]();
-  return html`<header class="row head">${img(st.user.avatar, "face")}<div class="grow"><h1 class="clip" style="font-size:20px">${accounts("steam").find(a => a.id === scope.steam).name}</h1><div class="small ${st.online ? "good" : "muted"}">${status("s_", st.status)}</div></div>${accounts("steam").length === 1 && addAccount("steam")}</header>
-    ${networkNote()}${accountBar("steam")}${steamPlaying()}
-    ${seg("steamTab", ui.steam, [["cards", t("tab_cards")], ["hours", t("tab_hours")], ["achievements", t("tab_achievements")]])}${view}`;
+  const list = accounts("steam"), adding = ui.adding && ui.adding.service === "steam" ? seat("steam", ui.adding.id) : "";
+  if (adding) return html`${pageHead(t("add_account"), html`<button class="icon-btn" data-act="stopAdding" aria-label="${t("cancel")}">${icon("close")}</button>`)}<div class="stack" data-acc="${adding}">${within(adding, steamLogin)}</div>`;
+  if (!list.length) return html`${pageHead("Steam")}${steamLogin()}`;
+  return html`${pageHead("Steam", addAccount("steam"))}${networkNote()}${list.map(a => accountFold(a, "steam", { line: steamLine, control: steamSwitch, again: steamLogin, body: () => ui.ach ? achievementsPage() : html`${steamPlaying()}
+    ${seg("steamTab", ui.steam, [["cards", t("tab_cards")], ["hours", t("tab_hours")], ["achievements", t("tab_achievements")]])}${{ cards: steamCards, hours: steamHours, achievements: steamAchievements }[ui.steam]()}` }))}`;
 }
 function steamPlaying() {
   const st = S.steam, p = st.playing;
@@ -324,23 +329,17 @@ function shopLine(shop) {
   return !now.length ? t("nothing_free") : open ? t(open === 1 ? "free_1" : "free_n", open) : t("all_claimed");
 }
 function storesPage() {
-  const shops = S.stores.shops, mine = shops.filter(s => s.loggedIn), owner = mine.length > 0 || accounts("steam").length > 0, library = ui.stores === "library" && owner;
-  const logins = shops.filter(s => !s.loggedIn).map(shopLogin);
+  const shops = ALL.stores.shops, mine = Object.keys(SHOPS).flatMap(accounts), owner = mine.length > 0 || accounts("steam").length > 0, library = ui.stores === "library" && owner;
   return html`${pageHead(t("stores"), html`<button class="icon-btn" data-act="call" data-arg="stores.refresh" aria-label="${t("check_now")}">${icon("refresh")}</button>`)}${networkNote()}
     ${owner && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
-    ${!mine.length && !library && html`<div class="muted">${t("shop_pitch")}</div>${logins}`}
-    ${library ? storeLibrary() : html`${mine.length > 0 && autoClaimCard(mine)}${freeGames(shops)}`}
-    ${mine.length > 0 && !library && logins}`;
+    ${library ? storeLibrary() : html`${storeAccounts(mine)}${freeGames(shops)}`}`;
 }
-function shopLogin(shop) {
-  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${SHOPS[shop.id]}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what_" + shop.id)}</div></div>
-      <button class="btn primary slim" data-act="shopLogin" data-arg="${shop.id}">${t("sign_in")}</button></div></section>`;
-}
-function autoClaimCard(shops) {
+/** Who claims by itself, and the one way in for any store. */
+function storeAccounts(mine) {
   const line = shop => shop.busy ? t("checking") : shop.problem ? t("shop_" + shop.problem) : shop.nextCheck > Date.now() ? html`${t("next_check")} ${until(shop.nextCheck)}` : "";
-  return html`<section class="card stack"><div><b>${t("auto_claim")}</b><div class="muted small">${t("auto_claim_hint")}</div></div>
-    <div class="list">${shops.map(shop => { const id = baseOf(shop.id), many = accounts(id).length > 1, name = many ? shop.name : SHOPS[id]; return html`<div class="row" data-key="auto-${shop.id}">${badge(id)}<div class="grow"><b class="clip">${name}</b><div class="muted small">${line(shop)}</div></div>${toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${name}`, shop.id)}</div>`; })}</div>
-    <div class="chips">${[...new Set(shops.map(s => baseOf(s.id)))].map(id => html`<button class="chip" data-act="addAccount" data-arg="${id}">${icon("userplus", "sm")}${t("add_account_of", SHOPS[id])}</button>`)}</div></section>`;
+  return html`<section class="card stack"><div><b>${t(mine.length ? "auto_claim" : "free_games_title")}</b><div class="muted small">${t(mine.length ? "auto_claim_hint" : "shop_pitch")}</div></div>
+    ${mine.length > 0 && html`<div class="list">${mine.map(a => { const shop = ALL.stores.shops.find(s => s.id === a.key); return html`<div class="row" data-key="auto-${a.key}">${badge(a.key)}<div class="grow"><b class="clip">${a.name}</b>${shop.email && html`<div class="small clip">${shop.email}</div>`}<div class="${a.out ? "bad" : "muted"} small">${a.out ? t("shop_signed_out") : line(shop)}</div></div>${a.out ? html`<button class="btn slim" data-act="signIn" data-arg="${a.key}">${t("sign_in")}</button>` : toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${a.name}`, a.key)}</div>`; })}</div>`}
+    <button class="btn ${mine.length ? "" : "primary"} wide" data-act="chooseService" data-arg="stores">${icon("userplus", "sm")}${t("add_account")}</button></section>`;
 }
 function offerTag(o) {
   const kind = { claimed: "good", owned: "good", claiming: "gold", needs_user: "gold", signed_out: "gold", unavailable: "bad", not_free: "bad" }[o.state] || "";
@@ -366,48 +365,32 @@ function freeGames(shops) {
     ${!games.length && empty("stores", t(waiting ? "loading" : shops.every(s => s.problem) ? "shop_error" : "nothing_free"))}
     ${soon.length > 0 && html`<section class="stack"><h2>${t("soon_free")}</h2><div class="card flush list">${soon.map(({ first: o }) => html`<div class="row" data-key="s${o.id}">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${price(o)}${t("starts", fmt.date(o.start))}</div></div></div>`)}</div></section>`}`;
 }
-/** Every game of every connected store, A to Z, one group per store. Sorted again only when a list changes. */
+/** Every account of every store with its games, A to Z, each in a drop-down. Sorted again only when a list changes. */
 const LIBRARIES = { ...SHOPS, steam: "Steam" };
-let sorted = { from: [] };
-/** A game that more than one account has is one line, with all its owners. */
-function libraries() {
-  const steams = accounts("steam"), from = [ALL.storeLibrary, ...steams.flatMap(a => [a.key, ALL[seat("library", a.id)]])];
-  if (from.length !== sorted.from.length || from.some((x, i) => x !== sorted.from[i])) {
-    const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true }).compare, groups = {};
-    const add = (store, owner, g) => {
-      const all = groups[store] = groups[store] || new Map(), old = all.get(g.id);
-      if (old) { old.owners.push(owner); old.minutes += g.minutes; old.by[owner] = g.minutes; } else all.set(g.id, { store, id: g.id, title: g.title, image: g.image, minutes: g.minutes, added: g.added || 0, owners: [owner], by: { [owner]: g.minutes } });
-    };
-    for (const g of ALL.storeLibrary) add(baseOf(g.shop), g.shop, g);
-    for (const a of steams) for (const g of ALL[seat("library", a.id)] || []) add("steam", a.key, { ...g, title: g.name });
-    sorted = { from, groups: Object.fromEntries(Object.entries(groups).map(([id, all]) => [id, [...all.values()].sort((a, b) => byName(a.title, b.title))])) };
-  }
-  return Object.keys(LIBRARIES).filter(id => accounts(id).length).map(id => ({ id, games: sorted.groups[id] || [] }));
+const sorted = new Map();
+function gamesOf(a, store) {
+  const from = store === "steam" ? ALL[seat("library", a.id)] || [] : ALL.storeLibrary, saved = sorted.get(a.key);
+  if (saved && saved.from === from) return saved.games;
+  const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true }).compare;
+  const games = (store === "steam" ? from.map(g => ({ id: g.id, title: g.name, image: g.image, minutes: g.minutes, added: 0 })) : from.filter(g => g.shop === a.key)).sort((x, y) => byName(x.title, y.title));
+  sorted.set(a.key, { from, games });
+  return games;
 }
 function storeLibrary() {
-  const everyone = Object.keys(LIBRARIES).flatMap(id => accounts(id).map(a => ({ ...a, store: id }))), several = Object.keys(LIBRARIES).some(id => accounts(id).length > 1);
-  const who = several && everyone.find(a => a.key === ui.owner), names = Object.fromEntries(everyone.map(a => [a.key, a]));
-  const all = libraries().map(l => who ? { ...l, games: l.games.filter(g => g.owners.includes(who.key)) } : l).filter(l => !who || l.id === who.store);
-  const only = all.some(l => l.id === ui.library) ? ui.library : "", q = ui.query.trim().toLowerCase(), total = all.reduce((n, l) => n + l.games.length, 0);
-  const chip = (id, name, n) => html`<button class="chip ${id === only ? "on" : ""}" aria-pressed="${id === only}" data-act="library" data-arg="${id}">${name} <span class="num">${fmt.number(n)}</span></button>`;
-  const waiting = id => id === "steam" ? accounts("steam").some(a => !ALL[a.key].online) : ALL.stores.shops.some(s => baseOf(s.id) === id && s.busy);
-  const hours = g => who ? g.by[who.key] : g.minutes;
-  let left = ui.shown;
-  const groups = all.filter(l => !only || l.id === only).map(l => ({ ...l, found: q ? l.games.filter(g => g.title.toLowerCase().includes(q)) : l.games })).filter(l => !q || l.found.length).map(l => {
-    const rows = l.found.slice(0, Math.max(0, left)), many = accounts(l.id).length > 1 && !who; left -= l.found.length;
-    return html`<section data-key="lib-${l.id}"><div class="row libhead">${storeBadge(l.id)}<div class="grow"><h2>${LIBRARIES[l.id]}</h2><div class="muted small num">${l.found.length === 1 ? t("game_1") : t("game_n", fmt.number(l.found.length))}${many && ` · ${t("n_accounts", accounts(l.id).length)}`}</div></div></div>
-      ${l.found.length === 0 ? html`<div class="card muted">${t(waiting(l.id) ? "loading" : "store_library_empty")}</div>` : rows.length > 0 && html`<div class="card flush list">${rows.map(g => html`<div class="row" data-key="l${l.id}${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[hours(g) > 0 && `${fmt.hours(hours(g) / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div>${many && html`<span class="owners" aria-label="${g.owners.map(o => (names[o] || {}).name).join(", ")}">${g.owners.slice(0, 4).map(o => names[o] && face(names[o], "tiny"))}</span>`}</div>`)}</div>`}</section>`;
-  });
-  return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", fmt.number(total))}" value="${ui.query}" data-input="query" data-keep></div>
-    ${several && html`<div class="chips line accounts"><button class="chip ${who ? "" : "on"}" aria-pressed="${!who}" data-act="owner" data-arg="">${t("every_account")}</button>${everyone.map(a => html`<button class="chip ${who === a ? "on" : ""}" aria-pressed="${who === a}" data-act="owner" data-arg="${a.key}">${face(a, "tiny")}<span class="clip">${a.name}</span><span class="muted small">${LIBRARIES[a.store].replace(" Games", "")}</span></button>`)}</div>`}
-    ${all.length > 1 && html`<div class="chips line">${chip("", t("all"), total)}${all.map(l => chip(l.id, LIBRARIES[l.id].replace(" Games", ""), l.games.length))}</div>`}
-    ${groups.length ? groups : empty("search", t("no_match"))}
-    ${left < 0 && html`<div data-more></div>`}`;
+  const all = Object.keys(LIBRARIES).flatMap(store => accounts(store).map(a => ({ a, store, games: gamesOf(a, store) }))), q = ui.query.trim().toLowerCase();
+  const waiting = l => l.store === "steam" ? !ALL[l.a.key].online : ALL.stores.shops.some(s => s.id === l.a.key && s.busy);
+  const shown = all.map(l => ({ ...l, found: q ? l.games.filter(g => g.title.toLowerCase().includes(q)) : l.games })).filter(l => !q || l.found.length);
+  const count = n => n === 1 ? t("game_1") : t("game_n", fmt.number(n));
+  const rows = l => !l.found.length ? html`<div class="muted">${t(waiting(l) ? "loading" : "store_library_empty")}</div>` : html`<div class="list">${l.found.slice(0, ui.shown).map(g => html`<div class="row" data-key="l${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[g.minutes > 0 && `${fmt.hours(g.minutes / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div></div>`)}</div>${l.found.length > ui.shown && html`<div data-more></div>`}`;
+  return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", fmt.number(all.reduce((n, l) => n + l.games.length, 0)))}" value="${ui.query}" data-input="query" data-keep></div>
+    ${shown.length ? shown.map(l => within(`lib-${l.a.key}`, () => fold(q ? `found:${l.a.key}` : `lib:${l.a.key}`, { badge: badge(l.store), title: l.a.name, line: `${LIBRARIES[l.store]} · ${count(l.found.length)}`, first: q || all.length === 1, attrs: html`${color(l.store)} ${raw(`data-acc="lib-${l.a.key}"`)}`, body: () => rows(l) })))
+    : empty("search", t("no_match"))}`;
 }
 /** Long lists grow while scrolling: every row is there without drawing hundreds at once. */
 function growList() {
-  const end = document.querySelector("[data-more]");
-  if (end && end.getBoundingClientRect().top < innerHeight * 2) { ui.shown += 60; render(); }
+  let grew = false;
+  for (const end of document.querySelectorAll("[data-more]")) if (end.getBoundingClientRect().top < innerHeight * 2) { as(end, () => { ui.shown += 60; }); grew = true; }
+  if (grew) render();
 }
 document.getElementById("page").addEventListener("scroll", growList, { passive: true });
 
@@ -415,18 +398,16 @@ document.getElementById("page").addEventListener("scroll", growList, { passive: 
 
 /** One line per game; it opens to everything about it. */
 function gamesPage() {
-  const line = { valorant: valorantLine, dst: dstLine }, body = { valorant: valorantPage, dst: dstPage };
+  const body = { valorant: valorantPage, dst: dstPage }, line = { valorant: valorantLine, dst: dstLine };
   // closed, one line tells about everybody: what stands out, or how many there are
   const about = id => {
-    const list = accounts(id);
-    // open, the page under it already tells the rank
-    if (list.length < 2) return id === "valorant" && ui.games[id] && S.valorant.loggedIn && !S.valorant.problem && S.valorant.shop && !wishedNow().length ? html`${t("v_new_shop")} ${until(S.valorant.shop.dailyEnds)}` : line[id]();
+    const list = accounts(id).filter(a => !a.out);
+    if (!list.length) return t("s_signed_out");
+    if (list.length === 1) return isOpen("game:" + id) ? list[0].name : within(list[0].key, line[id]);
     const wished = id === "valorant" && list.map(a => ({ a, x: within(a.key, wishedNow)[0] })).find(w => w.x);
     return wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
   };
-  return html`${pageHead(t("games"))}${networkNote()}${Object.keys(GAMES).map(id => html`<section class="game ${ui.games[id] ? "open" : ""}" ${color(id)} data-key="game-${id}">
-    <button class="row" data-act="openGame" data-arg="${id}" aria-expanded="${!!ui.games[id]}">${gameBadge(id)}<span class="grow"><h2 class="clip">${GAMES[id]}</h2><span class="muted small clip">${about(id)}</span></span>${icon(ui.games[id] ? "down" : "up")}</button>
-    ${ui.games[id] && html`<div class="inside stack">${body[id]()}</div>`}</section>`)}`;
+  return html`${pageHead(t("games"))}${networkNote()}${Object.keys(GAMES).map(id => fold("game:" + id, { badge: gameBadge(id), title: GAMES[id], line: about(id), attrs: color(id), body: body[id] }))}`;
 }
 
 // ---------------------------------------------------------------- Valorant
@@ -460,23 +441,18 @@ function buySheet() {
       ${left < 0 ? html`<div class="bad small">${t("x_buy_balance")}</div>` : html`<div class="muted small">${t("buy_note")}</div>`}</div>
     <button class="btn primary wide" data-act="buy" ${raw(x.busy || left < 0 ? "disabled" : "")}>${x.busy ? `${t("buying")}…` : t("buy_now", `${fmt.number(x.cost)} ${wallet === "vp" ? "VP" : t("credits")}`)}</button></div>`;
 }
-const valorantCard = (v, right = "") => html`<section class="vcard">${v.card && html`<img src="${v.card}" alt="">`}<div class="stack"><div class="row"><div class="grow"><h2 class="clip">${v.name}<span class="muted">#${v.tag}</span></h2><div class="muted small clip">${[v.rank && v.rank.now.name ? `${v.rank.now.name} · ${v.rank.rr} RR` : "", v.level ? t("v_level", v.level) : "", v.title].filter(Boolean).join(" · ")}</div></div>
-      ${v.rank && v.rank.now.icon && html`<img class="rank" src="${v.rank.now.icon}" alt="${v.rank.now.name}">`}</div>
-      <div class="row"><div class="money num small grow"><span>${vicon("vp")}${fmt.number(v.wallet.vp)}</span><span>${vicon("rp")}${fmt.number(v.wallet.rp)}</span><span>${vicon("kc")}${fmt.number(v.wallet.kc)}</span></div>${right}</div></div></section>`;
-/** Every account at once: who, rank, balance and today's shop. */
-function valorantAll() {
-  return html`${accountBar("valorant")}${everyAccount("valorant", a => a.out ? accountCard(a, "", "", "") : html`<button class="stack mine" data-act="account" data-arg="valorant|${a.id}" data-key="val${a.id}">${valorantCard(S.valorant, icon("chevron"))}${valorantHome()}${wishedNow().length > 0 && html`<span class="small gold">${valorantLine()}</span>`}</button>`)}`;
-}
-function valorantPage() {
-  const v = S.valorant;
-  if (chosen("valorant") === "all") return valorantAll();
-  if (!v.loggedIn) return html`${accountBar("valorant")}<section class="card stack now"><div class="row">${gameBadge("valorant")}<div class="grow">${t("v_pitch")}</div></div>
-      ${v.problem === "signed_out" && html`<div class="bad small">${t("shop_signed_out")}</div>`}
+const valorantCard = v => html`<section class="vcard">${v.card && html`<img src="${v.card}" alt="">`}<div class="stack"><div class="row"><div class="grow"><h2 class="clip">${v.rank && v.rank.now.name || t("v_unranked")}</h2><div class="muted small clip">${[v.rank ? `${v.rank.rr} RR` : "", v.level ? t("v_level", v.level) : "", v.title].filter(Boolean).join(" · ")}</div></div>
+      ${v.rank && v.rank.now.icon && html`<img class="rank" src="${v.rank.now.icon}" alt="">`}</div>
+      <div class="money num small"><span>${vicon("vp")}${fmt.number(v.wallet.vp)}</span><span>${vicon("rp")}${fmt.number(v.wallet.rp)}</span><span>${vicon("kc")}${fmt.number(v.wallet.kc)}</span></div></div></section>`;
+const valorantLogin = () => html`<section class="card stack now"><div class="row">${gameBadge("valorant")}<div class="grow">${t("v_pitch")}</div></div>
+      ${S.valorant.problem === "signed_out" && html`<div class="bad small">${t("shop_signed_out")}</div>`}
       <button class="btn primary wide" data-act="valorantLogin">${t("v_login")}</button></section><div class="note">${icon("alert", "sm")}<div>${t("v_risk")}</div></div>`;
-  const view = { shop: valShop, career: valCareer, pass: valPass, skins: valSkins }[ui.val];
-  return html`${accountBar("valorant")}${valorantCard(v, accounts("valorant").length === 1 && addAccount("valorant"))}
-    ${v.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
-    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${view()}`;
+function valorantPage() {
+  const list = accounts("valorant");
+  if (!list.length) return valorantLogin();
+  return html`${list.map(a => accountFold(a, "valorant", { line: () => html`${a.name !== S.valorant.name && S.valorant.name}<span class="tagline">#${S.valorant.tag}</span> · ${valorantLine()}`, again: valorantLogin, body: () => html`${valorantCard(S.valorant)}
+    ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
+    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
 }
 const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
 function valShop() {
@@ -489,8 +465,8 @@ function valShop() {
       ${ui.bundle === b.id ? html`<div class="skins">${b.items.map(saleCard)}</div>` : html`<button class="btn slim" data-act="bundle" data-arg="${b.id}">${t("v_items", b.items.length)}</button>`}</section>`)}
     ${shop.accessories.length > 0 && html`<section class="stack">${timed(t("v_accessories"), shop.accessoriesEnd)}<div class="skins">${shop.accessories.map(saleCard)}</div></section>`}
     <section class="card flush list">${[["wishlist", "v_tell_wish"], ["daily", "v_tell_daily"], ["night", "v_tell_night"]].map(([k, label]) => setting(t(label), "", toggle(s[k], "set", t(label), "valorant." + k)))}</section>
-    ${v.days.length > 1 && html`<section class="stack"><h2>${t("v_history")}</h2><div class="card flush list">${v.days.slice(1, ui.valDays || 8).map(d => html`<div class="stack tight" data-key="d${d.day}"><div class="muted small">${new Date(d.day + "T12:00").toLocaleDateString(lang(), { weekday: "short", day: "2-digit", month: "short" })}</div><div class="small">${d.skins.map(x => x.name).join(" · ")}</div></div>`)}</div>
-      ${v.days.length > (ui.valDays || 8) && html`<button class="btn wide" data-act="valDays">${t("show_more", Math.min(30, v.days.length - (ui.valDays || 8)))}</button>`}</section>`}`;
+    ${v.days.length > 1 && html`<section class="stack"><h2>${t("v_history")}</h2><div class="card flush list">${v.days.slice(1, ui.valDays).map(d => html`<div class="stack tight" data-key="d${d.day}"><div class="muted small">${new Date(d.day + "T12:00").toLocaleDateString(lang(), { weekday: "short", day: "2-digit", month: "short" })}</div><div class="small">${d.skins.map(x => x.name).join(" · ")}</div></div>`)}</div>
+      ${v.days.length > ui.valDays && html`<button class="btn wide" data-act="valDays">${t("show_more", Math.min(30, v.days.length - ui.valDays))}</button>`}</section>`}`;
 }
 /** The hour only matters for today's matches. */
 const shortAgo = ms => Date.now() - ms < 86_400_000 ? fmt.ago(ms) : new Date(ms).toLocaleDateString(lang(), { day: "2-digit", month: "2-digit" });
@@ -504,10 +480,10 @@ function valCareer() {
       ${r.peak.name && html`<div style="text-align:right"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small">${r.peakSeason}</div></div>`}</div>
       ${p.length > 1 && html`<svg class="chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="RR"><polyline points="${p.map((y, i) => `${(i * 100 / (p.length - 1)).toFixed(1)},${(38 - (y - low) * 36 / span).toFixed(1)}`).join(" ")}"/></svg><div class="muted small">${t("v_chart", p.length)}</div>`}</section>` : empty("trophy", t(v.busy.includes("career") ? "loading" : "shop_error"))}
     ${played.length > 0 && html`<section class="card stats num">${[[Math.round(won * 100 / played.length) + "%", "v_winrate"], [kd.toLocaleString(lang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "v_kd"], [Math.round(played.reduce((a, m) => a + m.headshots, 0) / played.length) + "%", "v_hs"]].map(([x, k]) => html`<div><b>${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>`}
-    ${v.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${v.matches.slice(0, ui.valMatches || 15).map(m => m.partial ? html`<div class="row match ${m.rr > 0 ? "won" : m.rr < 0 ? "" : "none"}" data-key="m${m.id}">${img(m.mapImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
+    ${v.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${v.matches.slice(0, ui.valMatches).map(m => m.partial ? html`<div class="row match ${m.rr > 0 ? "won" : m.rr < 0 ? "" : "none"}" data-key="m${m.id}">${img(m.mapImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
       <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
       <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`)}</div>
-      ${v.matches.length > (ui.valMatches || 15) && html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, v.matches.length - (ui.valMatches || 15)))}</button>`}
+      ${v.matches.length > ui.valMatches && html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, v.matches.length - ui.valMatches))}</button>`}
       ${v.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}`;
 }
 function valMatch() {
@@ -529,10 +505,11 @@ function valPass() {
     ${p.missions.length > 0 ? html`<section class="stack"><h2>${t("v_missions")}</h2><div class="card flush list">${p.missions.map(m => html`<div class="stack tight"><div class="row"><span class="grow">${m.title}</span><span class="tick ${m.complete ? "on" : ""}">${icon("check", "sm")}</span></div>${bar(m.goal ? Math.min(1, m.done / m.goal) : 0, m.complete ? "done" : "")}<div class="row muted small num"><span class="grow">${fmt.number(m.done)}/${fmt.number(m.goal)}</span><span>${fmt.number(m.xp)} XP</span></div></div>`)}</div></section>` : empty("check", t("v_no_missions"))}`;
 }
 /** All skins of the game: asked once per language, they are over a thousand. */
-let allSkins = null, skinsFor = "";
+const skinLists = {};
 function valSkins() {
-  const v = S.valorant, key = lang() + scope.valorant + "/" + v.owned.length;
-  if (skinsFor !== key) { skinsFor = key; engine.call("valorant.skins").then(x => { allSkins = x; render(); }).catch(e => { skinsFor = ""; toast(e.message); }); }
+  const v = S.valorant, key = lang() + v.owned.length, mine = skinLists[here] || (skinLists[here] = { key: "", skins: null });
+  if (mine.key !== key) { mine.key = key; engine.call("valorant.skins").then(x => { mine.skins = x; render(); }).catch(e => { mine.key = ""; failed(e.message); }); }
+  const allSkins = mine.skins;
   const owned = new Set(v.owned), wished = new Set(v.wishlist), q = ui.query.trim().toLowerCase();
   const weapons = allSkins ? [...new Set(allSkins.map(x => x.weapon))].sort((a, b) => a.localeCompare(b)) : [];
   const list = (allSkins || []).filter(x => (ui.valOnly !== "owned" || owned.has(x.id)) && (ui.valOnly !== "wished" || wished.has(x.id)) && (!ui.valWeapon || x.weapon === ui.valWeapon) && (!q || x.name.toLowerCase().includes(q)));
@@ -554,15 +531,18 @@ function skinSheet() {
     <button class="btn wide ${wished ? "" : "primary"}" data-act="wish" data-arg="${x.id}">${icon("heart", "sm" + (wished ? " fill" : ""))}${t(wished ? "v_unwish" : "v_wish")}</button></div>`;
 }
 
-function dstPage() {
+const dstPage = () => {
+  const list = accounts("steam");
+  if (!list.length) return html`<section class="card stack"><div>${t("dst_pitch")}</div><button class="btn primary wide" data-act="go" data-arg="steam">${t("go_steam")}</button></section>`;
+  return html`${list.map(a => accountFold(a, "dst", { line: dstLine, control: dstSwitch, body: dstAccount, again: () => html`<button class="btn primary wide" data-act="account" data-arg="steam|${a.id}">${t("go_steam")}</button>` }))}${addButton("addAccount", "steam")}`;
+};
+function dstAccount() {
   const d = S.dst, s = S.settings.dst;
-  if (chosen("dst") === "all") return html`${accountBar("dst")}${everyAccount("dst", a => accountCard(a, dstLine(), dstSwitch(), dstDoing(), "dst"))}`;
-  return html`${accountBar("dst")}<section class="card">${setting(html`<b>${t("dst_collect")}</b>`, "", toggle(s.enabled, "dstOn", "Don't Starve Together"))}</section>
+  return html`
     <section class="card now stack"><div class="row"><span class="svc">${icon("dst")}</span><div class="grow"><h2>${status("d_", d.status)}</h2><div class="muted small">${t("week")}: ${d.timed}/${d.limit} · ${t("resets")} ${until(d.resetAt)}</div></div></div>
       <div class="slots" role="img" aria-label="${d.timed}/${d.limit}">${Array.from({ length: d.limit }, (_, i) => html`<i class="${i < d.timed ? "on" : ""}">${icon(i < d.timed ? "check" : "dst", "sm")}</i>`)}</div>
       ${d.status.code === "retrying" && html`<div class="muted small">${d.status.arg}</div>`}
-      ${!S.steam.loggedIn ? html`<button class="btn primary wide" data-act="go" data-arg="steam">${t("go_steam")}</button>`
-    : !d.official && html`<div class="muted small">${t("own_count")}</div>${d.canReadKlei && html`<button class="btn wide" data-act="connectKlei">${icon("link", "sm")}${t("connect_klei")}</button>`}`}</section>
+      ${!d.official && html`<div class="muted small">${t("own_count")}</div>${d.canReadKlei && html`<button class="btn wide" data-act="connectKlei">${icon("link", "sm")}${t("connect_klei")}</button>`}`}</section>
     <section class="pair num">${[["next_signal", d.status.code === "running" ? until(d.nextTick) : "–"], ["last_daily", d.lastDaily ? new Date(d.lastDaily).toLocaleDateString(lang(), { day: "2-digit", month: "short" }) : "–"], ["accrued", fmt.minutes(d.minutes)], ["items", d.items ? fmt.number(d.items) : "–"]].map(([k, v]) => html`<div class="card"><div class="muted small">${t(k)}</div><b style="font-size:20px">${v}</b></div>`)}</section>
     <section class="card">${setting(t("open_boxes"), t("open_boxes_hint"), toggle(s.autoOpen, "dstOpen", t("open_boxes")))}</section>
     ${d.gifts.length > 0 && html`<section class="stack"><h2>${t("received")}</h2><div class="card flush list">${d.gifts.map(g => html`<div class="row"><div class="grow"><b>${g.item}</b><div class="muted small">${t(g.source)}</div></div><span class="muted small">${fmt.ago(g.time)}</span></div>`)}</div></section>`}
@@ -574,29 +554,32 @@ function dstPage() {
 function gameChips(key) {
   return html`<div class="chips">${S.settings.twitch[key].map((g, i) => html`<button class="chip" data-act="${key === "priority" ? "priority" : "exclude"}" data-arg="${g}">${key === "priority" && html`<b class="num">${i + 1}</b>`}<span class="clip">${g}</span>${icon("close", "sm")}</button>`)}<button class="chip" data-act="sheet" data-arg="${key}">${icon("plus", "sm")}${t("add_game")}</button></div>`;
 }
+const pick = (label, act, value, options) => html`<div class="stack" style="gap:8px"><div>${label}</div>${seg(act, value, options)}</div>`;
+function twitchSettings() {
+  const tw = S.settings.twitch;
+  return html`${pick(t("mode"), "mode", tw.priorityMode, ["PRIORITY_ONLY", "ENDING_SOONEST", "LOW_AVAILABILITY"].map(m => [m, t(m)]))}
+      <div class="stack"><div>${t("priority_games")}<div class="muted small">${t("priority_hint")}</div></div>${gameChips("priority")}</div>
+      <div class="stack"><div>${t("ignored_games")}</div>${gameChips("exclude")}</div>
+      ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
+      ${setting(t("badges"), "", toggle(tw.badges, "set", t("badges"), "twitch.badges"))}`;
+}
 function settingsPage() {
-  const s = S.settings, tw = s.twitch, st = S.steam;
-  const pick = (label, act, value, options) => html`<div class="stack" style="gap:8px"><div>${label}</div>${seg(act, value, options)}</div>`;
+  const s = S.settings;
   return html`${pageHead(t("settings"))}
     ${S.app.battery === false && html`<section class="card row"><div class="grow"><b>${t("battery")}</b><div class="muted small">${t("battery_hint")}</div></div><button class="btn primary slim" data-act="battery">${t("allow")}</button></section>`}
     <section class="stack"><h2>${t("accounts")}</h2><div class="card flush list">
       ${Object.keys(SERVICES).map(service => { const list = accounts(service), sub = service === "steam" ? "Steam · DST" : SERVICES[service];
     return list.length ? list.map(a => html`<div class="row" data-acc="${a.key}" data-key="set-${a.key}">${badge(service)}<button class="row grow" data-act="editAccount" data-arg="${a.key}"><span class="grow"><b class="clip">${a.name}</b><span class="${a.out ? "bad" : "muted"} small">${a.out ? t("shop_signed_out") : sub}</span></span>${icon("chevron", "sm")}</button></div>`)
       : html`<div class="row" data-key="set-${service}">${badge(service)}<div class="grow"><b class="clip">${{ valorant: "Riot Games" }[service] || SERVICES[service]}</b><div class="muted small">${t("s_signed_out")}</div></div><button class="btn slim" data-act="signIn" data-arg="${service}">${t("sign_in")}</button></div>`; })}
-      <div class="row"><button class="btn wide" data-act="sheet" data-arg="add">${icon("userplus", "sm")}${t("add_account")}</button></div></div></section>
+      <div class="row">${addButton("chooseService")}</div></div></section>
     <section class="stack"><h2>${t("general")}</h2><div class="card flush list">
       ${pick(t("language"), "language", lang(), [["en", "English"], ["pt-BR", "Português"]])}
       ${pick(t("theme"), "theme", s.theme, [["dark", t("dark")], ["light", t("light")]])}
       ${setting(t("notifications"), t("notifications_hint"), toggle(s.notifications, "set", t("notifications"), "notifications"))}
       ${setting(t("wifi"), t("wifi_hint"), toggle(s.wifiOnly, "set", t("wifi"), "wifiOnly"))}
       ${setting(t("boot"), t("boot_hint"), toggle(s.startOnBoot, "set", t("boot"), "startOnBoot"))}</div></section>
-    <section class="stack"><h2>Twitch</h2>${accounts("twitch").length > 1 && html`<div class="muted small">${t("each_account_own")}</div>${accountBar("twitch", false)}`}<div class="card flush list">
-      ${pick(t("mode"), "mode", tw.priorityMode, ["PRIORITY_ONLY", "ENDING_SOONEST", "LOW_AVAILABILITY"].map(m => [m, t(m)]))}
-      <div class="stack"><div>${t("priority_games")}<div class="muted small">${t("priority_hint")}</div></div>${gameChips("priority")}</div>
-      <div class="stack"><div>${t("ignored_games")}</div>${gameChips("exclude")}</div>
-      ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
-      ${setting(t("badges"), "", toggle(tw.badges, "set", t("badges"), "twitch.badges"))}
-      ${accounts("twitch").length > 1 && html`<div class="row"><button class="btn wide" data-act="spread">${t("use_everywhere")}</button></div>`}</div></section>
+    <section class="stack"><h2>Twitch</h2>${accounts("twitch").length > 1 ? html`<div class="muted small">${t("each_account_own")}</div>${accounts("twitch").map(a => accountFold(a, "set", { line: () => t(S.settings.twitch.priorityMode), again: twitchLogin, body: () => html`<div class="list">${twitchSettings()}<div class="row"><button class="btn wide" data-act="spread">${t("use_everywhere")}</button></div></div>` }))}`
+      : html`<div class="card flush list">${twitchSettings()}</div>`}</section>
     <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><div class="grow">GameNap <span class="muted num">${S.app.version}</span></div>${S.update.supported && html`<button class="btn slim" data-act="checkUpdate">${S.update.version ? t("update_to", S.update.version) : t("check_updates")}</button>`}</div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
       <button class="btn wide" data-act="selftest">${icon("check", "sm")}${t("selftest")}</button>
       <button class="btn wide" data-act="sheet" data-arg="logs">${icon("list", "sm")}${t("logs")}</button></div></section>`;
@@ -609,8 +592,8 @@ function sheetView() {
     <div class="scroll log">${S.log.slice(-200).reverse().map(([time, level, tag, text]) => html`<div class="${level}">${time} ${tag}: ${text}</div>`)}</div><div class="pair"><button class="btn primary" data-act="copyLog">${t("copy")}</button><button class="btn" data-act="call" data-arg="log.clear">${t("clear")}</button></div></div>`;
   if (ui.sheet === "skin") return skinSheet();
   if (ui.sheet === "buy") return buySheet();
-  if (ui.sheet === "add") return html`<div role="dialog" aria-label="${t("add_account")}"><div class="row"><div class="grow"><h2>${t("add_account")}</h2><div class="muted small">${t("add_account_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
-    <div class="scroll"><div class="list">${Object.keys(SERVICES).map(id => html`<button class="row" style="width:100%" data-act="addAccount" data-arg="${id}">${badge(id)}<span class="grow"><b>${SERVICES[id]}</b><span class="muted small">${accounts(id).length ? accounts(id).map(a => a.name).join(", ") : t("s_signed_out")}</span></span>${icon("plus", "sm")}</button>`)}</div></div></div>`;
+  if (ui.sheet === "add") return html`<div role="dialog" aria-label="${t("add_account")}"><div class="row"><div class="grow"><h2>${t("add_account")}</h2><div class="muted small">${t(ui.addOf ? "add_store_hint" : "add_account_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
+    <div class="scroll"><div class="list">${Object.keys(ui.addOf ? SHOPS : SERVICES).map(id => html`<button class="row" style="width:100%" data-act="addAccount" data-arg="${id}">${badge(id)}<span class="grow"><b>${SERVICES[id]}</b><span class="muted small clip2">${accounts(id).length ? accounts(id).map(a => a.name).join(", ") : ui.addOf ? t("shop_what_" + id) : t("s_signed_out")}</span></span>${icon("chevron", "sm")}</button>`)}</div></div></div>`;
   if (ui.sheet === "account") {
     const service = baseOf(ui.edit), a = accounts(service).find(x => x.key === ui.edit);
     if (!a) return "";
@@ -654,39 +637,51 @@ const flip = (list, item) => list.includes(item) ? list.filter(x => x !== item) 
 const refreshValorant = () => Promise.all(accounts("valorant").filter(a => !a.out).map(a => engine.call("valorant.refresh", { account: a.id }))).catch(() => {});
 const steamSet = patch => set({ steam: patch });
 
+/** A sheet is about the account whose button opened it. */
+function openSheet(name) { ui.sheet = name; ui.sheetOf = here; ui.sheetQuery = ""; }
+/** Matches, achievements and searches of every account go back to where they start. */
+const closeAll = () => { for (const mine of Object.values(own)) { mine.match = mine.ach = null; mine.query = ""; mine.shown = 30; mine.picked.clear(); } };
+/** Brings a drop-down into view once it is drawn. */
+const show = key => setTimeout(() => { const e = document.querySelector(`[data-key="${key}"]`); if (e) e.scrollIntoView({ block: "start" }); }, 60);
+
 const ACTIONS = {
-  /** Shows one account of a service, or "all"; nothing starts or stops. */
-  account(arg) {
-    const [service, id] = arg.split("|"), page = service === "dst" || service === "valorant" ? "games" : service;
-    ui.acc[service] = id || ""; ui.adding = null; ui.query = ""; ui.shown = 30; ui.match = ui.ach = null; ui.picked.clear();
-    if (page === "games") ui.games[service] = true;
-    if (ui.page !== page && ui.page !== "settings") ACTIONS.go(page);
-    if (service === "valorant") return refreshValorant();
+  fold(arg) {
+    const [key, on] = arg.split("|"), [area] = key.split(":"); setOpen(key, !!on);
+    if (on && (key === "game:valorant" || area === "valorant")) return refreshValorant();
   },
+  /** To one account's drop-down, opening what is around it. */
+  account(arg) {
+    const [area, id = ""] = arg.split("|"), page = GAMES[area] ? "games" : area;
+    if (GAMES[area]) setOpen("game:" + area, true);
+    setOpen(`${area}:${id}`, true);
+    ui.sheet = null; if (ui.page !== page) ACTIONS.go(page);
+    show(`fold-${area}:${id}`);
+    if (area === "valorant") return refreshValorant();
+  },
+  chooseService(of) { ui.addOf = of; openSheet("add"); },
   async addAccount(service) {
     ui.sheet = null;
-    const id = await engine.call("account.add", { service }), key = seat(service, id);
+    const id = await engine.call("account.add", { service, account: "" }), key = seat(service, id);
     Object.assign(ALL, await plainCall("state")); // the new place, before its first news
-    if (service === "steam") { ui.adding = { service, id }; ui.page = "steam"; return; }
+    if (service === "steam") { ACTIONS.go("steam"); ui.adding = { service, id }; return; }
     return within(key, () => ACTIONS.signIn(key));
   },
-  stopAdding() { const { id } = ui.adding; ui.adding = null; return engine.call("steam.cancel", { account: id }); },
+  stopAdding() { const { id } = ui.adding; ui.adding = null; return plainCall("steam.cancel", { account: id }); },
   signIn(key) {
     const service = baseOf(key); ui.sheet = null;
     return within(key, () => service === "twitch" ? ACTIONS.twitchLogin() : service === "valorant" ? ACTIONS.valorantLogin() : service === "steam" ? ACTIONS.account(`steam|${idOf(key)}`) : ACTIONS.shopLogin(key));
   },
-  editAccount(key) { ui.edit = key; ui.sheet = "account"; },
+  editAccount(key) { ui.edit = key; openSheet("account"); },
   async nameAccount(form) { const name = form.nick.value; ui.sheet = null; await engine.call("account.name", { service: baseOf(ui.edit), account: idOf(ui.edit), name }); },
   removeAccount(key) {
     if (!confirm(t("confirm_sign_out", (accounts(baseOf(key)).find(a => a.key === key) || {}).name || ""))) return;
-    ui.sheet = null; delete ui.acc[baseOf(key)];
+    ui.sheet = null;
     return engine.call("account.remove", { service: baseOf(key), account: idOf(key) });
   },
   spread: async () => { ALL.settings = await engine.call("settings.spread", { account: scope.twitch }); toast(t("used_everywhere")); },
-  owner(key) { ui.owner = key; ui.shown = 30; },
   wantBuy(arg) {
     const [id, cost] = arg.split("|"), shop = S.valorant.shop;
-    ui.buy = { ...[...shop.daily, ...shop.night, ...shop.accessories].find(x => x.id === id && x.cost === +cost), account: scope.valorant }; ui.sheet = "buy";
+    ui.buy = { ...[...shop.daily, ...shop.night, ...shop.accessories].find(x => x.id === id && x.cost === +cost), account: scope.valorant }; openSheet("buy");
   },
   async buy() {
     const x = ui.buy;
@@ -699,13 +694,12 @@ const ACTIONS = {
     } finally { x.busy = false; }
   },
   go(page) {
-    if (GAMES[page]) { ui.games[page] = true; const id = page; page = "games"; setTimeout(() => { const e = document.querySelector(`[data-key="game-${id}"]`); if (e) e.scrollIntoView({ block: "start" }); }, 60); if (id === "valorant") refreshValorant(); }
-    ui.page = page; ui.adding = null; ui.match = null; ui.ach = null; ui.query = ""; ui.shown = 30; render(); document.getElementById("page").scrollTop = 0;
+    if (GAMES[page]) { setOpen("game:" + page, true); show("fold-game:" + page); if (page === "valorant") refreshValorant(); page = "games"; }
+    ui.page = page; ui.adding = null; closeAll(); render(); document.getElementById("page").scrollTop = 0;
     // what is free shows before signing in too
-    if (page === "stores" && S.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
+    if (page === "stores" && ALL.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
   },
-  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, library(id) { ui.library = id; ui.shown = 30; }, 
-  openGame(id) { ui.games[id] = !ui.games[id]; ui.query = ""; ui.shown = 30; ui.match = null; if (id === "valorant" && ui.games[id]) return refreshValorant(); },
+  storesTab(v) { ui.stores = v; ui.query = ""; },
   async valorantLogin() {
     const id = scope.valorant;
     if (engine.native) return engine.native.openStore(seat("valorant", id), "");
@@ -714,11 +708,11 @@ const ACTIONS = {
   },
   valTab(v) { ui.val = v; ui.query = ""; ui.shown = 30; ui.match = null; return engine.call("valorant.refresh"); },
   valOnly(v) { ui.valOnly = v; ui.shown = 30; }, valWeapon(w) { ui.valWeapon = ui.valWeapon === w ? "" : w; ui.shown = 30; },
-  valDays() { ui.valDays = (ui.valDays || 8) + 30; }, valMatches() { ui.valMatches = (ui.valMatches || 15) + 15; }, bundle(id) { ui.bundle = id; },
+  valDays() { ui.valDays = ui.valDays + 30; }, valMatches() { ui.valMatches = ui.valMatches + 15; }, bundle(id) { ui.bundle = id; },
   wish(id) { const on = !S.valorant.wishlist.includes(id); S.valorant.wishlist = flip(S.valorant.wishlist, id); return engine.call("valorant.wish", { id, on }); },
-  async match(id) { const mine = ui.match = { id }; render(); document.getElementById("page").scrollTop = 0; try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
+  async match(id) { const mine = ui.match = { id }; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
   closeMatch() { ui.match = null; },
-  async skin(id) { const known = (allSkins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; ui.sheet = "skin"; render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
+  async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
   look(i) { ui.look = +i; }, skinLevel(i) { ui.look = 0; ui.level = +i; },
   autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
   async shopLogin(shop) {
@@ -754,7 +748,7 @@ const ACTIONS = {
   customName: v => steamSet({ customName: v.trim() }),
   sleep(v) { ui.sleep = +v; return steamSet({ sleepUntil: +v ? Date.now() + v * 3600000 : 0 }); },
   async achievements(id) {
-    ui.picked.clear(); ui.ach = { app: +id, name: (S.library.find(g => g.id === +id) || {}).name || "" }; render(); document.getElementById("page").scrollTop = 0;
+    ui.picked.clear(); ui.ach = { app: +id, name: (S.library.find(g => g.id === +id) || {}).name || "" }; render(); show(`fold-steam:${scope.steam}`);
     const mine = ui.ach;
     try { Object.assign(mine, await engine.call("steam.achievements", { app: +id, language: lang() === "pt-BR" ? "brazilian" : "english" })); } catch (e) { mine.error = e.message === "Fail" ? t("ach_none") : e.message; }
   },
@@ -762,17 +756,18 @@ const ACTIONS = {
   pick(id) { ui.picked.has(id) ? ui.picked.delete(id) : ui.picked.add(id); },
   pickAll() { if (ui.picked.size) ui.picked.clear(); else ui.ach.achievements.forEach(a => !a.unlocked && !a.protected && ui.picked.add(a.id)); },
   async applyAch(unlock) {
-    const n = ui.picked.size;
+    const n = ui.picked.size, again = keep(), app = ui.ach.app;
     if (!confirm(t("confirm_unlock", n))) return;
     const done = await engine.call("steam.setAchievements", { app: ui.ach.app, changes: Object.fromEntries([...ui.picked].map(id => [id, !!unlock])) });
-    toast(t("changed_n", done)); await ACTIONS.achievements(ui.ach.app);
+    toast(t("changed_n", done)); await again(() => ACTIONS.achievements(app));
   },
   async queueAch() {
     const items = ui.ach.achievements.filter(a => ui.picked.has(a.id) && !a.unlocked).map(a => ({ app: ui.ach.app, game: ui.ach.name, id: a.id, name: a.name, icon: a.icon }));
-    await engine.call("steam.queue", { items }); ui.picked.clear(); toast(t("queued_n", items.length));
+    const picked = ui.picked;
+    await engine.call("steam.queue", { items }); picked.clear(); toast(t("queued_n", items.length));
   },
-  sheet(name) { ui.sheet = name || null; ui.sheetQuery = ""; },
-  async selftest() { ui.test = null; ui.sheet = "selftest"; render(); ui.test = await engine.call("diagnose"); },
+  sheet(name) { openSheet(name || null); },
+  async selftest() { ui.test = null; openSheet("selftest"); render(); ui.test = await engine.call("diagnose"); },
   copyReport() { copy(ui.test.report); },
   connectKlei() { engine.native.connectKlei(scope.steam); },
   openSteam() { engine.native ? engine.native.openSteam() : window.open("https://steamcommunity.com", "_blank", "noopener"); },
@@ -784,12 +779,20 @@ const ACTIONS = {
   language: v => set({ language: v }), theme: v => set({ theme: v }), mode: v => set({ twitch: { priorityMode: v } }),
   set(value, path) { return set(nest(path, value)); },
   guard: form => engine.call("steam.code", { code: form.code.value }),
-  password: form => { ui.account = form.account.value; ui.approve = true; return engine.call("steam.password", { user: form.account.value, password: form.password.value }); },
+  password: form => { ui.account = form.account.value; ui.approve = seat("steam", scope.steam); return engine.call("steam.password", { user: form.account.value, password: form.password.value }); },
 };
 /** Android back button: true if the app handled it. */
-window.openPage = key => { const page = baseOf(key); if (VIEWS[page] || GAMES[page]) { ui.page = GAMES[page] ? "games" : page; if (page !== key) ui.acc[page] = idOf(key); if (S.settings) run("go", page); } };
+/** From a notification: a tab, a game, or one account of it (`valorant@2`). */
+window.openPage = key => {
+  const page = baseOf(key);
+  if (!VIEWS[page] && !GAMES[page]) return;
+  ui.page = GAMES[page] ? "games" : page;
+  if (ALL.settings) run(...(page === "valorant" && accounts(page).length ? ["account", `valorant|${idOf(key)}`] : ["go", page]));
+};
 window.goBack = () => {
-  if (S.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.match) ACTIONS.closeMatch(); else if (ui.adding) ACTIONS.stopAdding(); else if (ui.acc[ui.page] && ui.acc[ui.page] !== "all" && accounts(ui.page).length > 1) ui.acc[ui.page] = "all"; else if (ui.page !== "home") ACTIONS.go("home"); else return false;
+  const inside = Object.values(own).find(mine => mine.ach || mine.match);
+  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { inside.ach = inside.match = null; inside.picked.clear(); }
+  else if (ui.adding) ACTIONS.stopAdding(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };
 
@@ -799,7 +802,8 @@ function toast(text) { const e = document.getElementById("toast"); e.textContent
 const failed = window.failed = text => toast(TEXT["x_" + text] ? t("x_" + text) : text);
 async function run(name, ...args) { try { const r = ACTIONS[name](...args); render(); await r; render(); } catch (e) { failed(e.message); render(); } }
 /** An element inside a `data-acc` acts on that account, whatever the page shows. */
-const act = (e, ...what) => { const box = e.closest("[data-acc]"); return box ? within(box.dataset.acc, () => run(...what)) : run(...what); };
+const as = (e, block) => { const of = e.closest("[data-acc]"); return of ? within(of.dataset.acc, block) : block(); };
+const act = (e, ...what) => as(e, () => run(...what));
 
 document.addEventListener("click", e => {
   if (e.target.id === "sheet") return run("sheet");
@@ -807,8 +811,8 @@ document.addEventListener("click", e => {
   if (b && !b.disabled) act(b, b.dataset.act, b.dataset.arg);
 });
 document.addEventListener("change", e => { const d = e.target.dataset; if (d.change) act(e.target, d.change, e.target.type === "checkbox" ? e.target.checked : e.target.value, d.arg); });
-document.addEventListener("input", e => { const k = e.target.dataset.input; if (k) { ui[k] = e.target.value; ui.shown = 30; render(); } });
-document.addEventListener("submit", e => { e.preventDefault(); run(e.target.dataset.submit, e.target); });
+document.addEventListener("input", e => { const k = e.target.dataset.input; if (k) { as(e.target, () => { ui[k] = e.target.value; ui.shown = 30; }); render(); } });
+document.addEventListener("submit", e => { e.preventDefault(); act(e.target, e.target.dataset.submit, e.target); });
 document.addEventListener("error", e => { if (e.target.tagName === "IMG") e.target.dataset.failed = ""; }, true);
 
 // ---------------------------------------------------------------- render
@@ -817,8 +821,7 @@ const VIEWS = { home: homePage, twitch: twitchPage, steam: steamPage, stores: st
 let lastPage;
 function render() {
   if (!ALL.settings || !ALL.steam || !ALL.twitch || !ALL.dst || !ALL.stores || !ALL.valorant || !ALL.history) return;
-  if (ui.adding && (ALL[seat(ui.adding.service, ui.adding.id)] || {}).loggedIn) { ui.acc[ui.adding.service] = ui.adding.id; ui.adding = null; }
-  focus();
+  if (ui.adding && (ALL[seat(ui.adding.service, ui.adding.id)] || {}).loggedIn) { setOpen(`${ui.adding.service}:${ui.adding.id}`, true); ui.adding = null; }
   const root = document.documentElement;
   root.dataset.theme = S.settings.theme; root.lang = lang();
   const any = (service, on) => accounts(service).some(a => within(a.key, on));
@@ -830,7 +833,8 @@ function render() {
   patch(page, String(VIEWS[ui.page]()));
   const sheet = document.getElementById("sheet");
   sheet.hidden = !ui.sheet;
-  if (ui.sheet) patch(sheet, String(sheetView())); else sheet.textContent = "";
+  if (ui.sheet && ui.sheetOf) sheet.dataset.acc = ui.sheetOf; else delete sheet.dataset.acc;
+  if (ui.sheet) patch(sheet, String(ui.sheetOf ? within(ui.sheetOf, sheetView) : sheetView())); else sheet.textContent = "";
   const modal = document.getElementById("modal");
   modal.hidden = !S.update.show;
   if (S.update.show) patch(modal, String(updateView())); else modal.textContent = "";
@@ -838,7 +842,7 @@ function render() {
 let frame;
 /** Password accepted, Steam wants the approval: go straight to its app (once per sign-in, only from this screen). */
 function openForApproval() {
-  const guard = (ALL[seat("steam", ui.adding && ui.adding.service === "steam" ? ui.adding.id : scope.steam)] || {}).guard;
+  const guard = (ALL[ui.approve] || {}).guard;
   if (!ui.approve || !guard || !engine.native) return;
   ui.approve = false;
   if (guard.type === "confirm") engine.native.openSteam();

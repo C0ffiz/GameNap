@@ -11,6 +11,14 @@ class Log(private val file: File?, private val echo: Boolean = false, private va
     private val lines = ArrayDeque<Line>()
     var verbose = false
 
+    /** What happened before the app was closed (or updated) is often what a report is about. */
+    init {
+        val today = LocalDateTime.now().format(STAMP).take(10)
+        file?.runCatching { readLines().takeLast(150) }?.getOrNull()?.forEach { old ->
+            SAVED.matchEntire(old)?.destructured?.let { (day, time, level, tag, text) -> lines.addLast(Line(if (day == today) time else "${day.drop(5)} ${time.take(5)}", level[0], tag, text)) }
+        }
+    }
+
     @Synchronized
     fun add(level: Char, tag: String, text: String) {
         if (level == 'D' && !verbose) return
@@ -40,5 +48,6 @@ class Log(private val file: File?, private val echo: Boolean = false, private va
     private companion object {
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
         val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val SAVED = Regex("""(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) (\w)/(\S+) (.*)""")
     }
 }

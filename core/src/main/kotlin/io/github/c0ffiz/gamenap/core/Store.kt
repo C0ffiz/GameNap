@@ -95,6 +95,8 @@ data class Settings(
     val stores: Map<String, StoreSettings> = emptyMap(),
     /** Accounts beyond the first of each service (whose own settings are in their folder), and nicknames. */
     val accounts: List<AccountRef> = emptyList(),
+    /** What the user left open or closed on the screens. */
+    val open: Map<String, Boolean> = emptyMap(),
 )
 
 @Serializable

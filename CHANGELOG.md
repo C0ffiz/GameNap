@@ -6,15 +6,15 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 ## 2.4.0
 
 - As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, all working at the same time
-- One screen for all of them, with a switch, settings and a nickname for each; no switching accounts
-- One library for everybody: a game shows who owns it
+- Every platform, game and library opens to a drop-down per account, each with its own switch and settings
+- Stores: one button to add an account, and each one shows its name and e-mail
 - VALORANT: buy today's offers, the night market and accessories in the app, after you confirm
 
 **Português**
 
 - Quantas contas quiser de Twitch, Steam, VALORANT, Epic e GOG, todas trabalhando ao mesmo tempo
-- Uma tela para todas, com botão, ajustes e apelido para cada uma, sem trocar de conta
-- Uma biblioteca só: cada jogo mostra de quem é
+- Cada plataforma, jogo e biblioteca abre em um dropdown por conta, com botão e ajustes próprios
+- Lojas: um só botão para adicionar conta, e cada uma mostra nome e e-mail
 - VALORANT: compre as ofertas do dia, do Mercado Noturno e os acessórios no app, depois de confirmar
 
 ## 2.3.0

@@ -98,6 +98,13 @@ class AccountsTest {
         assertTrue("$pages.seats", pages.seats.containsAll(listOf("epic", "epic@2")))
         val shops = app.snapshot("stores").arr("shops")
         assertEquals(listOf("epic", "epic@2", "gog"), shops.map { it.str("id") })
+        assertEquals(listOf("acc@example.com", "other@example.com", ""), shops.map { it.str("email") })
+        assertFalse("addresses stay out of the log", app.log.snapshot().any { "example.com" in it.text })
+        val back = app.strayed("epic@2", "https://www.epicgames.com/account/personal")!!
+        assertTrue(back, back.startsWith("https://www.epicgames.com/id/api/redirect?clientId="))
+        for (still in listOf("https://www.epicgames.com/id/login/mfa?x=1", back, "https://accounts.google.com/o")) assertNull(still, app.strayed("epic@2", still))
+        app.ask("ui.open", "key" to "home:epic", "on" to true)
+        assertEquals(true, app.snapshot("settings").obj("open").bool("home:epic"))
         app.ask("settings.set", "stores" to obj("epic@2" to obj("autoClaim" to false)))
         assertEquals(listOf(true, false), app.snapshot("stores").arr("shops").take(2).map { it.bool("auto") })
         assertEquals(setOf("epic", "epic@2"), app.snapshot("storeLibrary").let { it as kotlinx.serialization.json.JsonArray }.map { it.str("shop") }.toSet())

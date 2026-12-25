@@ -44,11 +44,20 @@ interface Shop {
     val loggedIn: Boolean
     val user: String
 
+    /** The account's address, to tell accounts apart on the screen; never in the log or the report. Empty until known. */
+    val email: String
+
+    /** Asks the shop again who is signed in. */
+    suspend fun readUser()
+
     /** The shop's sign-in page; [signIn] is called as it changes. */
     val loginUrl: String
 
     /** Looks at the sign-in page; true once the account is signed in here. */
     suspend fun signIn(url: String, pageText: String): Boolean
+
+    /** Where to go on if the sign-in ended on some other page of the shop, signed in but not back to us; null if [url] is part of it. */
+    fun strayed(url: String): String? = null
 
     /** Without a page of our own (computer): what the browser showed at the end of the sign-in. */
     suspend fun signInWithCode(text: String)

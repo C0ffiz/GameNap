@@ -25,7 +25,7 @@ class EpicEndpoints(
 data class EpicItem(val title: String, val image: String, val game: Boolean)
 
 @Serializable
-data class EpicState(val user: String = "", val country: String = "US", /** By "namespace:item": names and pictures never change, so they are asked once. */ val items: Map<String, EpicItem> = emptyMap())
+data class EpicState(val user: String = "", val email: String = "", val country: String = "US", /** By "namespace:item": names and pictures never change, so they are asked once. */ val items: Map<String, EpicItem> = emptyMap())
 
 /** The Epic Games Store, with the public client id every open source launcher uses (Legendary, Heroic…). */
 class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndpoints = EpicEndpoints()) : Shop {
@@ -41,12 +41,17 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
     override val loggedIn get() = session.signedIn
     override val account get() = session.account
     override val user get() = store.value.user
+    override val email get() = store.value.email
     override val sites = listOf("https://www.epicgames.com", "https://store.epicgames.com", "https://epicgames.com")
     private val locale get() = host.settings.language.let { if (it == "en") "en-US" else it }
 
     // ---------------------------------------------------------------- account
 
     override val loginUrl = "$WEB/id/login?redirectUrl=" + "$REDIRECT?clientId=$CLIENT&responseType=code".enc()
+
+    /** After a code by e-mail or new terms Epic may end on its home or account page: signed in, this address answers at once. */
+    override fun strayed(url: String) =
+        if (Regex("https://(www|store)\\.epicgames\\.com/.*").matches(url) && "/id/" !in url.substringBefore('?')) "$REDIRECT?clientId=$CLIENT&responseType=code" else null
 
     override suspend fun signIn(url: String, pageText: String): Boolean {
         if (!url.startsWith(REDIRECT)) return false
@@ -65,14 +70,19 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
         val code = answerIn(text)?.str("authorizationCode") ?: text.trim().trim('"')
         require(CODE.matches(code)) { "bad_code" }
         val name = session.start(code).str("displayName").orEmpty()
-        val me = runCatching { session.get("${urls.account}/public/account/${session.account}") }.getOrNull()
-        store.update { it.copy(user = me.str("displayName") ?: name, country = me.str("country") ?: it.country) }
+        store.update { it.copy(user = name, email = "") }
+        runCatching { readUser() }
+    }
+
+    override suspend fun readUser() {
+        val me = session.get("${urls.account}/public/account/${session.account}")
+        store.update { it.copy(user = me.str("displayName") ?: it.user, email = me.str("email").orEmpty(), country = me.str("country") ?: it.country) }
     }
 
     override suspend fun signOut() {
         session.current?.let { runCatching { host.http.request("DELETE", "${urls.account}/oauth/sessions/kill/$it", mapOf("Authorization" to "bearer $it"), maxTries = 1) } }
         session.forget()
-        store.update { it.copy(user = "") }
+        store.update { it.copy(user = "", email = "") }
     }
 
     /** The API session makes the browser session: works after a sign-in with a code, or when cookies expired. */

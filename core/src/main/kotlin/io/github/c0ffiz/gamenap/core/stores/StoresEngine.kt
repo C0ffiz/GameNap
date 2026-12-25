@@ -141,6 +141,7 @@ class StoresEngine(
             // claims of offers that are gone are only history
             change(shop.id) { s -> s.copy(offers = offers, offersAt = now, claims = s.claims.filterKeys { id -> offers.any { it.id == id } || now - s.claims[id]!!.at < 30 * DAY }) }
             if (shop.loggedIn) {
+                if (shop.email.isEmpty()) guarded(log, shop.id, "Account") { shop.readUser() }
                 if (force || now - state(shop.id).libraryAt > 12 * HOUR) readLibrary(shop)
                 claimAll(shop)
             }
@@ -295,7 +296,7 @@ class StoresEngine(
             val s = state(shop.id)
             val now = System.currentTimeMillis()
             obj(
-                "id" to shop.id, "loggedIn" to shop.loggedIn, "user" to shop.user, "name" to nameOf(shop), "auto" to auto(shop.id), "busy" to (busy == shop.id),
+                "id" to shop.id, "loggedIn" to shop.loggedIn, "user" to shop.user, "name" to nameOf(shop), "email" to shop.email, "auto" to auto(shop.id), "busy" to (busy == shop.id),
                 "problem" to (problems[shop.id] ?: if (!shop.loggedIn && shop.user.isNotEmpty()) "signed_out" else null), "checkedAt" to s.offersAt, "nextCheck" to (nextVisit[shop.id] ?: 0), "games" to s.library.size,
                 "offers" to s.offers.filter { it.end > now }.map { o ->
                     val claim = s.claims[o.id]

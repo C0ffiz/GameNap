@@ -12,7 +12,7 @@ import java.time.Instant
 class GogEndpoints(val auth: String = "https://auth.gog.com", val embed: String = "https://embed.gog.com", val home: String = "https://www.gog.com/en/")
 
 @Serializable
-data class GogState(val user: String = "")
+data class GogState(val user: String = "", val email: String = "")
 
 /** GOG.com: a giveaway now and then on the front page, and the library. Public client id of its Galaxy app, as in Heroic and lgogdownloader. */
 class GogShop(private val host: Host, dataDir: File, private val urls: GogEndpoints = GogEndpoints()) : Shop {
@@ -26,6 +26,7 @@ class GogShop(private val host: Host, dataDir: File, private val urls: GogEndpoi
     override val loggedIn get() = session.signedIn
     override val account get() = session.account
     override val user get() = store.value.user
+    override val email get() = store.value.email
     override val sites = listOf("https://www.gog.com", "https://login.gog.com", "https://auth.gog.com", "https://embed.gog.com")
     override val loginUrl = "https://auth.gog.com/auth?client_id=$CLIENT&redirect_uri=${REDIRECT.enc()}&response_type=code&layout=galaxy"
 
@@ -40,8 +41,12 @@ class GogShop(private val host: Host, dataDir: File, private val urls: GogEndpoi
         val code = CODE.find(text)?.groupValues?.get(1) ?: text.trim()
         require(Regex("[\\w-]{30,}").matches(code)) { "bad_code" }
         session.start(code)
-        val me = runCatching { session.get("${urls.embed}/userData.json") }.getOrNull()
-        store.update { GogState(me.str("username").orEmpty()) }
+        runCatching { readUser() }
+    }
+
+    override suspend fun readUser() {
+        val me = session.get("${urls.embed}/userData.json")
+        store.update { GogState(me.str("username") ?: it.user, me.str("email").orEmpty()) }
     }
 
     override suspend fun signOut() { session.forget(); store.update { GogState() } }

@@ -645,7 +645,8 @@ each game in a drop-down with icon, name and an arrow (up = closed, down = open:
 Asked: more than one account of every platform, organized so each is controlled on its own without switching, with shared libraries
 and farming at the same time; the rest of Statics' features; buying with the game's currencies.
 - One engine per account instead of teaching engines about accounts: nothing changed inside them, and the first account keeps its files.
-- The screens open on "All": a card and a switch per account. Choosing one only filters what is shown. A single account sees no difference.
+- First version of the screens: chips to filter by account and an "All" view. The user didn't like it: now everything is a drop-down per
+  account (home, Twitch, Steam, library, inside each game), and Stores has a single "Add account" that asks which store.
 - An account whose session ended keeps its place and asks to sign in; it isn't reused for a new one.
 - Purchases: day's offers, night market (its own `BonusOfferID`) and accessories. Whole bundles and their items wait for proof of what is charged.
 

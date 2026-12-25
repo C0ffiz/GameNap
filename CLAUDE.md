@@ -50,7 +50,9 @@ ask before uploading APKs anywhere, and never let it read or send tokens, names 
 **Accounts** (`Accounts.kt`): each service has `Seats`, one engine per account with its own `AccountHost` (secrets, folder, settings). Engines don't
 know about each other. The first account has no number and keeps the original names; others are `@2`, `@3`… in topics (`steam@2`), secrets,
 shops (`epic@2`), folders (`accounts/steam-2`) and WebView profiles (`Profiles.kt`). UI commands carry `account` (never use that name for anything else).
-In `app.js`, `ALL` has every snapshot and `S` only the account in `scope`: draw or act as another with `within("steam@2", …)` or a `data-acc` attribute.
+In `app.js`, `ALL` has every snapshot and `S` only the account in `scope`: draw or act as another with `within("steam@2", …)` or a `data-acc` attribute
+(after an `await`, go back with `keep()`). `ui` fields listed in `OWN` are per account too: several can be open, each on its own tab.
+`fold(key, …)` is every drop-down (arrow up = closed, down = open, the user's choice); what is open is saved in `Settings.open`.
 
 Rules: every engine runs on `MinerApp.scope`'s single-threaded dispatcher (no locks; never block it, use
 `io {}`/suspend). After changing state call `host.touch(topic)`. A new field in a snapshot goes into
