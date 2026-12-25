@@ -119,6 +119,8 @@ Stores
   iframe of the same site. Press each button once: a second press during the animation cancels the order.
 - Epic's pages follow the account's language, even with `?lang=en-US`: `WORDS` has six languages.
 - Holiday gifts share one namespace (`d5241c76…`) and may have the text `[]` as slug: `key` stays empty for them.
+- An Epic account that never used the launcher's sign-in gets `corrective_action_required` (privacy policy, EULA) instead of a code: `NeedsConsent`
+  asks the user on screen, then `agree` records it. Never accept for them.
 - Each refresh cancels the previous refresh token: only `EpicShop.access()` may refresh (mutex), and it is saved at once.
 - More accounts need WebView profiles (`Profiles.separate`): with one cookie jar the second sign-in replaces the first.
 - Google sign-in works inside the WebView. GOG opens it (and Steam, Discord, Xbox) with `window.open` and waits for a

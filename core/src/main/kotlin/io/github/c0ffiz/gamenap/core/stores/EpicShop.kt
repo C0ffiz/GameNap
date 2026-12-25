@@ -60,10 +60,25 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
         if (code == null) {
             // e.g. new terms to accept: Epic's site asks for them on its own pages
             val step = answer.obj("metadata").str("correctiveAction") ?: answer.str("correctiveAction") ?: answer.str("errorCode") ?: return false
+            val ticket = answer.obj("metadata").str("continuation") ?: answer.str("continuation")
+            if (ticket != null && step == "PRIVACY_POLICY_ACCEPTANCE") throw NeedsConsent(true, "https://legal.epicgames.com/privacy-policy", ticket)
+            if (ticket != null && step == "EULA_ACCEPTANCE") throw NeedsConsent(false, "https://legal.epicgames.com/store/eula", ticket)
             throw IllegalStateException(if (step.startsWith("errors.")) step.substringAfterLast('.') else step)
         }
         signInWithCode(code)
         return true
+    }
+
+    /** Accounts that never used the launcher's sign-in are asked once. The app speaks for itself here (client credentials): nobody is signed in yet. */
+    override suspend fun agree(step: NeedsConsent) {
+        val answer = host.http.request(
+            "POST", "${urls.account}/oauth/token", mapOf("Authorization" to Credentials.basic(CLIENT, PUBLIC_KEY)), "grant_type=client_credentials", "application/x-www-form-urlencoded", maxTries = 3,
+        )
+        val token = runCatching { json.parseToJsonElement(answer.body).str("access_token") }.getOrNull() ?: throw IOException("HTTP ${answer.status}")
+        val done = host.http.request(
+            "PUT", "${urls.account}/public/corrections/${if (step.privacy) "acceptPrivacyPolicy" else "acceptEula"}", mapOf("Authorization" to "bearer $token"), obj("continuation" to step.ticket).toString(), maxTries = 2,
+        )
+        if (!done.ok) throw IOException("HTTP ${done.status}")
     }
 
     override suspend fun signInWithCode(text: String) {

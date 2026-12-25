@@ -31,6 +31,9 @@ interface Page {
 
 class SignedOut(why: String) : Exception(why)
 
+/** The shop wants its owner to agree to something before the sign-in goes on. Only the user may answer ([Shop.agree]). */
+class NeedsConsent(val privacy: Boolean, /** The text to agree to. */ val document: String, val ticket: String) : Exception(if (privacy) "privacy policy" else "license agreement")
+
 /**
  * A shop that gives games away. To add one: implement this, list it in MinerApp and give it a name and
  * colour in ui/app.js (SHOPS). Schedule, claiming, notifications, screens and sign-in page are shared.
@@ -55,6 +58,9 @@ interface Shop {
 
     /** Looks at the sign-in page; true once the account is signed in here. */
     suspend fun signIn(url: String, pageText: String): Boolean
+
+    /** The user read (or could read) what [step] asks and accepted it. */
+    suspend fun agree(step: NeedsConsent) {}
 
     /** Where to go on if the sign-in ended on some other page of the shop, signed in but not back to us; null if [url] is part of it. */
     fun strayed(url: String): String? = null

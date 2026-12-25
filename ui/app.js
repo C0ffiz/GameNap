@@ -129,7 +129,7 @@ function homeService(id, name, line, control, now, on, signIn) {
   const busy = list.filter(a => !a.out && within(a.key, on)).length, one = list.length === 1 && !list[0].out;
   return fold(`home:${id}`, {
     badge: badge(id), title: name, first: true, attrs: html`${color(id)} ${raw(busy ? 'data-on=""' : "")}`,
-    line: one ? within(list[0].key, line) : html`${t("n_accounts", list.length)}${busy > 0 && (id === "valorant" ? ` · ${within(list.find(a => !a.out && within(a.key, on)).key, valorantLine)}` : ` · ${t(busy === 1 ? "one_on" : "n_on", busy)}`)}`,
+    line: one ? isOpen("home:" + id, true) ? t("one_account") : within(list[0].key, line) : html`${t("n_accounts", list.length)}${busy > 0 && (id === "valorant" ? ` · ${within(list.find(a => !a.out && within(a.key, on)).key, valorantLine)}` : ` · ${t(busy === 1 ? "one_on" : "n_on", busy)}`)}`,
     body: () => html`<div class="list">${list.map(a => homeRow(id, a, line, control, now))}</div>`,
   });
 }
@@ -163,7 +163,7 @@ function shopHome(id) {
   if (!list.length) return "";
   const line = shop => shop.offers.some(o => o.state === "claiming") ? t("o_claiming") : shopLine(shop), waiting = shop => shop.offers.find(needsYou), left = list.filter(a => waiting(of(a))).length;
   return fold(`home:${id}`, {
-    badge: badge(id), title: SHOPS[id], first: true, attrs: html`${color(id)} ${raw(left ? 'data-on=""' : "")}`, line: list.length === 1 ? line(of(list[0])) : html`${t("n_accounts", list.length)}${left > 0 && ` · ${t("n_waiting", left)}`}`,
+    badge: badge(id), title: SHOPS[id], first: true, attrs: html`${color(id)} ${raw(left ? 'data-on=""' : "")}`, line: list.length === 1 ? isOpen("home:" + id, true) ? t("one_account") : line(of(list[0])) : html`${t("n_accounts", list.length)}${left > 0 && ` · ${t("n_waiting", left)}`}`,
     body: () => html`<div class="list">${list.map(a => { const shop = of(a), o = waiting(shop); return html`<div class="stack" data-key="h${a.key}"><div class="row">${face(a)}<span class="grow"><b class="clip">${a.name}</b><span class="muted small clip">${a.out ? t("shop_signed_out") : line(shop)}</span></span>${a.out ? html`<button class="btn slim" data-act="signIn" data-arg="${a.key}">${t("sign_in")}</button>` : toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${a.name}`, a.key)}</div>
       ${o && html`<div class="row">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${t("ends", fmt.date(o.end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${a.key}|${o.id}">${t("claim")}</button></div>`}</div>`; })}</div>`,
   });

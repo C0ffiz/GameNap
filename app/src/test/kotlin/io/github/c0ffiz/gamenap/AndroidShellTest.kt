@@ -142,6 +142,28 @@ class AndroidShellTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun `a store's terms are the user's to accept`() {
+        val screen = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "epic@2")).setup()
+        val step = io.github.c0ffiz.gamenap.core.stores.NeedsConsent(true, "https://legal.epicgames.com/privacy-policy", "ticket")
+        fun ask(button: Int, first: (android.app.AlertDialog) -> Unit = {}): Boolean? {
+            var answer: Boolean? = null
+            app.miner.scope.launch(kotlinx.coroutines.Dispatchers.Main) { answer = screen.get().askConsent(step) }
+            waitFor("question") { org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()?.isShowing == true }
+            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            first(dialog)
+            dialog.getButton(button).performClick()
+            waitFor("answer") { answer != null }
+            return answer
+        }
+        assertEquals(true, ask(android.app.AlertDialog.BUTTON_POSITIVE) { dialog ->
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick()
+            assertTrue("reading leaves the question open", dialog.isShowing)
+            assertEquals("https://legal.epicgames.com/privacy-policy", shadowOf(screen.get()).nextStartedActivity.dataString)
+        })
+        assertEquals(false, ask(android.app.AlertDialog.BUTTON_NEGATIVE))
+        screen.pause().stop().destroy()
+    }
+
     @Test fun `Riot's answer is caught while the page passes through it`() {
         val controller = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "valorant")).setup()
         val root = controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup

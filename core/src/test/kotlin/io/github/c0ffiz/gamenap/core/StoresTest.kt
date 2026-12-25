@@ -23,6 +23,7 @@ internal class FakeEpic : Dispatcher() {
     val owned = CopyOnWriteArrayList(listOf("ns-old"))
     @Volatile var refresh = "refresh-1"
     @Volatile var sessionAlive = true
+    val accepted = CopyOnWriteArrayList<String>()
     val server = MockWebServer().apply { dispatcher = this@FakeEpic; start() }
     private val url = server.url("/").toString().trimEnd('/')
     val endpoints = EpicEndpoints("$url/account", "$url/library", "$url/catalog", "$url/promotions")
@@ -47,12 +48,14 @@ internal class FakeEpic : Dispatcher() {
         val signedIn = request.headers["Authorization"].orEmpty().startsWith("bearer access")
         return when {
             path == "/account/oauth/token" -> when {
+                "client_credentials" in body -> MockResponse(body = """{"access_token":"app"}""")
                 "refresh_token=" in body && (!sessionAlive || refresh !in body) -> MockResponse(code = 400, body = """{"errorCode":"errors.com.epicgames.account.auth_token.invalid_refresh_token"}""")
                 else -> {
                     refresh = "refresh-${refresh.substringAfter('-').toInt() + 1}"
                     MockResponse(body = obj("access_token" to "access", "expires_in" to 28800, "refresh_token" to refresh, "account_id" to person.first, "displayName" to person.second).toString())
                 }
             }
+            path.startsWith("/account/public/corrections/") -> { accepted += "$path ${request.headers["Authorization"]} $body"; MockResponse(code = 204) }
             path == "/promotions" -> MockResponse(body = obj("data" to obj("Catalog" to obj("searchStore" to obj("elements" to listOf(
                 *surprises, element("a", "ns-a", -20, 50), element("old", "ns-old", -20, 50), element("soon", "ns-soon", 50, 90, upcoming = true),
                 element("sale", "ns-sale", -20, 50, percent = 50), element("gone", "ns-gone", -90, -50), obj("title" to "no promotion", "promotions" to null),
@@ -290,6 +293,14 @@ class StoresTest {
         assertFalse(app.signIn("epic", redirect, "loading"))
         val terms = runCatching { app.signIn("epic", redirect, """{"errorCode":"errors.com.epicgames.oauth.corrective_action_required","metadata":{"correctiveAction":"EULA_ACCEPTANCE"}}""") }
         assertEquals("EULA_ACCEPTANCE", terms.exceptionOrNull()?.message)
+
+        // as Epic answered a second account on 2026-12-25
+        val asked = runCatching { app.signIn("epic", redirect, """{"errorCode":"errors.com.epicgames.oauth.corrective_action_required","message":"Corrective action is required to continue.","metadata":{"correctiveAction":"PRIVACY_POLICY_ACCEPTANCE","continuation":"ac903517"}}""") }
+        val step = asked.exceptionOrNull() as NeedsConsent
+        assertTrue(step.privacy)
+        assertEquals("nothing is accepted without the user", emptyList<String>(), epic.accepted)
+        app.agree("epic", step)
+        assertEquals(listOf("""/account/public/corrections/acceptPrivacyPolicy bearer app {"continuation":"ac903517"}"""), epic.accepted)
         assertEquals("bad_code", runCatching { app.call("stores.code", obj("shop" to "epic", "code" to "hello")) }.exceptionOrNull()?.message)
         app.call("stores.code", obj("shop" to "epic", "code" to login))
         assertEquals("Tester", app.stores.shops[0].user)

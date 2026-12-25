@@ -9,6 +9,7 @@ import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
 import io.github.c0ffiz.gamenap.core.stores.EpicShop
 import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
 import io.github.c0ffiz.gamenap.core.stores.GogShop
+import io.github.c0ffiz.gamenap.core.stores.NeedsConsent
 import io.github.c0ffiz.gamenap.core.stores.Page
 import io.github.c0ffiz.gamenap.core.stores.Pages
 import io.github.c0ffiz.gamenap.core.stores.StoresEngine
@@ -265,6 +266,8 @@ class MinerApp(
     /** Pages where the user signs in: a shop's (`epic`, `epic@2`), or `valorant`. */
     fun signInPage(site: String): String = if (seatBase(site) == "valorant") valorant.loginUrl else stores.loginUrl(site)
     suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (seatBase(site) == "valorant") signInValorant(seatId(site), url) else stores.signIn(site, url, pageText) }
+    suspend fun agree(site: String, step: NeedsConsent) = onEngine { shops.first { it.id == site }.agree(step); log.info(site, "sign-in: the user accepted the ${step.message}") }
+
     /** Where to continue a sign-in that ended on another page of the shop; null: it is still going on. */
     fun strayed(site: String, url: String): String? = shops.firstOrNull { it.id == site }?.strayed(url)
     private suspend fun signInValorant(id: String, url: String): Boolean {

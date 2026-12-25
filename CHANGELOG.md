@@ -9,6 +9,7 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 - Every platform, game and library opens to a drop-down per account, each with its own switch and settings
 - Stores: one button to add an account, and each one shows its name and e-mail
 - VALORANT: buy today's offers, the night market and accessories in the app, after you confirm
+- Fixed: Epic accounts that still had to accept its privacy policy couldn't sign in
 
 **Português**
 
@@ -16,6 +17,7 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 - Cada plataforma, jogo e biblioteca abre em um dropdown por conta, com botão e ajustes próprios
 - Lojas: um só botão para adicionar conta, e cada uma mostra nome e e-mail
 - VALORANT: compre as ofertas do dia, do Mercado Noturno e os acessórios no app, depois de confirmar
+- Corrigido: contas da Epic que ainda não aceitaram a política de privacidade não conseguiam entrar
 
 ## 2.3.0
 

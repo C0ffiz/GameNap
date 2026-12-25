@@ -23,4 +23,11 @@
     <string name="valorant_signed_out">Entre de novo no VALORANT</string>
     <string name="riot_stay_signed_in">Marque “Manter login” para o app checar a sua loja sozinho.</string>
     <string name="same_account">Esta conta já está no app.</string>
+    <string name="accept_privacy">A Epic pede que você aceite a política de privacidade dela</string>
+    <string name="accept_eula">A Epic pede que você aceite o contrato de licença dela</string>
+    <string name="accept_message">É pedido uma vez por conta, para usá-la fora do programa da Epic. Sem isso o login não continua.</string>
+    <string name="accept">Aceitar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="read">Ler</string>
+    <string name="finish_on_page">A Epic precisa de mais um passo nesta página. O login continua sozinho em um minuto.</string>
 </resources>

@@ -2,6 +2,7 @@ package io.github.c0ffiz.gamenap
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Presentation
 import android.app.job.JobInfo
 import android.app.job.JobParameters
@@ -9,10 +10,12 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -34,6 +37,7 @@ import io.github.c0ffiz.gamenap.core.SameAccount
 import io.github.c0ffiz.gamenap.core.json
 import io.github.c0ffiz.gamenap.core.seatBase
 import io.github.c0ffiz.gamenap.core.stores.ClaimEnd
+import io.github.c0ffiz.gamenap.core.stores.NeedsConsent
 import io.github.c0ffiz.gamenap.core.stores.Page
 import io.github.c0ffiz.gamenap.core.stores.Pages
 import kotlinx.coroutines.CancellationException
@@ -255,6 +259,22 @@ class StoreActivity : Activity() {
     }
 
     private var done = false
+    private var asked = ""
+
+    /** The shop's condition, for the user to read, accept or refuse; nothing is accepted on its own. */
+    internal suspend fun askConsent(step: NeedsConsent): Boolean = suspendCancellableCoroutine { answer ->
+        val text = app.localized
+        val dialog = AlertDialog.Builder(this).setTitle(text.getString(if (step.privacy) R.string.accept_privacy else R.string.accept_eula)).setMessage(text.getString(R.string.accept_message))
+            .setPositiveButton(text.getString(R.string.accept)) { _, _ -> if (answer.isActive) answer.resume(true) }
+            .setNegativeButton(text.getString(R.string.cancel)) { _, _ -> if (answer.isActive) answer.resume(false) }
+            .setNeutralButton(text.getString(R.string.read), null)
+            .setOnCancelListener { if (answer.isActive) answer.resume(false) }.create()
+        dialog.show()
+        // reading doesn't close the question
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(step.document))) } }
+        answer.invokeOnCancellation { runCatching { dialog.dismiss() } }
+    }
+
     /** An address for the log: no query, it may hold codes. */
     private fun place(url: String) = url.substringAfter("//").substringBefore('?').substringBefore('#').take(80)
 
@@ -284,6 +304,13 @@ class StoreActivity : Activity() {
             } catch (e: SameAccount) {
                 Toast.makeText(this, app.localized.getString(R.string.same_account), Toast.LENGTH_LONG).show()
                 return finish()
+            } catch (e: NeedsConsent) {
+                // asked once per ticket: if the shop asks again for the same, its own page must solve it
+                if (e.ticket == asked) { app.miner.log.warn(shop, "sign-in: ${e.message} again"); say(R.string.finish_on_page); hint.visibility = View.VISIBLE; page.open(ACCOUNT); asked = ""; delay(60_000); page.open(app.miner.signInPage(shop)); continue }
+                asked = e.ticket
+                if (!askConsent(e)) return finish()
+                try { app.miner.agree(shop, e) } catch (x: IOException) { app.miner.log.warn(shop, "sign-in: ${e.message}: ${x.message}") }
+                page.open(app.miner.signInPage(shop))
             } catch (e: Exception) { // the page explains itself; the code goes to the log for a report
                 app.miner.log.warn(shop, "sign-in: ${e.message}")
                 hint.text = app.localized.getString(R.string.sign_in_problem, e.message)
@@ -333,6 +360,8 @@ class StoreActivity : Activity() {
     }
 
     companion object {
+        /** Epic shows what an account still owes after a sign-in here. */
+        private const val ACCOUNT = "https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Faccount%2Fpersonal"
         const val SHOP = "shop"
         const val OFFER = "offer"
     }
