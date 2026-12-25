@@ -54,6 +54,19 @@ class LinkKeeperTest {
         assertEquals(listOf<Long?>(null), downs)
     }
 
+    @Test fun `a connection is never closed by an order given before it was opened`() {
+        repeat(150) { round ->
+            on { want(true) }
+            waitFor("up") { link.up }
+            on { stop(); want(true) }
+            waitFor("up again") { link.up }
+            Thread.sleep(2)
+            on { stop() }
+            assertEquals("round $round", 2 * (round + 1), link.connections)
+        }
+        assertTrue("nothing dropped by itself", downs.all { it == null })
+    }
+
     @Test fun `reopening the app within a minute keeps the connection`() {
         on { want(true) }
         waitFor("up") { link.up }

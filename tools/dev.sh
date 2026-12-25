@@ -21,8 +21,9 @@ case "${1:-test}" in
     node -e 'import("./tools/ui_sample.mjs").then(m => require("fs").writeFileSync("tools/ui_sample.json", JSON.stringify(m.sampleState())))'
     node tools/ui_test.mjs & ui=$!
     node tools/claim_test.mjs & claim=$!
-    gradle --continue :core:test :app:testDebugUnitTest :app:lintDebug
-    wait $ui; wait $claim
+    failed=0
+    gradle --continue :core:test :app:testDebugUnitTest :app:lintDebug || failed=1
+    wait $ui || failed=1; wait $claim || failed=1
     python3 - <<'PY'
 import glob, re
 total = 0
@@ -30,8 +31,11 @@ for f in sorted(glob.glob("*/build/test-results/*/*.xml")):
     name, tests, skipped, failures, errors = re.search(r'<testsuite name="(?:.*\.)?(\w+)" tests="(\d+)" skipped="(\d+)" failures="(\d+)" errors="(\d+)"', open(f).read()).groups()
     total += int(tests)
     print(f"{name}: {tests} tests, {int(failures) + int(errors)} failed")
+    for test, message in re.findall(r'<testcase name="([^"]+)"[^>]*>\s*<failure message="([^"]*)', open(f).read()):
+        print(f"  FAILED {test}: {message[:300]}")
 print(f"{total} engine/Android tests")
 PY
+    exit $failed
     ;;
   apk)
     kind=${2:-debug}

@@ -211,6 +211,7 @@ class StoresTest {
         waitFor("claim") { offer().str("state") == "claimed" }
         assertEquals("Circle Empires", offer().str("title"))
         assertEquals("https://images.gog-statics.com/x.jpg", offer().str("image"))
+        waitFor("told") { platform.events.isNotEmpty() }
         assertEquals("gog" to "game", platform.events.single().let { it.service to it.kind })
         assertEquals(listOf("Game 1", "Game 2"), app.stores.state("gog").library.map { it.title })
         assertEquals("https://images-1.gog.com/1_392.jpg", app.stores.state("gog").library[0].image)

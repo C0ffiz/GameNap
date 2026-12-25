@@ -4,10 +4,9 @@ import io.github.c0ffiz.gamenap.core.Backoff
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Keeps one connection up while it is wanted, and is the only place that decides to connect.
@@ -41,7 +40,13 @@ class LinkKeeper(
     private var timer: Job? = null
     private var linger: Job? = null
     private val backoff = Backoff(120.0)
-    private val order = Mutex()
+    /**
+     * Opening and closing, one after the other in the order they were asked for. Two coroutines and a
+     * lock were not enough: the close of the old connection could run after the new one was opened.
+     */
+    private val steps = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+
+    init { scope.launch(Dispatchers.IO) { for (step in steps) step() } }
 
     val up get() = state == State.UP
     var connections = 0; private set
@@ -99,13 +104,13 @@ class LinkKeeper(
         val mine = ++id
         val failed = failures
         onConnecting()
-        scope.launch(Dispatchers.IO) { order.withLock { if (mine == id) open(mine, failed) } }
+        steps.trySend { if (mine == id) open(mine, failed) }
         timer = scope.launch { delay(45 * second); if (mine == id && state == State.CONNECTING) shut() } // nothing answered at all
     }
 
     private fun shut(seconds: Int = 0) {
         if (state != State.UP && state != State.CONNECTING) return
-        scope.launch(Dispatchers.IO) { order.withLock { close() } }
+        steps.trySend { close() }
         down(seconds)
     }
 

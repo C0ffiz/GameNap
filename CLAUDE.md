@@ -48,6 +48,8 @@ Rules: every engine runs on `MinerApp.scope`'s single-threaded dispatcher (no lo
 `tools/ui_sample.mjs` too (AppTest compares them). The WebView has a native bridge: never insert unescaped
 text (`raw()` only for constants).
 
+A test that fails only on GitHub: repeat it here with little CPU (`taskset -c 0`, several at once) before calling it flaky.
+
 ## Live tests
 
 - Twitch: `tools/dev.sh run --data DIR`; login = the `#access_token=` redirect URL. With an environment network secret (`Authorization: OAuth <token>` for gql/id.twitch.tv) use
@@ -77,6 +79,7 @@ Steam
 - Connection events arrive late: 2.0.0 took the old connection's "disconnected" for the new one's and reconnected every
   2 s until Steam rejected the session. `LinkKeeper` numbers each attempt and ignores stale news; waits only reset after
   a minute online. Watch "N connections since the app started" in the self-test report.
+  Its orders to open and close go through one queue: as separate coroutines, a late close dropped the new connection.
 - A refused saved sign-in (InvalidPassword) may be temporary: the token is dropped only after refusals for 2+ minutes.
   Token renewal cancels the old token, so it is only asked for near expiry.
 - Its `SteamAuthTicket` waits for a job id Steam no longer echoes: use our `TicketHandler` (matches by CRC).
