@@ -13,7 +13,9 @@ data class Items(
     /** Every copy of a buddy and which buddy (level) it is: two copies dress two guns. */
     val buddies: Map<String, String> = emptyMap(),
     val sprays: Set<String> = emptySet(), val flex: Set<String> = emptySet(), val cards: Set<String> = emptySet(), val titles: Set<String> = emptySet(),
-)
+) {
+    fun has(id: String) = id in sprays || id in flex || id in cards || id in titles || id in buddies.values
+}
 
 /** A loadout kept on the phone under a name. */
 @Serializable data class Preset(val id: String, val name: String, val loadout: JsonObject)

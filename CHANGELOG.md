@@ -3,6 +3,16 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.5.0
+
+- VALORANT: one wish list for every account, now with buddies, sprays, cards and titles
+- VALORANT: the pass tells how much XP a day is missing to finish in time
+
+**Português**
+
+- VALORANT: uma lista de desejos para todas as contas, agora com chaveiros, sprays, cartões e títulos
+- VALORANT: o passe diz quanto XP por dia falta para terminar a tempo
+
 ## 2.4.0
 
 - As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, each in its own drop-down, all working

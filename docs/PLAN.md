@@ -9,18 +9,18 @@ desenvolvimento, e a caixa marcada aqui com o que ficou de fora. Main só com o 
 real só reversível e desfeita em seguida. Continua proibido: travar ou escolher agente, sair de partida, falsificar patente/nível/presença,
 revelar nome oculto, rotular jogadores ("deranker"), prever vitória. Lineups do tracker.gg, rede social/chat próprios, Wear OS e console: não.
 
-## 0. Sondagem no autoteste (decide as etapas 2, 5, 8 e 9)
+## 0. Sondagem no autoteste (decide as etapas 2, 3, 6, 9 e 10)
 
 O login atual pede só `account openid`. O ValoStax diz que com ele as configurações do jogo (onde fica a mira) respondem **403**; o
 RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a conta real, responde. Tudo aqui só lê.
-- [ ] Ajustes > Autoteste mostra, por conta do VALORANT, o que cada endereço responde: configurações com o token atual e com um token de mais
+- [x] (falta rodar no celular) Ajustes > Autoteste, linhas "Valorant reach": mostra, por conta do VALORANT, o que cada endereço responde: configurações com o token atual e com um token de mais
       permissões (`link ban lol_region lol summoner offline_access`, sem as `riot://…`), correio, grupo (`glz`), chat (PAS), punições e ranking.
 
 ## 1. Desejos e passe
 
-- [ ] Lista de desejos única: vale para todas as contas; o aviso diz em qual conta a skin apareceu. Junta as listas que já existem.
-- [ ] Desejos também para sprays, cartões, chaveiros e títulos (loja de acessórios); um desejo some quando o item é comprado.
-- [ ] Ritmo do passe: XP por dia para terminar a tempo, e se o ritmo atual basta. XP por nível já está em `Pass.levels`.
+- [x] Lista de desejos única: vale para todas as contas; o aviso diz em qual conta a skin apareceu. Junta as listas que já existem.
+- [x] Desejos também para sprays, cartões, chaveiros e títulos (loja de acessórios); um desejo some quando o item é comprado.
+- [x] Ritmo do passe: XP por dia para terminar a tempo, e se o ritmo atual basta. XP por nível já está em `Pass.levels`.
 
 ## 2. Mira
 
@@ -37,37 +37,52 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
 - **O documento tem todas as configurações do jogador** (teclas, sensibilidade): ler na hora, mudar só a mira, guardar cópia do que estava, somar um
   perfil novo em vez de trocar um existente, conferir depois. O jogo aberto grava por cima: precisa estar fechado, e reabrir para ver.
 
-## 3. Carreira
+## 3. Punições (pedido de 25/12, vem antes da carreira)
+
+- [ ] Por conta, no VALORANT e no Início: se está impedida de jogar (fila, ranqueada, chat ou voz) ou banida, com motivo, quando acaba e contagem
+      regressiva; aviso quando uma punição nova aparece e quando termina. Histórico guardado só no celular.
+- [ ] Uma conta punida ou banida continua no app com esse estado à vista, sem virar "erro de login".
+- [ ] Ideia futura, **não fazer agora**: saber de erros e punições de outros usuários para desligar uma função para todos. Precisa de servidor,
+      aviso claro e consentimento. O usuário pediu para, por enquanto, olhar só as contas do próprio app, **sem capturar registros de ninguém**.
+
+`GET pd/restrictions/v3/penalties` = `{Penalties: [{ID, Expiry, GamesRemaining, InfractionID, IsAutomatedDetection, …Effect}], Infractions: [{ID, Name,
+RatingName}]}`: o motivo é a infração do `InfractionID`; o tipo é o efeito que não for nulo (`GameBanEffect`, `QueueRestrictionEffect`,
+`QueueDelayEffect`, `RankedRatingPenaltyEffect`, `PremierRestrictionEffect`, `XPMultiplierEffect`, `RiotRestrictionEffect`, `WarningEffect`). O que há
+dentro de cada efeito não está documentado: guardar no registro do aparelho os nomes dos campos quando houver um. Também existe
+`restrictions/v1/activeFutureInterventions` (o que vem a seguir por categoria de comportamento).
+Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta também.
+
+## 4. Carreira
 
 - [ ] Resumo (vitórias, sequência, K/D/A, melhor agente e mapa), filtro por modo; estatísticas por agente, arma e mapa; tempo jogado.
-- [ ] Patente de cada ato, com o triângulo; punições (`restrictions/v3/penalties`).
+- [ ] Patente de cada ato, com o triângulo.
 - [ ] Partida: economia, duelos e lances por rodada; mortes no minimapa com o replay; quem estava em grupo (`partyId`).
 
 `match-details` já traz tudo (`roundResults[].playerStats[].economy/damage/kills`, `plantLocation`, `playerLocations`). Mapa: `xMultiplier`,
 `yMultiplier`, `xScalarToAdd`, `yScalarToAdd` do valorant-api (x e y trocados). Guardar por partida só o resumo: o detalhe tem ~1 MB.
 
-## 4. Loja
+## 5. Loja
 
 - [ ] Histórico dos acessórios; busca e contagem nas lojas antigas; valor por arma.
 - [ ] Compartilhar como imagem: loja, partida, patente e arsenal.
 - [ ] Total gasto: só existe na página de compras da Riot (login próprio); ver se vale a pena.
 
-## 5. Fora do app
+## 6. Fora do app
 
 - [ ] Widgets: loja, Mercado Noturno, patente, última partida, passe, saldo. Botão rápido (loja) e atalhos do ícone (uma conta cada).
 - [ ] Correio do jogo: `https://{cluster}.pp.sgp.pvp.net/mailbox/v1/{puuid}/product/valorant`, apagar com `DELETE …/mail/{id}`.
 - [ ] Passe de evento (contratos do valorant-api com `relationType` = `Event`).
 
-## 6. Arsenal
+## 7. Arsenal
 
 - [ ] Sortear por raridade; ver itens que a conta não tem; sprays animados.
 
-## 7. Consulta
+## 8. Consulta
 
 - [ ] Agentes (habilidades, falas), mapas, armas, patentes; ranking (`mmr/v1/leaderboards/affinity/{região}/queue/competitive/season/{ato}`);
       perfil público de quem não esconde o nome; notícias.
 
-## 8. Partida ao vivo (conexão constante, gasta bateria: só enquanto ligado pelo usuário)
+## 9. Partida ao vivo (conexão constante, gasta bateria: só enquanto ligado pelo usuário)
 
 - [ ] Grupo e fila: `parties/v1/players/{puuid}` → `parties/{id}`; fila, código, privacidade, pronto, tempo de fila, jogo personalizado.
 - [ ] Seleção e partida: `pregame/v1`, `core-game/v1`; patentes da sala, lado, servidor, quem usa uma skin da lista de desejos.
@@ -75,6 +90,6 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
 
 Servidor: `https://glz-{região}-1.{shard}.a.pvp.net`. Punição por excesso de consultas: no máximo uma a cada poucos segundos.
 
-## 9. Amigos
+## 10. Amigos
 
 - [ ] XMPP: quem está online e em quê, mensagens, pedidos, convites, aviso de amigo online. Token pelo PAS (`…/pas/v1/service/chat`).

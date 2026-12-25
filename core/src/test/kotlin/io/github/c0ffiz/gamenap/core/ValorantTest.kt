@@ -73,7 +73,9 @@ private class FakeRiot : Dispatcher() {
     private val items = mapOf(Arsenal.CHROMA to listOf("b-c2"), Arsenal.SPRAY to listOf("spr-1", "spr-2"), Arsenal.CARD to listOf("card-1", "card-2"), Arsenal.TITLE to listOf("title-0", "title-1")) // no answer about flex
     val server = MockWebServer().apply { dispatcher = this@FakeRiot; start() }
     private val url = server.url("/").toString().trimEnd('/')
-    val endpoints = RiotEndpoints(url, url, "$url/geo", "$url/catalog") { "$url/$it" }
+    val endpoints = RiotEndpoints(url, url, "$url/geo", "$url/catalog", { "$url/$it" }, { "$url/$it" })
+    /** The token that asked for more permissions. */
+    @Volatile private var wider = ""
 
     private fun list(vararg items: JsonObject) = MockResponse(body = obj("data" to items.toList()).toString())
     private fun skin(id: String, tier: String?, path: String = "Guns/$id") = obj(
@@ -97,6 +99,10 @@ private class FakeRiot : Dispatcher() {
         return when {
             path == "/authorize" -> {
                 assertEquals(cookies, request.headers["Cookie"])
+                if ("lol_region" in request.url.queryParameter("scope").orEmpty()) {
+                    wider = "wide"
+                    return MockResponse.Builder().code(303).addHeader("Location", "https://playvalorant.com/opt_in#access_token=wide&id_token=id&expires_in=3600").build()
+                }
                 cookies = "ssid=${++tokens}"
                 MockResponse.Builder().code(303).addHeader("Location", "https://playvalorant.com/opt_in#access_token=token-$tokens&id_token=id&expires_in=3600").addHeader("Set-Cookie", "$cookies; Path=/; Secure").build()
             }
@@ -119,8 +125,10 @@ private class FakeRiot : Dispatcher() {
             path == "/catalog/maps" -> list(obj("uuid" to "asc", "displayName" to "Ascent", "mapUrl" to "/Game/Maps/Ascent/Ascent"))
             path == "/catalog/agents" -> list(obj("uuid" to "agent-1", "displayName" to "Jett"), obj("uuid" to "agent-2", "displayName" to "Omen"))
             path == "/catalog/contracts" -> list(obj("uuid" to "bp", "displayName" to "Passe VI", "content" to obj("relationType" to "Season", "relationUuid" to "act", "chapters" to listOf(obj("levels" to listOf(
-                obj("xp" to 0, "reward" to obj("type" to "EquippableSkinLevel", "uuid" to "b-l1")), obj("xp" to 2000, "reward" to obj("type" to "EquippableCharmLevel", "uuid" to "bud-l1"))))))))
+                obj("xp" to 0, "reward" to obj("type" to "EquippableSkinLevel", "uuid" to "b-l1")), obj("xp" to 2000, "reward" to obj("type" to "EquippableCharmLevel", "uuid" to "bud-l1")))),
+                obj("isEpilogue" to true, "levels" to listOf(obj("xp" to 9000, "reward" to obj("type" to "Currency", "uuid" to "x"))))))))
             path == "/catalog/missions" -> list(obj("uuid" to "mis", "title" to "Cause dano", "type" to "EAresMissionType::Weekly", "xpGrant" to 16200, "progressToComplete" to 8000))
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" -> if (authorization == "Bearer wide" && wider == "wide") MockResponse(body = "{\"data\":\"secret...\"}".take(20)) else MockResponse(code = 403, body = "denied")
             path.startsWith("/catalog/") -> MockResponse(body = """{"data":[]}""")
             authorization != "Bearer token-$tokens" -> MockResponse(code = 400, body = """{"httpStatus":400,"errorCode":"BAD_CLAIMS"}""")
             request.headers["X-Riot-Entitlements-JWT"] != "ent" || request.headers["X-Riot-ClientVersion"] != "release-13.11" -> MockResponse(code = 403)
@@ -198,7 +206,7 @@ class ValorantTest {
         val match = v.arr("matches").first()
         assertEquals(listOf("Ascent", "Jett", "3", "1", "20", "25", "21"), listOf("map", "agent", "us", "them", "kills", "headshots", "rr").map { match.str(it) })
         assertEquals("Cause dano", v.obj("pass").arr("missions").single().str("title"))
-        assertEquals("Buddy", v.obj("pass").arr("next").single().str("name"))
+        assertEquals("Buddy", v.obj("pass").arr("next").first().str("name"))
         val skins = runBlocking { app.call("valorant.skins", obj()) } as JsonArray
         assertEquals("no standard looks, no random favorites", setOf("a", "b", "k"), skins.map { it.str("id") }.toSet())
         val board = runBlocking { app.call("valorant.match", obj("id" to "m1")) }
@@ -226,6 +234,45 @@ class ValorantTest {
         assertEquals(listOf("wish" to "Skin b", "night" to "Skin k"), platform.events.drop(1).map { it.kind to it.title })
         app.updateSettings { it.copy(valorant = ValorantSettings(false, false, false)) }
         waitFor("no more visits") { browser.wake == null }
+    }
+
+    @Test fun `one wish list for every account and every kind of item`() {
+        runBlocking { app.call("valorant.wish", obj("id" to "bud-l1", "on" to true)) }
+        signIn()
+        val second = runBlocking { app.call("account.add", obj("service" to "valorant")) }.toString().trim('"')
+        assertEquals("a new account wants the same", v.arr("wishlist"), app.snapshot("valorant@$second").arr("wishlist"))
+        waitFor("told") { platform.events.any { it.kind == "wish" } }
+        assertEquals(listOf("Buddy", "3500 KC"), platform.events.first { it.kind == "wish" }.let { listOf(it.title, it.detail) })
+        assertTrue(v.obj("shop").arr("accessories").single().bool("wished")!!)
+        assertEquals("theirs already: worn copies count", listOf("bud-l1" to true), (runBlocking { app.call("valorant.things", obj("kind" to "buddy")) } as JsonArray).map { it.str("id") to it.bool("owned") })
+        runBlocking { app.call("valorant.wish", obj("id" to "a", "on" to true)); app.call("valorant.buy", obj("item" to "a", "cost" to 2475, "currency" to ValorantEngine.VP)) }
+        assertEquals("bought: nothing left to wish", listOf("bud-l1"), v.arr("wishlist").map { it.toString().trim('"') })
+    }
+
+    @Test fun `lists from before 2_5 join in the shared one`() {
+        val dir = tempDir()
+        java.io.File(dir, "valorant.json").writeText("""{"wishlist":["a","b"]}""")
+        java.io.File(dir, "accounts/valorant-2").mkdirs(); java.io.File(dir, "accounts/valorant-2/valorant.json").writeText("""{"wishlist":["k"]}""")
+        java.io.File(dir, "settings-v2.json").writeText("""{"accounts":[{"service":"valorant","id":"2","nick":""}]}""")
+        val old = MinerApp(dir, object : FakePlatform(MemorySecrets()) {}, "test", riotEndpoints = riot.endpoints)
+        assertEquals(setOf("a", "b", "k"), old.snapshot("valorant").arr("wishlist").map { it.toString().trim('"') }.toSet())
+    }
+
+    @Test fun `tells the pace the pass needs`() {
+        val day = 86_400_000L
+        val pass = Pass("p", "P", now - 10 * day, now + 20 * day, (0..4).map { PassLevel(if (it == 0) 0 else 10_000, "", "") } + PassLevel(50_000, "", ""), main = 5)
+        val slow = ValorantEngine.pace(pass, PassState("p", 2, 2_000, emptyList()), now)
+        assertEquals(listOf(5, 28_000, 1_400, 1_200, 4, 20), listOf("goal", "left", "perDay", "average", "reach", "days").map { slow.int(it) })
+        assertEquals("the epilogue only after the pass itself", 6 to 50_000, ValorantEngine.pace(pass, PassState("p", 5, 0, emptyList()), now).let { it.int("goal") to it.int("left") })
+        assertEquals("the last day still has a pace", 0, ValorantEngine.pace(pass, PassState("p", 6, 0, emptyList()), now + 30 * day).int("left"))
+    }
+
+    @Test fun `the self-test tells what the sign-in may do, without what it says`() {
+        signIn()
+        val lines = (runBlocking { app.call("diagnose", obj()) }).str("report")!!.lines().filter { "Valorant reach" in it }
+        assertEquals(5, lines.size)
+        assertTrue(lines.first(), lines.first().endsWith("Valorant reach: settings: HTTP 403, 6 characters; with more permissions: HTTP 200, 20 characters"))
+        assertFalse(lines.any { "secret" in it })
     }
 
     private fun buy(id: String, cost: Int, currency: String = ValorantEngine.VP) = runCatching { runBlocking { app.call("valorant.buy", obj("item" to id, "cost" to cost, "currency" to currency)) } }

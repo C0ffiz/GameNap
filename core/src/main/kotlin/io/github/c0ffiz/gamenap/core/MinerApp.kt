@@ -21,6 +21,7 @@ import io.github.c0ffiz.gamenap.core.valorant.ValorantEngine
 import io.github.c0ffiz.gamenap.core.stores.AccountShop
 import io.github.c0ffiz.gamenap.core.stores.Shop
 import io.github.c0ffiz.gamenap.core.valorant.ValorantCatalog
+import io.github.c0ffiz.gamenap.core.valorant.Wishes
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
@@ -97,8 +98,9 @@ class MinerApp(
     private val gogs = seats<Shop>("gog", { it.loggedIn }, { it.user }, { it.account }) { AccountShop(GogShop(it, it.dir, gogEndpoints), it.id) }
     private val shops get() = epics.all.values + gogs.all.values
     private val catalog = ValorantCatalog(this, dataDir, riotEndpoints.catalog) // one for everybody: it is big
-    private val valorants = seats("valorant", { it.signedIn }, { it.state.name }, { it.puuid }) { h ->
-        ValorantEngine(h, scope, h.dir, platform.pages?.of(seat("valorant", h.id)), catalog, riotEndpoints, claimSecond, nextAt = { wakeAt(seat("valorant", h.id), it) })
+    private val wishes = Wishes(dataDir) { valorants.all.keys.forEach { touch(seat("valorant", it)) } }
+    private val valorants: Seats<ValorantEngine> = seats("valorant", { it.signedIn }, { it.state.name }, { it.puuid }) { h ->
+        ValorantEngine(h, scope, h.dir, platform.pages?.of(seat("valorant", h.id)), catalog, wishes, riotEndpoints, claimSecond, nextAt = { wakeAt(seat("valorant", h.id), it) })
     }
     private val services = listOf(twitches, steams, epics, gogs, valorants).associateBy { it.service }
     private fun service(name: String?) = services[name] ?: throw IllegalArgumentException("unknown service")
@@ -418,6 +420,7 @@ class MinerApp(
             "valorant.usePreset" -> { valorant.usePreset(args.str("id")!!); JsonNull }
             "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
             "valorant.skins" -> valorant.skins()
+            "valorant.things" -> valorant.things(args.str("kind")!!)
             "valorant.skin" -> valorant.skin(args.str("id")!!)
             "valorant.match" -> valorant.match(args.str("id")!!)
             "stores.loginUrl" -> JsonPrimitive(signInPage(args.str("shop")!!))

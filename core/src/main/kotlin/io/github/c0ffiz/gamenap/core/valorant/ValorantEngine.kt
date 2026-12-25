@@ -50,13 +50,15 @@ import kotlin.random.Random
 data class ValorantState(
     val name: String = "", val tag: String = "", val level: Int = 0, val card: String = "", val title: String = "",
     val wallet: Map<String, Int> = emptyMap(), val shop: ValorantShop? = null, val rank: RankState? = null, val matches: List<Played> = emptyList(),
-    val pass: PassState? = null, val owned: Set<String> = emptySet(), val wishlist: Set<String> = emptySet(),
+    val pass: PassState? = null, val owned: Set<String> = emptySet(),
+    /** Until 2.4.0; now in [Wishes]. */
+    val wishlist: Set<String> = emptySet(),
     /** Skins of each day's shop that was read, by ISO date. */
     val days: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
     /** End of the shop and of the night market already announced. */
-    val toldDaily: Long = 0, val toldNight: Long = 0,
+    val toldDaily: Long = 0, val toldNight: Long = 0, val toldAccessories: Long = 0,
 )
 
 /**
@@ -66,7 +68,7 @@ data class ValorantState(
  */
 class ValorantEngine internal constructor(
     private val host: Host, private val scope: CoroutineScope, private val dataDir: File, private val pages: Pages?,
-    private val catalog: ValorantCatalog, private val urls: RiotEndpoints = RiotEndpoints(), private val second: Long = 1_000,
+    private val catalog: ValorantCatalog, private val wishes: Wishes, private val urls: RiotEndpoints = RiotEndpoints(), private val second: Long = 1_000,
     /** Tells when the shop should be read again; null: never. */
     private val nextAt: (Long?) -> Unit = {},
 ) {
@@ -85,6 +87,8 @@ class ValorantEngine internal constructor(
     private val details = LinkedHashMap<String, JsonElement>()
     /** Matches Riot didn't give: not asked for again until the app restarts. */
     private val gone = HashSet<String>()
+
+    init { if (state.wishlist.isNotEmpty()) { wishes.join(state.wishlist); store.update { it.copy(wishlist = emptySet()) } } }
 
     val signedIn get() = riot.signedIn
     val puuid get() = riot.puuid
@@ -105,7 +109,7 @@ class ValorantEngine internal constructor(
         log.info("valorant", "signed in, region ${riot.region}")
         problem = null
         // back after the session ended: past shops and presets are still theirs
-        change { if (it.name == name && it.tag == tag) it else ValorantState(name = name, tag = tag, wishlist = it.wishlist) }
+        change { if (it.name == name && it.tag == tag) it else ValorantState(name = name, tag = tag) }
         readAt.clear(); nextCheck = 0
         refresh()
         update()
@@ -115,7 +119,7 @@ class ValorantEngine internal constructor(
     fun signOut() {
         riot.forget()
         pages?.forget(sites)
-        change { ValorantState(wishlist = it.wishlist) }
+        change { ValorantState() }
         readAt.clear(); details.clear(); problem = null
         nextAt(null)
     }
@@ -212,23 +216,32 @@ class ValorantEngine internal constructor(
         val wants = host.settings.valorant
         val now = System.currentTimeMillis()
         fun tell(kind: String, sales: List<Sale>) {
-            val skins = sales.mapNotNull { data.skin(it.item)?.let { skin -> skin to it } }
-            if (skins.isEmpty()) return
-            val best = skins.maxBy { (skin, sale) -> (data.tiers[skin.tier]?.rank ?: -1) * 100_000 + sale.cost }.first
-            host.event(Event(now, "valorant", kind, skins.joinToString(", ") { it.first.name }, if (kind == "wish") "${skins.first().second.cost} VP" else "", best.image), record = false)
+            val items = sales.map { show(it, data) }
+            if (items.isEmpty()) return
+            val best = items.maxBy { (data.tiers[it.str("tier")]?.rank ?: -1) * 100_000 + (it.int("cost") ?: 0) }
+            val price = "${items.first().int("cost")} ${if (sales.first().currency == KC) "KC" else "VP"}"
+            host.event(Event(now, "valorant", kind, items.joinToString(", ") { it.str("name").orEmpty() }, if (kind == "wish") price else "", best.str("image").orEmpty()), record = false)
         }
         fun new(ends: Long, told: Long) = kotlin.math.abs(ends - told) > HOUR // Riot sends the seconds left: the end moves a little every time
         if (new(shop.dailyEnds, state.toldDaily)) {
             change { it.copy(toldDaily = shop.dailyEnds) }
-            val wished = shop.daily.filter { data.skin(it.item)?.id in state.wishlist }
+            val wished = shop.daily.filter { idOf(it, data) in wishes.ids }
             if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.daily) tell("shop", shop.daily)
         }
         if (shop.night.isNotEmpty() && new(shop.nightEnds, state.toldNight)) {
             change { it.copy(toldNight = shop.nightEnds) }
-            val wished = shop.night.filter { data.skin(it.item)?.id in state.wishlist }
+            val wished = shop.night.filter { idOf(it, data) in wishes.ids }
             if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.night) tell("night", shop.night)
         }
+        if (new(shop.accessoriesEnd, state.toldAccessories)) {
+            change { it.copy(toldAccessories = shop.accessoriesEnd) }
+            val wished = shop.accessories.filter { idOf(it, data) in wishes.ids }
+            if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished)
+        }
     }
+
+    /** Skins are known by the skin, the rest by the item itself. */
+    private fun idOf(sale: Sale, data: CatalogData) = data.skin(sale.item)?.id ?: sale.item
 
     /**
      * Spends the account's currency, only when the user says so: [cost] and [currency] are what the user saw and
@@ -276,6 +289,7 @@ class ValorantEngine internal constructor(
         val paid = before - (state.wallet[currency] ?: 0)
         log.info("valorant", "order ${status.ifEmpty { "without an answer" }}, paid $paid")
         if (paid <= 0 && !(skin && id in state.owned)) throw IllegalStateException(if (status == "FAILED") "buy_refused" else "buy_unknown")
+        wishes.granted(setOf(id))
         host.event(Event(System.currentTimeMillis(), "valorant", "bought", name, "", data.skin(sale.item)?.image ?: data.things[sale.item]?.image.orEmpty()), notify = false)
         obj("paid" to paid, "left" to (state.wallet[currency] ?: 0))
     }
@@ -286,7 +300,7 @@ class ValorantEngine internal constructor(
     /** The account is gone from the app. */
     fun close() { loop?.cancel(); loop = null; nextAt(null) }
 
-    fun wish(id: String, on: Boolean) = change { it.copy(wishlist = if (on) it.wishlist + id else it.wishlist - id) }
+    fun wish(id: String, on: Boolean) = wishes.set(id, on)
 
     // ---------------------------------------------------------------- profile, career, pass, skins
 
@@ -342,6 +356,8 @@ class ValorantEngine internal constructor(
     private suspend fun readOwned() {
         val levels = mine(Arsenal.LEVEL).mapNotNull { it.str("ItemID") }.toSet()
         val owned = levels.mapNotNull { catalog.data.skin(it)?.id }.toSet()
+        // bought in the game since the last look; what was already there says nothing (the wish may be for another account)
+        if (state.owned.isNotEmpty()) wishes.granted(owned - state.owned)
         change { it.copy(owned = owned, items = it.items?.copy(levels = levels)) }
     }
 
@@ -520,6 +536,12 @@ class ValorantEngine internal constructor(
         })
     }
 
+    /** Every `spray`, `card`, `buddy`, `title` or `flex` of the game. */
+    suspend fun things(kind: String): JsonElement {
+        val items = items()
+        return toJson(catalog.data.things.filter { it.value.kind == kind && it.value.name.isNotEmpty() }.map { (id, x) -> obj("id" to id, "name" to x.name, "image" to x.image, "kind" to kind, "owned" to items.has(id)) })
+    }
+
     suspend fun skin(id: String): JsonElement {
         val data = catalog.ready()
         val skin = data.skin(id) ?: throw IllegalArgumentException("unknown skin")
@@ -536,7 +558,7 @@ class ValorantEngine internal constructor(
         return obj(
             "id" to (skin?.id ?: sale.item), "name" to (skin?.name ?: thing?.name ?: "?"), "image" to (skin?.image ?: thing?.image.orEmpty()), "kind" to (if (skin != null) "skin" else thing?.kind ?: "?"),
             "tier" to skin?.tier.orEmpty(), "cost" to sale.cost, "was" to sale.was, "currency" to sale.currency,
-            "canBuy" to sale.offer.isNotEmpty(), "owned" to (skin != null && skin.id in state.owned), "wished" to (skin != null && skin.id in state.wishlist),
+            "canBuy" to sale.offer.isNotEmpty(), "owned" to (if (skin != null) skin.id in state.owned else state.items?.has(sale.item) == true), "wished" to (idOf(sale, data) in wishes.ids),
         )
     }
 
@@ -576,10 +598,11 @@ class ValorantEngine internal constructor(
                 obj(
                     "name" to pass?.name.orEmpty(), "ends" to (pass?.end ?: 0), "level" to p.level, "levels" to (pass?.levels?.size ?: 0), "xp" to p.xp, "need" to (pass?.levels?.getOrNull(p.level)?.xp ?: 0),
                     "next" to (pass?.levels?.drop(p.level)?.take(5)?.map(::reward) ?: emptyList()),
+                    "pace" to pass?.let { pace(it, p, now) },
                     "missions" to p.missions.mapNotNull { m -> data.missions[m.id]?.let { obj("title" to it.title, "done" to (if (m.complete) it.goal else m.done), "goal" to it.goal, "xp" to it.xp, "weekly" to it.weekly, "complete" to m.complete, "ends" to m.ends) } },
                 )
             },
-            "owned" to s.owned.toList(), "wishlist" to s.wishlist.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
             "days" to s.days.entries.reversed().take(60).map { (day, ids) -> obj("day" to day, "skins" to ids.mapNotNull { data.skins[it] }.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }) },
         )
@@ -591,6 +614,12 @@ class ValorantEngine internal constructor(
         d.check("Valorant shop") { if (!signedIn) throw Skip("not signed in"); parseShop(riot.call("POST", "/store/v3/storefront/{me}", "{}"), System.currentTimeMillis()).let { "${it.daily.size} today, ${it.accessories.size} accessories, ${it.bundles.size} bundles, night market ${if (it.night.isEmpty()) "closed" else "open"}" } }
         d.check("Valorant career") { if (!signedIn) throw Skip("not signed in"); "rank ${riot.call("GET", "/mmr/v1/players/{me}").obj("LatestCompetitiveUpdate").int("TierAfterUpdate") ?: "none"}, ${riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").size} recent matches" }
         d.check("Valorant loadout") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", Arsenal.PATH).let { "${it.arr("Guns").size} weapons, ${it.arr("ActiveExpressions").size} expressions, v${it.int("Version")}" } }
+        // what the web sign-in is allowed to do: decides whether the crosshair, the mail, the party and the friends are possible (docs/PLAN.md)
+        for ((name, server, path) in listOf(
+            Triple("settings", "player-preferences-usw2.pp.sgp.pvp.net", "/playerPref/v3/getPreference/Ares.PlayerSettings"),
+            Triple("mail", "{cluster}.pp.sgp.pvp.net", "/mailbox/v1/{me}/product/valorant"), Triple("party", "glz-{region}-1.{shard}.a.pvp.net", "/parties/v1/players/{me}"),
+            Triple("chat", "riot-geo.pas.si.riotgames.com", "/pas/v1/service/chat"), Triple("penalties", "pd.{shard}.a.pvp.net", "/restrictions/v3/penalties"),
+        )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + if (name == "settings") "; with more permissions: ${riot.probe(server, path, "link ban lol_region lol summoner offline_access")}" else "" }
         d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }
     }
 
@@ -602,6 +631,18 @@ class ValorantEngine internal constructor(
         private const val HOUR = 60 * MINUTE
 
         private fun time(iso: String?) = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
+
+        /** How much a day is missing to finish the pass, and how much a day it has been so far. The epilogue only counts once the pass itself is done. */
+        internal fun pace(pass: Pass, state: PassState, now: Long): JsonObject {
+            val goal = if (state.level < pass.main) pass.main else pass.levels.size
+            val left = (pass.levels.subList(minOf(state.level, goal), goal).sumOf { it.xp } - state.xp).coerceAtLeast(0)
+            val earned = pass.levels.take(state.level).sumOf { it.xp } + state.xp
+            fun days(from: Long, to: Long) = ((to - from) / (24.0 * HOUR)).coerceAtLeast(1.0)
+            val average = earned / days(pass.start, now)
+            var reach = earned + average * days(now, pass.end)
+            val level = pass.levels.indexOfFirst { reach -= it.xp; reach < 0 }.let { if (it < 0) pass.levels.size else it }
+            return obj("goal" to goal, "left" to left, "perDay" to (left / days(now, pass.end)).toInt(), "average" to average.toInt(), "reach" to level, "days" to days(now, pass.end).toInt())
+        }
 
         /** Usual shop price by rarity; the real one is only known while the skin is in a shop. Knives cost twice as much. */
         internal fun standardPrice(skin: Skin, data: CatalogData): Int {

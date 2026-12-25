@@ -16,6 +16,8 @@ class RiotEndpoints(
     val geo: String = "https://riot-geo.pas.si.riotgames.com",
     val catalog: String = "https://valorant-api.com/v1",
     val playerData: (shard: String) -> String = { "https://pd.$it.a.pvp.net" },
+    /** Riot's other servers, by name. */
+    val server: (name: String) -> String = { "https://$it" },
 )
 
 /**
@@ -72,9 +74,9 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
     }
 
     /** What a browser does when it comes back to the page, without loading it. */
-    private suspend fun renewOverHttp(): Map<String, String>? {
+    private suspend fun renewOverHttp(login: String = LOGIN): Map<String, String>? {
         val cookies = pages?.cookies(urls.auth) ?: return null
-        val answer = runCatching { host.http.request("GET", LOGIN, mapOf("Cookie" to cookies, "User-Agent" to BROWSER), maxTries = 2, followRedirects = false, base = urls.auth) }.getOrNull() ?: return null
+        val answer = runCatching { host.http.request("GET", login, mapOf("Cookie" to cookies, "User-Agent" to BROWSER), maxTries = 2, followRedirects = false, base = urls.auth) }.getOrNull() ?: return null
         val found = fragment(answer.location.orEmpty()) ?: return null
         pages.keepCookies(urls.auth, answer.setCookies) // they are renewed too, or the session would end in a week
         return found
@@ -117,7 +119,26 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
         throw IOException("not reached")
     }
 
+    /**
+     * For the self-test: how a server answers this account, with today's token or with one that asks for [more]
+     * permissions (which is then thrown away). Only the status and the size, never what it says.
+     */
+    suspend fun probe(server: String, path: String, more: String? = null, method: String = "GET"): String {
+        ready()
+        var token = access
+        var pass = entitlement
+        if (more != null) {
+            token = turn.withLock { renewOverHttp(LOGIN + "%20" + more.replace(" ", "%20")) }?.get("access_token") ?: return "no token with more permissions"
+            val answer = host.http.request("POST", "${urls.entitlements}/api/token/v1", mapOf("Authorization" to "Bearer $token"), "{}", maxTries = 2)
+            pass = runCatching { json.parseToJsonElement(answer.body).str("entitlements_token") }.getOrNull() ?: return "no entitlement with more permissions"
+        }
+        val headers = mapOf("Authorization" to "Bearer $token", "X-Riot-Entitlements-JWT" to pass, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
+        val answer = host.http.request(method, urls.server(server.replace("{region}", region).replace("{shard}", shard).replace("{cluster}", CLUSTERS[shard] ?: "usw2")) + path.replace("{me}", puuid), headers, maxTries = 2)
+        return "HTTP ${answer.status}, ${answer.body.length} characters"
+    }
+
     companion object {
+        private val CLUSTERS = mapOf("na" to "usw2", "eu" to "euc1", "ap" to "apse1", "kr" to "apne1")
         const val LOGIN = "/authorize?redirect_uri=https%3A%2F%2Fplayvalorant.com%2Fopt_in&client_id=play-valorant-web-prod&response_type=token%20id_token&nonce=1&scope=account%20openid"
         private const val BROWSER = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 

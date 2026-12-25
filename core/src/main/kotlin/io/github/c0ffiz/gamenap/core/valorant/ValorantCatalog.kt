@@ -20,7 +20,7 @@ import java.time.Instant
 @Serializable data class Rank(val name: String, val icon: String, val color: String)
 @Serializable data class Place(val name: String, val image: String)
 @Serializable data class PassLevel(val xp: Int, val type: String, val item: String)
-@Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>)
+@Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>, /** Levels before the epilogue, which is extra. */ val main: Int = levels.size)
 @Serializable data class Mission(val title: String, val goal: Int, val xp: Int, val weekly: Boolean)
 @Serializable data class Season(val name: String, val start: Long, val end: Long)
 
@@ -133,9 +133,10 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
             ranks = list("competitivetiers").lastOrNull().arr("tiers").associate { (it.int("tier") ?: 0) to Rank(it.str("tierName").orEmpty(), it.str("largeIcon") ?: it.str("smallIcon").orEmpty(), "#" + it.str("color").orEmpty().take(6)) },
             passes = list("contracts").filter { it.obj("content").str("relationType") == "Season" }.mapNotNull { c ->
                 val season = seasons[c.obj("content").str("relationUuid")] ?: return@mapNotNull null
-                Pass(c.str("uuid")!!, c.str("displayName").orEmpty(), season.start, season.end, c.obj("content").arr("chapters").flatMap { it.arr("levels") }.map { x ->
+                val chapters = c.obj("content").arr("chapters")
+                Pass(c.str("uuid")!!, c.str("displayName").orEmpty(), season.start, season.end, chapters.flatMap { it.arr("levels") }.map { x ->
                     PassLevel(x.int("xp") ?: 0, x.obj("reward").str("type").orEmpty(), x.obj("reward").str("uuid").orEmpty())
-                })
+                }, main = chapters.filter { it.bool("isEpilogue") != true }.sumOf { it.arr("levels").size })
             },
             missions = list("missions").associate { it.str("uuid")!! to Mission(it.str("title").orEmpty(), it.int("progressToComplete") ?: 1, it.int("xpGrant") ?: 0, it.str("type").orEmpty().endsWith("Weekly")) },
             seasons = seasons, weapons = weapons,
