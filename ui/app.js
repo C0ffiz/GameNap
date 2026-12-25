@@ -452,7 +452,7 @@ function valorantPage() {
   if (!list.length) return valorantLogin();
   return html`${list.map(a => accountFold(a, "valorant", { line: () => html`${a.name !== S.valorant.name && S.valorant.name}<span class="tagline">#${S.valorant.tag}</span> · ${valorantLine()}`, again: valorantLogin, body: () => html`${valorantCard(S.valorant)}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
-    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
+    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
 }
 const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
 function valShop() {
@@ -504,6 +504,56 @@ function valPass() {
       ${p.next.length > 0 && html`<div class="list">${p.next.map((x, i) => html`<div class="row">${x.image ? html`<img class="thumb" style="object-fit:contain" src="${x.image}" alt="" loading="lazy">` : html`<span class="frame thumb"></span>`}<span class="grow clip2 small">${x.name}</span><span class="muted small num">${p.level + i + 1}</span></div>`)}</div>`}</section>`}
     ${p.missions.length > 0 ? html`<section class="stack"><h2>${t("v_missions")}</h2><div class="card flush list">${p.missions.map(m => html`<div class="stack tight"><div class="row"><span class="grow">${m.title}</span><span class="tick ${m.complete ? "on" : ""}">${icon("check", "sm")}</span></div>${bar(m.goal ? Math.min(1, m.done / m.goal) : 0, m.complete ? "done" : "")}<div class="row muted small num"><span class="grow">${fmt.number(m.done)}/${fmt.number(m.goal)}</span><span>${fmt.number(m.xp)} XP</span></div></div>`)}</div></section>` : empty("check", t("v_no_missions"))}`;
 }
+// ---------------------------------------------------------------- Valorant: what is worn
+
+const gunOf = id => S.valorant.loadout.guns.find(g => g.id === id);
+function valGear() {
+  const v = S.valorant, l = v.loadout;
+  if (!l) return empty("list", t(v.busy.includes("gear") || v.busy.includes("profile") ? "loading" : "shop_error"));
+  const place = (label, x, arg) => html`<button class="row" style="width:100%" data-act="gear" data-arg="${arg}">${x.image && img(x.image, "thumb")}<span class="grow"><span class="muted small">${label}</span><b class="clip">${x.name || t("v_none")}</b></span>${icon("chevron", "sm")}</button>`;
+  return html`<section class="stack"><div class="row"><h2 class="grow">${t("v_presets")}</h2>${l.canUndo && html`<button class="btn slim" data-act="gearUndo">${t("undo")}</button>`}</div>
+      <div class="chips line">${l.presets.map(p => html`<button class="chip ${p.on ? "on" : ""}" data-act="preset" data-arg="${p.id}"><span class="clip">${p.name}</span></button>`)}<button class="chip" data-act="preset">${icon("plus", "sm")}${t("v_preset_new")}</button></div>
+      <button class="btn wide" data-act="gearShuffle">${icon("refresh", "sm")}${t("v_shuffle")}</button></section>
+    <section class="card flush list">${place(t("v_card"), l.card, "card")}${place(t("v_title"), l.title, "title")}</section>
+    <section class="stack"><h2>${t("v_wheel")}</h2><div class="wheel">${l.wheel.map((x, i) => html`<button data-act="gear" data-arg="expression|${i}" aria-label="${t("v_wheel")} ${i + 1}: ${x.name}">${x.image && html`<img src="${x.image}" alt="" loading="lazy">`}</button>`)}</div></section>
+    ${[...new Set(l.guns.map(g => g.kind))].map(kind => html`<section class="stack" data-key="k${kind}"><h2>${TEXT["g_" + kind] ? t("g_" + kind) : kind}</h2><div class="skins">${l.guns.filter(g => g.kind === kind).map(g => html`<button class="skin" ${tierStyle(g.tier)} data-key="g${g.id}" data-act="gear" data-arg="${g.id}">
+      ${g.buddy && g.buddy.image && html`<img class="charm" src="${g.buddy.image}" alt="${g.buddy.name}" loading="lazy">`}<img src="${g.image}" alt="" loading="lazy"><b class="clip2 small">${g.name}</b>${!g.name.includes(g.weapon) && html`<span class="muted small">${g.weapon}</span>`}</button>`)}</div></section>`)}
+    <div class="muted small">${t("v_gear_note")}</div>`;
+}
+/** What the open sheet would change; null while it is what is already worn. */
+function gearChange() {
+  const g = ui.gear, l = S.valorant.loadout;
+  if (g.place === "card" || g.place === "title") return g.pick && g.pick !== l[g.place].id ? { [g.place]: g.pick } : null;
+  if (g.place === "expression") return g.pick && g.pick !== l.wheel[g.slot].id ? { slot: g.slot, item: g.pick } : null;
+  const now = gunOf(g.place), look = g.skin !== now.skin || g.level !== now.level || g.chroma !== now.chroma, buddy = g.buddy !== (now.buddy ? now.buddy.id : "");
+  return look || buddy ? { weapon: g.place, ...look && { skin: g.skin, level: g.level, chroma: g.chroma }, ...buddy && { buddy: g.buddy } } : null;
+}
+const mini = (x, on, act, extra = "") => html`<button class="mini ${on ? "on" : ""}" ${x.tier ? tierStyle(x.tier) : ""} data-key="i${x.id}" data-act="${act}" data-arg="${x.id}" aria-pressed="${!!on}">${x.image ? html`<img src="${x.image}" alt="" loading="lazy">` : ""}<span class="clip2">${x.name || t("v_none")}</span>${extra}</button>`;
+function gearSheet() {
+  const g = ui.gear, gun = g.slot === undefined && g.place !== "card" && g.place !== "title" && gunOf(g.place), q = ui.sheetQuery.trim().toLowerCase();
+  const title = gun ? g.buddies ? t("v_buddy") : gun.weapon : t({ card: "v_card", title: "v_title" }[g.place] || "v_wheel");
+  const head = html`<div class="row">${g.buddies && html`<button class="icon-btn" data-act="gearBuddies" aria-label="${t("back")}">${icon("back")}</button>`}<h2 class="grow clip">${title}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>`;
+  const list = g.buddies ? g.buddyList : g.list, button = html`<button class="btn primary wide" data-act="equip" ${raw(g.busy || !gearChange() ? "disabled" : "")}>${g.busy ? `${t("equipping")}…` : t(gearChange() ? "equip" : "equipped")}</button>`;
+  if (!list) return html`<div role="dialog" aria-label="${title}">${head}${empty("refresh", t("loading"))}</div>`;
+  const search = html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.sheetQuery}" data-input="sheetQuery" data-keep></div>`;
+  const found = list.filter(x => !q || x.name.toLowerCase().includes(q)), grid = (act, pick, extra) => found.length ? html`<div class="minis ${g.place === "title" ? "names" : ""}">${found.map(x => mini(x, x.id === pick, act, extra && extra(x)))}</div>` : empty("search", t("no_match"));
+  if (g.buddies) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearBuddy", g.buddy, x => x.copies > 1 || !x.free ? html`<span class="muted small num">${t("v_copies", `${x.free}/${x.copies}`)}</span>` : "")}</div></div>`;
+  if (!gun) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearPick", g.pick)}</div>${button}</div>`;
+  const skin = list.find(x => x.id === g.skin), chroma = skin && skin.chromas.find(c => c.id === g.chroma), buddy = g.buddy && ((g.buddyList || []).find(x => x.id === g.buddy) || gun.buddy);
+  return html`<div role="dialog" aria-label="${title}">${head}<img class="worn" src="${chroma && chroma.image || (skin || gun).image}" alt=""><div class="small"><b class="clip">${skin ? skin.name : gun.name}</b></div>
+    ${skin && skin.chromas.length > 1 && html`<div class="looks">${skin.chromas.map((c, i) => html`<button class="${c.id === g.chroma ? "on" : ""}" data-act="gearChroma" data-arg="${c.id}" aria-label="${c.name.replace(/\s+/g, " ")}" ${raw(c.own ? "" : "disabled")}><img src="${c.swatch || c.image}" alt="" style="object-fit:${c.swatch ? "cover" : "contain"}"></button>`)}</div>`}
+    ${skin && skin.levels.length > 1 && html`<div class="chips line">${skin.levels.map((l, i) => html`<button class="chip ${l.id === g.level ? "on" : ""}" data-act="gearLevel" data-arg="${l.id}" ${raw(l.own ? "" : "disabled")}>${i + 1}${l.kind && ` · ${TEXT["l_" + l.kind] ? t("l_" + l.kind) : l.kind}`}</button>`)}</div>`}
+    <div class="scroll"><div class="minis">${list.map(x => mini(x, x.id === g.skin, "gearSkin"))}</div></div>
+    ${gun.kind !== "Melee" && html`<div class="row"><button class="row grow" data-act="gearBuddies">${img(buddy && buddy.image, "thumb")}<span class="grow"><span class="muted small">${t("v_buddy")}</span><b class="clip">${buddy ? buddy.name : t("v_none")}</b></span></button>${g.buddy ? html`<button class="btn slim" data-act="gearBuddy" data-arg="">${t("remove")}</button>` : icon("chevron", "sm")}</div>`}
+    ${button}</div>`;
+}
+function presetSheet() {
+  const p = S.valorant.loadout.presets.find(x => x.id === ui.preset);
+  return html`<div role="dialog" aria-label="${t("v_presets")}"><div class="row"><h2 class="grow clip">${p ? p.name : t("v_preset_new")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
+    ${p ? html`<button class="btn primary wide" data-act="usePreset" ${raw(p.on || ui.dressing ? "disabled" : "")}>${ui.dressing ? `${t("equipping")}…` : t(p.on ? "equipped" : "equip")}</button>` : html`<div class="muted small">${t("v_preset_hint")}</div>`}
+    <form class="stack" data-submit="savePreset"><label class="stack tight"><span>${t("name")}</span><input class="field" name="label" maxlength="24" value="${p ? p.name : ""}" autocomplete="off" data-keep></label><button class="btn wide ${p ? "" : "primary"}">${t("save")}</button></form>
+    ${p && html`${!p.on && html`<button class="btn wide" data-act="replacePreset">${t("v_preset_replace")}</button>`}<button class="btn wide danger" data-act="deletePreset">${t("delete")}</button>`}</div>`;
+}
 /** All skins of the game: asked once per language, they are over a thousand. */
 const skinLists = {};
 function valSkins() {
@@ -522,13 +572,14 @@ function valSkins() {
 }
 function skinSheet() {
   const x = ui.skin, look = x.chromas && x.chromas[ui.look || 0], level = x.levels && x.levels[ui.level || 0], tier = S.valorant.tiers[x.tier], wished = S.valorant.wishlist.includes(x.id);
-  const video = ui.look ? look.video : level && level.video;
+  const video = ui.look ? look.video : level && level.video, worn = S.valorant.owned.includes(x.id) && S.valorant.loadout && S.valorant.loadout.guns.find(g => g.weapon === x.weapon);
   return html`<div role="dialog" aria-label="${x.name}"><div class="row"><div class="grow"><h2 class="clip2">${x.name}</h2><div class="muted small">${[x.weapon, tier && tier.name, x.price ? `≈ ${fmt.number(x.price)} VP` : ""].filter(Boolean).join(" · ")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <div class="scroll stack">${video ? html`<video src="${video}" controls playsinline preload="metadata"></video>` : html`<img src="${look && look.image || x.image}" alt="" style="width:100%;height:150px;object-fit:contain;background:none">`}
       ${x.chromas && x.chromas.length > 1 && html`<div class="looks">${x.chromas.map((c, i) => html`<button class="${(ui.look || 0) === i ? "on" : ""}" data-act="look" data-arg="${i}" aria-label="${c.name}"><img src="${c.swatch || c.image}" alt="" style="object-fit:${c.swatch ? "cover" : "contain"}"></button>`)}</div>`}
       ${x.levels && x.levels.length > 1 && html`<div class="chips">${x.levels.map((l, i) => html`<button class="chip ${!ui.look && (ui.level || 0) === i ? "on" : ""}" data-act="skinLevel" data-arg="${i}">${i + 1}${l.kind && ` · ${TEXT["l_" + l.kind] ? t("l_" + l.kind) : l.kind}`}</button>`)}</div>`}
       ${x.seen && html`<div class="muted small">${x.seen.length ? t("v_seen", `${x.seen.length}× · ${new Date(x.seen[0] + "T12:00").toLocaleDateString(lang())}`) : t("v_never_seen")}</div>`}</div>
-    <button class="btn wide ${wished ? "" : "primary"}" data-act="wish" data-arg="${x.id}">${icon("heart", "sm" + (wished ? " fill" : ""))}${t(wished ? "v_unwish" : "v_wish")}</button></div>`;
+    ${worn && html`<button class="btn primary wide" data-act="gear" data-arg="${worn.id}|${x.id}">${t("equip")}</button>`}
+    <button class="btn wide ${wished || worn ? "" : "primary"}" data-act="wish" data-arg="${x.id}">${icon("heart", "sm" + (wished ? " fill" : ""))}${t(wished ? "v_unwish" : "v_wish")}</button></div>`;
 }
 
 const dstPage = () => {
@@ -592,6 +643,8 @@ function sheetView() {
     <div class="scroll log">${S.log.slice(-200).reverse().map(([time, level, tag, text]) => html`<div class="${level}">${time} ${tag}: ${text}</div>`)}</div><div class="pair"><button class="btn primary" data-act="copyLog">${t("copy")}</button><button class="btn" data-act="call" data-arg="log.clear">${t("clear")}</button></div></div>`;
   if (ui.sheet === "skin") return skinSheet();
   if (ui.sheet === "buy") return buySheet();
+  if (ui.sheet === "gear") return gearSheet();
+  if (ui.sheet === "preset") return presetSheet();
   if (ui.sheet === "add") return html`<div role="dialog" aria-label="${t("add_account")}"><div class="row"><div class="grow"><h2>${t("add_account")}</h2><div class="muted small">${t(ui.addOf ? "add_store_hint" : "add_account_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <div class="scroll"><div class="list">${Object.keys(ui.addOf ? SHOPS : SERVICES).map(id => html`<button class="row" style="width:100%" data-act="addAccount" data-arg="${id}">${badge(id)}<span class="grow"><b>${SERVICES[id]}</b><span class="muted small clip2">${accounts(id).length ? accounts(id).map(a => a.name).join(", ") : ui.addOf ? t("shop_what_" + id) : t("s_signed_out")}</span></span>${icon("chevron", "sm")}</button>`)}</div></div></div>`;
   if (ui.sheet === "account") {
@@ -706,13 +759,50 @@ const ACTIONS = {
     ACTIONS.open(await engine.call("stores.loginUrl", { shop: "valorant" }));
     const url = prompt("https://playvalorant.com/opt_in#access_token=…"); if (url) await engine.call("valorant.token", { url, account: id });
   },
-  valTab(v) { ui.val = v; ui.query = ""; ui.shown = 30; ui.match = null; return engine.call("valorant.refresh"); },
+  valTab(v) { ui.val = v; ui.query = ""; ui.shown = 30; ui.match = null; return engine.call("valorant.refresh", v === "gear" ? { gear: true } : {}); },
   valOnly(v) { ui.valOnly = v; ui.shown = 30; }, valWeapon(w) { ui.valWeapon = ui.valWeapon === w ? "" : w; ui.shown = 30; },
   valDays() { ui.valDays = ui.valDays + 30; }, valMatches() { ui.valMatches = ui.valMatches + 15; }, bundle(id) { ui.bundle = id; },
   wish(id) { const on = !S.valorant.wishlist.includes(id); S.valorant.wishlist = flip(S.valorant.wishlist, id); return engine.call("valorant.wish", { id, on }); },
   async match(id) { const mine = ui.match = { id }; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
   closeMatch() { ui.match = null; },
   async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
+  /** `weapon`, `weapon|skin to start from`, `card`, `title` or `expression|slot`. */
+  async gear(arg) {
+    const [place, extra] = arg.split("|"), l = S.valorant.loadout, mine = ui.gear = { place };
+    if (place === "expression") { mine.slot = +extra; mine.pick = l.wheel[extra].id; } else if (l[place]) mine.pick = l[place].id;
+    else { const g = gunOf(place); Object.assign(mine, { skin: g.skin, level: g.level, chroma: g.chroma, buddy: g.buddy ? g.buddy.id : "" }); }
+    openSheet("gear"); render();
+    mine.list = (await engine.call("valorant.gear", { place })).slice();
+    if (place === "card" || place === "title" || place === "expression") mine.list.sort((a, b) => (b.id === mine.pick) - (a.id === mine.pick) || a.name.localeCompare(b.name));
+    else if (extra) ACTIONS.gearSkin(extra);
+  },
+  /** A skin at its best level, in the color it already has. */
+  gearSkin(id) {
+    const g = ui.gear, skin = g.list.find(x => x.id === id), now = gunOf(g.place);
+    if (!skin) return;
+    g.skin = id;
+    g.level = id === now.skin ? now.level : skin.levels.filter(x => x.own).pop().id;
+    g.chroma = id === now.skin ? now.chroma : skin.chromas[0].id;
+  },
+  gearLevel(id) { ui.gear.level = id; }, gearChroma(id) { ui.gear.chroma = id; }, gearPick(id) { ui.gear.pick = id; },
+  async gearBuddies() {
+    const g = ui.gear; g.buddies = !g.buddies; ui.sheetQuery = "";
+    if (g.buddies && !g.buddyList) { render(); g.buddyList = (await engine.call("valorant.gear", { place: "buddy" })).slice().sort((a, b) => a.name.localeCompare(b.name)); }
+  },
+  gearBuddy(id) { ui.gear.buddy = id; ui.gear.buddies = false; ui.sheetQuery = ""; },
+  async equip() {
+    const g = ui.gear, change = gearChange();
+    if (!change || g.busy) return;
+    g.busy = true; render();
+    try { await engine.call("valorant.equip", change); if (ui.gear === g && ui.sheet === "gear") ACTIONS.sheet(); toast(t("equipped")); } finally { g.busy = false; }
+  },
+  async gearShuffle() { if (ui.dressing) return; ui.dressing = true; try { await engine.call("valorant.shuffle"); toast(t("equipped")); } finally { ui.dressing = false; } },
+  async gearUndo() { await engine.call("valorant.undo"); toast(t("undone")); },
+  preset(id) { ui.preset = id || null; openSheet("preset"); },
+  async usePreset() { ui.dressing = true; render(); try { await engine.call("valorant.usePreset", { id: ui.preset }); ACTIONS.sheet(); toast(t("equipped")); } finally { ui.dressing = false; } },
+  async savePreset(form) { const name = form.label.value; await (ui.preset ? engine.call("valorant.renamePreset", { id: ui.preset, name }) : engine.call("valorant.savePreset", { name })); ACTIONS.sheet(); toast(t("saved")); },
+  async replacePreset() { const p = S.valorant.loadout.presets.find(x => x.id === ui.preset); await engine.call("valorant.savePreset", { id: p.id, name: p.name }); ACTIONS.sheet(); toast(t("saved")); },
+  async deletePreset() { await engine.call("valorant.deletePreset", { id: ui.preset }); ACTIONS.sheet(); },
   look(i) { ui.look = +i; }, skinLevel(i) { ui.look = 0; ui.level = +i; },
   autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
   async shopLogin(shop) {

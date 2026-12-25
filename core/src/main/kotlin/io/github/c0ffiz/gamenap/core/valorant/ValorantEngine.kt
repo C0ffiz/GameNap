@@ -53,13 +53,15 @@ data class ValorantState(
     val pass: PassState? = null, val owned: Set<String> = emptySet(), val wishlist: Set<String> = emptySet(),
     /** Skins of each day's shop that was read, by ISO date. */
     val days: Map<String, List<String>> = emptyMap(),
+    /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
+    val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
     /** End of the shop and of the night market already announced. */
     val toldDaily: Long = 0, val toldNight: Long = 0,
 )
 
 /**
- * Valorant without the game: shop, rank, matches, battle pass and skins of the signed-in account. Only
- * reads; whatever Riot punishes third-party apps for (locking agents, leaving games, showing hidden names,
+ * Valorant without the game: shop, rank, matches, battle pass, skins and loadout of the signed-in account.
+ * Buys and changes clothes only when the user says so; whatever Riot punishes third-party apps for (locking agents, leaving games, showing hidden names,
  * faking ranks) stays out on purpose.
  */
 class ValorantEngine internal constructor(
@@ -73,6 +75,7 @@ class ValorantEngine internal constructor(
     private val riot = RiotSession(host, pages, urls, catalog::clientVersion)
     private val turn = Mutex()
     private val buying = Mutex()
+    private val dressing = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var loop: Job? = null
     private var nextCheck = 0L
@@ -101,7 +104,8 @@ class ValorantEngine internal constructor(
         val (name, tag) = riot.start(url) ?: return false
         log.info("valorant", "signed in, region ${riot.region}")
         problem = null
-        change { ValorantState(name = name, tag = tag, wishlist = it.wishlist) }
+        // back after the session ended: past shops and presets are still theirs
+        change { if (it.name == name && it.tag == tag) it else ValorantState(name = name, tag = tag, wishlist = it.wishlist) }
         readAt.clear(); nextCheck = 0
         refresh()
         update()
@@ -140,7 +144,7 @@ class ValorantEngine internal constructor(
     }
 
     /** The page is open: read whatever is old. */
-    fun refresh(force: Boolean = false) {
+    fun refresh(force: Boolean = false, gear: Boolean = false) {
         if (!signedIn) return
         fun due(what: String, every: Long) = what !in busy && (force || System.currentTimeMillis() - (readAt[what] ?: 0) > every)
         val shopOver = (state.shop?.dailyEnds ?: 0) < System.currentTimeMillis()
@@ -149,6 +153,7 @@ class ValorantEngine internal constructor(
         if (due("career", 3 * MINUTE)) scope.launch { part("career") { readCareer() } }
         if (due("pass", 10 * MINUTE)) scope.launch { part("pass") { readPass() } }
         if (due("skins", HOUR)) scope.launch { part("skins") { readOwned() } }
+        if ((gear || "gear" in readAt) && due("gear", 5 * MINUTE)) scope.launch { part("gear") { readItems() } }
     }
 
     /** Null if this answer is missing: the page shows the rest. A session that is over still counts. */
@@ -286,9 +291,11 @@ class ValorantEngine internal constructor(
     // ---------------------------------------------------------------- profile, career, pass, skins
 
     private suspend fun readProfile() {
-        val identity = listOf("v3", "v2").firstNotNullOfOrNull { v -> maybe { riot.call("GET", "/personalization/$v/players/{me}/playerloadout") } }.obj("Identity")
+        val loadout = maybe { riot.call("GET", Arsenal.PATH) }
+        val identity = loadout.obj("Identity")
         val level = maybe { riot.call("GET", "/account-xp/v1/players/{me}").obj("Progress").int("Level") }
-        change { it.copy(level = level ?: identity.int("AccountLevel") ?: it.level, card = identity.str("PlayerCardID") ?: it.card, title = identity.str("PlayerTitleID") ?: it.title) }
+        change { it.copy(level = level ?: identity.int("AccountLevel") ?: it.level) }
+        if (loadout.arr("Guns").isNotEmpty()) wear(loadout as JsonObject)
     }
 
     private suspend fun readCareer() {
@@ -333,8 +340,171 @@ class ValorantEngine internal constructor(
     }
 
     private suspend fun readOwned() {
-        val owned = riot.call("GET", "/store/v1/entitlements/{me}/$SKIN").arr("Entitlements").mapNotNull { catalog.data.skin(it.str("ItemID"))?.id }.toSet()
-        change { it.copy(owned = owned) }
+        val levels = mine(Arsenal.LEVEL).mapNotNull { it.str("ItemID") }.toSet()
+        val owned = levels.mapNotNull { catalog.data.skin(it)?.id }.toSet()
+        change { it.copy(owned = owned, items = it.items?.copy(levels = levels)) }
+    }
+
+    private suspend fun mine(type: String) = riot.call("GET", "/store/v1/entitlements/{me}/$type").arr("Entitlements")
+
+    // ---------------------------------------------------------------- loadout
+
+    private fun wear(loadout: JsonObject) = change { it.copy(loadout = loadout, card = loadout.obj("Identity").str("PlayerCardID") ?: it.card, title = loadout.obj("Identity").str("PlayerTitleID") ?: it.title) }
+
+    /** The loadout and everything that can go in it. */
+    private suspend fun readItems() = coroutineScope {
+        val old = state.items ?: Items()
+        // a kind Riot doesn't answer about keeps what was known
+        fun ids(type: String, known: Set<String>) = async { maybe { mine(type).mapNotNull { it.str("ItemID") }.toSet() } ?: known }
+        val levels = async { mine(Arsenal.LEVEL).mapNotNull { it.str("ItemID") }.toSet() }
+        val loadout = async { riot.call("GET", Arsenal.PATH) }
+        val buddies = async { maybe { mine(Arsenal.BUDDY).mapNotNull { x -> x.str("InstanceID")?.let { it to x.str("ItemID").orEmpty() } }.toMap() } ?: old.buddies }
+        val chromas = ids(Arsenal.CHROMA, old.chromas); val sprays = ids(Arsenal.SPRAY, old.sprays); val flex = ids(Arsenal.FLEX, old.flex)
+        val cards = ids(Arsenal.CARD, old.cards); val titles = ids(Arsenal.TITLE, old.titles)
+        val items = Items(levels.await(), chromas.await(), buddies.await(), sprays.await(), flex.await(), cards.await(), titles.await())
+        change { it.copy(items = items, owned = items.levels.mapNotNull { id -> catalog.data.skin(id)?.id }.toSet()) }
+        (loadout.await() as? JsonObject)?.takeIf { it.arr("Guns").isNotEmpty() }?.let(::wear)
+    }
+
+    private suspend fun items(): Items { catalog.ready(); if (state.items == null) readItems(); return state.items!! }
+
+    /** Looks nobody buys: every weapon's standard one, and the first color of a skin comes with it. */
+    private fun free(data: CatalogData): Set<String> = data.weapons.flatMapTo(HashSet()) { w -> w.standard.levels.map { it.id } } + (data.skins.values + data.weapons.map { it.standard }).mapNotNull { it.chromas.firstOrNull()?.id }
+
+    /** Changes the loadout Riot has at this moment (the game may have changed it too) and checks that it stayed. */
+    private suspend fun dress(what: String, edit: (JsonObject) -> JsonObject) = dressing.withLock {
+        val now = riot.call("GET", Arsenal.PATH) as? JsonObject
+        if (now == null || now.arr("Guns").isEmpty()) throw IOException("no loadout")
+        val next = edit(now)
+        if (Arsenal.essence(next) == Arsenal.essence(now)) return@withLock wear(now)
+        val answer = try {
+            riot.call("PUT", Arsenal.PATH, next.toString())
+        } catch (e: IOException) {
+            log.warn("valorant", "loadout, $what: ${e.message}")
+            throw if (e.message.orEmpty().startsWith("HTTP 4")) IllegalStateException("equip_refused") else e
+        }
+        val after = (answer as? JsonObject)?.takeIf { it.arr("Guns").isNotEmpty() } ?: riot.call("GET", Arsenal.PATH) as JsonObject
+        change { it.copy(before = Arsenal.keep(now)) }
+        wear(after)
+        val stayed = Arsenal.essence(edit(after)) == Arsenal.essence(after)
+        log.info("valorant", "loadout: $what${if (stayed) "" else ", but Riot kept something else"}")
+        if (!stayed) throw IllegalStateException("equip_refused")
+    }
+
+    /** One thing of the loadout: `weapon` with `skin`, `level`, `chroma` and/or `buddy` (empty: none); `slot` with `item`; `card`; `title`. */
+    suspend fun equip(wanted: JsonObject) {
+        val items = items()
+        val data = catalog.data
+        val worn = Arsenal.worn(state.loadout)
+        val free = free(data)
+        fun own(id: String, all: Set<String>) { if (id !in all && id !in worn && id !in free) throw IllegalStateException("equip_missing") }
+        val edits = ArrayList<(JsonObject) -> JsonObject>()
+        val name = ArrayList<String>()
+        wanted.str("weapon")?.let { weapon ->
+            val gun = data.weapons.first { it.id == weapon }
+            wanted.str("skin")?.let { id ->
+                val skin = if (id == gun.standard.id) gun.standard else data.skins.getValue(id)
+                val level = skin.levels.first { it.id == wanted.str("level") }.id
+                val chroma = skin.chromas.first { it.id == wanted.str("chroma") }.id
+                own(level, items.levels); own(chroma, items.chromas)
+                edits += { Arsenal.skin(it, weapon, skin.id, level, chroma) }; name += skin.name
+            }
+            wanted.str("buddy")?.let { level ->
+                val copies = items.buddies.filterValues { it == level }.keys.sorted()
+                if (level.isNotEmpty() && copies.isEmpty()) throw IllegalStateException("equip_missing")
+                edits += { Arsenal.buddy(it, weapon, level, data.things[level]?.of.orEmpty(), copies) }; name += data.things[level]?.name ?: "no buddy"
+            }
+        }
+        wanted.int("slot")?.let { slot ->
+            val item = wanted.str("item")!!
+            own(item, items.sprays + items.flex)
+            edits += { Arsenal.expression(it, slot, if (data.things[item]?.kind == "flex") Arsenal.FLEX else Arsenal.SPRAY, item) }; name += data.things[item]?.name.orEmpty()
+        }
+        wanted.str("card")?.let { id -> own(id, items.cards); edits += { Arsenal.identity(it, "PlayerCardID", id) }; name += data.things[id]?.name.orEmpty() }
+        wanted.str("title")?.let { id -> own(id, items.titles); edits += { Arsenal.identity(it, "PlayerTitleID", id) }; name += data.things[id]?.name.orEmpty() }
+        if (edits.isEmpty()) throw IllegalArgumentException("nothing to equip")
+        dress(name.joinToString(" + ")) { edits.fold(it) { all, edit -> edit(all) } }
+    }
+
+    /** Any owned skin on each weapon, at its best level; buddies, sprays and card stay. */
+    suspend fun shuffle(random: Random = Random) {
+        val items = items()
+        val data = catalog.data
+        val picks = data.weapons.mapNotNull { w ->
+            val skin = data.skins.values.filter { it.weapon == w.name && it.id in state.owned }.randomOrNull(random) ?: return@mapNotNull null
+            val chroma = skin.chromas.filterIndexed { i, c -> i == 0 || c.id in items.chromas }.randomOrNull(random) ?: return@mapNotNull null
+            Triple(w.id, skin, (skin.levels.lastOrNull { it.id in items.levels } ?: return@mapNotNull null).id to chroma.id)
+        }
+        if (picks.isEmpty()) throw IllegalStateException("equip_none")
+        dress("shuffled ${picks.size} weapons") { picks.fold(it) { all, (weapon, skin, look) -> Arsenal.skin(all, weapon, skin.id, look.first, look.second) } }
+    }
+
+    private suspend fun restore(what: String, saved: JsonObject) {
+        val items = items()
+        val free = free(catalog.data) + Arsenal.worn(state.loadout)
+        dress(what) { Arsenal.restore(it, saved, items, free) }
+    }
+
+    suspend fun undo() = restore("undone", state.before ?: throw IllegalStateException("nothing to undo"))
+
+    /** What is worn now, under a name; [id]: over a preset that exists. */
+    suspend fun savePreset(id: String?, name: String) {
+        val now = Arsenal.keep(riot.call("GET", Arsenal.PATH) as JsonObject)
+        if (now.arr("Guns").isEmpty()) throw IOException("no loadout")
+        val preset = Preset(id ?: UUID.randomUUID().toString().take(8), name.trim().take(24).ifEmpty { "${state.presets.size + 1}" }, now)
+        change { s -> s.copy(presets = if (id == null) (s.presets + preset).takeLast(30) else s.presets.map { if (it.id == id) preset else it }) }
+    }
+
+    fun renamePreset(id: String, name: String) = change { s -> s.copy(presets = s.presets.map { if (it.id == id && name.isNotBlank()) it.copy(name = name.trim().take(24)) else it }) }
+    fun deletePreset(id: String) = change { s -> s.copy(presets = s.presets.filter { it.id != id }) }
+    suspend fun usePreset(id: String) = state.presets.first { it.id == id }.let { restore("preset", it.loadout) }
+
+    /** What can go on one place: a weapon's id, or `buddy`, `expression`, `card`, `title`. */
+    suspend fun gear(place: String): JsonElement {
+        val items = items()
+        val data = catalog.data
+        val worn = Arsenal.worn(state.loadout)
+        fun things(ids: Collection<String>) = ids.mapNotNull { id -> data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind) } }
+        val on = state.loadout.arr("Guns").mapNotNull { it.str("CharmInstanceID") }.toSet()
+        return toJson(when (place) {
+            "buddy" -> items.buddies.entries.groupBy({ it.value }, { it.key }).mapNotNull { (id, copies) ->
+                data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind, "copies" to copies.size, "free" to copies.count { c -> c !in on }) }
+            }
+            "expression" -> things(items.sprays + items.flex + worn.filter { data.things[it]?.kind in setOf("spray", "flex") })
+            "card", "title" -> things((if (place == "card") items.cards else items.titles) + worn.filter { data.things[it]?.kind == place })
+            else -> {
+                val weapon = data.weapons.first { it.id == place }
+                val free = free(data)
+                (listOf(weapon.standard) + data.skins.values.filter { it.weapon == weapon.name && it.id in state.owned }.sortedByDescending { data.tiers[it.tier]?.rank ?: -1 }).map { s ->
+                    obj(
+                        "id" to s.id, "name" to s.name, "image" to s.image, "tier" to s.tier,
+                        "levels" to s.levels.map { obj("id" to it.id, "kind" to it.kind, "own" to (it.id in items.levels || it.id in free || it.id in worn)) },
+                        "chromas" to s.chromas.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "swatch" to it.swatch, "own" to (it.id in items.chromas || it.id in free || it.id in worn)) },
+                    )
+                }
+            }
+        })
+    }
+
+    private fun showLoadout(loadout: JsonObject, data: CatalogData): JsonObject {
+        fun thing(id: String?) = data.things[id].let { obj("id" to id.orEmpty(), "name" to it?.name.orEmpty(), "image" to it?.image.orEmpty(), "kind" to it?.kind.orEmpty()) }
+        val guns = loadout.arr("Guns").associateBy { it.str("ID") }
+        val now = Arsenal.essence(loadout)
+        return obj(
+            "guns" to data.weapons.mapNotNull { w ->
+                val gun = guns[w.id] ?: return@mapNotNull null
+                val id = gun.str("SkinID")
+                val skin = data.skins[id] ?: if (id == w.random?.id) w.random!! else w.standard
+                val chroma = skin.chromas.firstOrNull { it.id == gun.str("ChromaID") }
+                obj(
+                    "id" to w.id, "weapon" to w.name, "kind" to w.kind, "skin" to skin.id, "name" to skin.name, "tier" to skin.tier, "image" to (chroma?.image?.ifEmpty { null } ?: skin.image),
+                    "level" to gun.str("SkinLevelID").orEmpty(), "chroma" to gun.str("ChromaID").orEmpty(), "buddy" to gun.str("CharmLevelID")?.let { thing(it) },
+                )
+            },
+            "wheel" to loadout.arr("ActiveExpressions").map { thing(it.str("AssetID")) },
+            "card" to thing(loadout.obj("Identity").str("PlayerCardID")), "title" to thing(loadout.obj("Identity").str("PlayerTitleID")),
+            "presets" to state.presets.map { obj("id" to it.id, "name" to it.name, "on" to (Arsenal.essence(it.loadout) == now)) }, "canUndo" to (state.before != null && Arsenal.essence(state.before) != now),
+        )
     }
 
     // ---------------------------------------------------------------- UI
@@ -407,6 +577,7 @@ class ValorantEngine internal constructor(
                 )
             },
             "owned" to s.owned.toList(), "wishlist" to s.wishlist.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
             "days" to s.days.entries.reversed().take(60).map { (day, ids) -> obj("day" to day, "skins" to ids.mapNotNull { data.skins[it] }.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }) },
         )
     }
@@ -416,6 +587,7 @@ class ValorantEngine internal constructor(
         d.check("Valorant account") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/store/v1/wallet/{me}"); "valid, region ${riot.region}" }
         d.check("Valorant shop") { if (!signedIn) throw Skip("not signed in"); parseShop(riot.call("POST", "/store/v3/storefront/{me}", "{}"), System.currentTimeMillis()).let { "${it.daily.size} today, ${it.accessories.size} accessories, ${it.bundles.size} bundles, night market ${if (it.night.isEmpty()) "closed" else "open"}" } }
         d.check("Valorant career") { if (!signedIn) throw Skip("not signed in"); "rank ${riot.call("GET", "/mmr/v1/players/{me}").obj("LatestCompetitiveUpdate").int("TierAfterUpdate") ?: "none"}, ${riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").size} recent matches" }
+        d.check("Valorant loadout") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", Arsenal.PATH).let { "${it.arr("Guns").size} weapons, ${it.arr("ActiveExpressions").size} expressions, v${it.int("Version")}" } }
         d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }
     }
 
@@ -423,7 +595,6 @@ class ValorantEngine internal constructor(
         const val VP = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"
         const val RP = "e59aa87c-4cbf-517a-5983-6e81511be9b7"
         const val KC = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"
-        private const val SKIN = "e7c63390-eda7-46e0-bb7a-a6abdacd2433"
         private const val MINUTE = 60_000L
         private const val HOUR = 60 * MINUTE
 

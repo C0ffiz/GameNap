@@ -14,7 +14,9 @@ import java.time.Instant
 @Serializable data class Skin(val id: String, val name: String, val image: String, val weapon: String, val melee: Boolean, val tier: String, val levels: List<Look>, val chromas: List<Look>)
 
 /** Anything else an account can own: buddy, spray, card, title, flex, currency. */
-@Serializable data class Thing(val name: String, val image: String, val kind: String, val wide: String = "")
+@Serializable data class Thing(val name: String, val image: String, val kind: String, val wide: String = "", /** The buddy this level is of. */ val of: String = "")
+/** [standard] is the look everybody has; [random]: the game picks one of the favorites. */
+@Serializable data class Weapon(val id: String, val name: String, val kind: String, val standard: Skin, val random: Skin? = null)
 @Serializable data class Rank(val name: String, val icon: String, val color: String)
 @Serializable data class Place(val name: String, val image: String)
 @Serializable data class PassLevel(val xp: Int, val type: String, val item: String)
@@ -32,6 +34,8 @@ data class CatalogData(
     val things: Map<String, Thing> = emptyMap(), val bundles: Map<String, Place> = emptyMap(), val maps: Map<String, Place> = emptyMap(),
     val agents: Map<String, Place> = emptyMap(), val ranks: Map<Int, Rank> = emptyMap(), val passes: List<Pass> = emptyList(),
     val missions: Map<String, Mission> = emptyMap(), val seasons: Map<String, Season> = emptyMap(),
+    /** In the order of the game's own shop. */
+    val weapons: List<Weapon> = emptyList(),
 ) {
     fun skin(id: String?) = skins[id] ?: skins[levels[id]]
 }
@@ -63,7 +67,7 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
     suspend fun ready(): CatalogData = turn.withLock {
         val file = File(dataDir, "valorant-$language.json")
         val current = runCatching { clientVersion() }.getOrDefault(data.version)
-        fun fits(c: CatalogData) = c.language == language && c.skins.isNotEmpty() && (c.version == current || current.isEmpty())
+        fun fits(c: CatalogData) = c.language == language && c.weapons.isNotEmpty() && (c.version == current || current.isEmpty())
         if (fits(data)) return@withLock data
         val saved = io { runCatching { json.decodeFromString(CatalogData.serializer(), file.readText()) }.getOrNull() }
         if (saved != null && fits(saved)) { data = saved; return@withLock saved }
@@ -89,20 +93,30 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
         }
         val skins = LinkedHashMap<String, Skin>()
         val levels = HashMap<String, String>()
-        for (w in list("weapons")) for (s in w.arr("skins")) {
-            val id = s.str("uuid")!!
-            for (level in s.arr("levels")) levels[level.str("uuid")!!] = id
-            // the standard look and "random favorite" are not things to want
-            if (id == w.str("defaultSkinUuid") || "RandomFavorite" in s.str("assetPath").orEmpty() || s.str("contentTierUuid") == null && "Standard" in s.str("assetPath").orEmpty()) continue
-            val chromas = s.arr("chromas").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), it.str("fullRender") ?: it.str("displayIcon").orEmpty(), it.str("streamedVideo").orEmpty(), it.str("swatch").orEmpty()) }
-            skins[id] = Skin(
-                id, s.str("displayName").orEmpty(), chromas.firstOrNull()?.image?.ifEmpty { null } ?: s.str("displayIcon") ?: s.arr("levels").firstOrNull().str("displayIcon").orEmpty(),
-                w.str("displayName").orEmpty(), w.str("category").orEmpty().endsWith("Melee"), s.str("contentTierUuid").orEmpty(),
-                s.arr("levels").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), "", it.str("streamedVideo").orEmpty(), kind = it.str("levelItem").orEmpty().substringAfterLast(':')) }, chromas,
-            )
+        val weapons = ArrayList<Weapon>()
+        for (w in list("weapons").sortedWith(compareBy({ KINDS.indexOf(kind(it)) }, { it.obj("shopData").int("cost") ?: 0 }))) {
+            var standard: Skin? = null
+            var random: Skin? = null
+            for (s in w.arr("skins")) {
+                val id = s.str("uuid")!!
+                for (level in s.arr("levels")) levels[level.str("uuid")!!] = id
+                val chromas = s.arr("chromas").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), it.str("fullRender") ?: it.str("displayIcon").orEmpty(), it.str("streamedVideo").orEmpty(), it.str("swatch").orEmpty()) }
+                val skin = Skin(
+                    id, s.str("displayName").orEmpty(), chromas.firstOrNull()?.image?.ifEmpty { null } ?: s.str("displayIcon") ?: s.arr("levels").firstOrNull().str("displayIcon").orEmpty(),
+                    w.str("displayName").orEmpty(), w.str("category").orEmpty().endsWith("Melee"), s.str("contentTierUuid").orEmpty(),
+                    s.arr("levels").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), "", it.str("streamedVideo").orEmpty(), kind = it.str("levelItem").orEmpty().substringAfterLast(':')) }, chromas,
+                )
+                // the standard look and "random favorite" are not things to want
+                when {
+                    id == w.str("defaultSkinUuid") -> standard = skin
+                    s.str("contentTierUuid") == null && "/Random/" in s.str("assetPath").orEmpty() -> random = skin
+                    else -> skins[id] = skin
+                }
+            }
+            standard?.let { weapons += Weapon(w.str("uuid")!!, w.str("displayName").orEmpty(), kind(w), it, random) }
         }
         val things = HashMap<String, Thing>()
-        for (b in list("buddies")) for (x in b.arr("levels")) things[x.str("uuid")!!] = Thing(b.str("displayName").orEmpty(), x.str("displayIcon") ?: b.str("displayIcon").orEmpty(), "buddy")
+        for (b in list("buddies")) for (x in b.arr("levels")) things[x.str("uuid")!!] = Thing(b.str("displayName").orEmpty(), x.str("displayIcon") ?: b.str("displayIcon").orEmpty(), "buddy", of = b.str("uuid")!!)
         for (x in list("sprays")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("fullTransparentIcon") ?: x.str("displayIcon").orEmpty(), "spray")
         for (x in list("playercards")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("smallArt") ?: x.str("displayIcon").orEmpty(), "card", x.str("wideArt").orEmpty())
         for (x in list("playertitles")) things[x.str("uuid")!!] = Thing(x.str("titleText") ?: x.str("displayName").orEmpty(), "", "title")
@@ -124,9 +138,13 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
                 })
             },
             missions = list("missions").associate { it.str("uuid")!! to Mission(it.str("title").orEmpty(), it.int("progressToComplete") ?: 1, it.int("xpGrant") ?: 0, it.str("type").orEmpty().endsWith("Weekly")) },
-            seasons = seasons,
+            seasons = seasons, weapons = weapons,
         )
     }
 
+    private fun kind(weapon: JsonElement) = weapon.str("category").orEmpty().substringAfterLast(':')
+
     private fun time(iso: String?) = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
+
+    private companion object { val KINDS = listOf("Sidearm", "SMG", "Shotgun", "Rifle", "Sniper", "Heavy", "Melee") }
 }

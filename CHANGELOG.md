@@ -3,6 +3,20 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.5.0
+
+- VALORANT: a Loadout tab to change skins, levels, colors, buddies, expressions, card and title without the game
+- Presets: keep what you are wearing under a name and put it back with one tap
+- Shuffle your skins, and undo the last change
+- Past shops and presets stay when you sign in again
+
+**Português**
+
+- VALORANT: aba Arsenal para trocar skins, níveis, cores, chaveiros, expressões, cartão e título sem o jogo
+- Conjuntos: guarde o que está usando com um nome e volte a usar com um toque
+- Sorteie as suas skins e desfaça a última troca
+- Lojas anteriores e conjuntos continuam lá quando você entra de novo
+
 ## 2.4.0
 
 - As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, all working at the same time

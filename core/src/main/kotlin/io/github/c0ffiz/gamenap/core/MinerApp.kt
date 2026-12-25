@@ -404,11 +404,19 @@ class MinerApp(
             "update.check" -> { val found = updates.check(force = true); updates.reopen(); JsonPrimitive(found) }
             "update.download" -> { updates.download(); JsonNull }
             "update.close" -> { updates.close(); JsonNull }
-            "valorant.refresh" -> { valorant.refresh(force = args.bool("force") == true); JsonNull }
+            "valorant.refresh" -> { valorant.refresh(force = args.bool("force") == true, gear = args.bool("gear") == true); JsonNull }
             "valorant.token" -> JsonPrimitive(signInValorant(id, args.str("url").orEmpty()))
             "valorant.logout" -> { removeAccount("valorant", id); JsonNull }
             "valorant.buy" -> valorant.buy(args.str("item")!!, args.int("cost")!!, args.str("currency")!!)
             "valorant.wish" -> { valorant.wish(args.str("id")!!, args.bool("on") == true); JsonNull }
+            "valorant.gear" -> valorant.gear(args.str("place")!!)
+            "valorant.equip" -> { valorant.equip(args); JsonNull }
+            "valorant.shuffle" -> { valorant.shuffle(); JsonNull }
+            "valorant.undo" -> { valorant.undo(); JsonNull }
+            "valorant.savePreset" -> { valorant.savePreset(args.str("id"), args.str("name").orEmpty()); JsonNull }
+            "valorant.renamePreset" -> { valorant.renamePreset(args.str("id")!!, args.str("name").orEmpty()); JsonNull }
+            "valorant.usePreset" -> { valorant.usePreset(args.str("id")!!); JsonNull }
+            "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
             "valorant.skins" -> valorant.skins()
             "valorant.skin" -> valorant.skin(args.str("id")!!)
             "valorant.match" -> valorant.match(args.str("id")!!)
