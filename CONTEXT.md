@@ -648,3 +648,19 @@ and farming at the same time; the rest of Statics' features; buying with the gam
 - The screens open on "All": a card and a switch per account. Choosing one only filters what is shown. A single account sees no difference.
 - An account whose session ended keeps its place and asks to sign in; it isn't reused for a new one.
 - Purchases: day's offers, night market (its own `BonusOfferID`) and accessories. Whole bundles and their items wait for proof of what is charged.
+
+#### What Statics has and GameNap doesn't (its README, changelog 4.00–5.50 and previews, read on 2026-12-25)
+
+Same endpoints we already use, no risk beyond what the app has:
+1. Loadout: see and change skins, levels, chromas, buddies, sprays/flexes, card and title; presets per map; shuffle.
+2. Career: filter by mode, summary (record, streak, best agent and map), economy and duels by round, kills on the minimap, round replay,
+   stats per agent/weapon/act, rank of past acts with the act triangle, time played, penalties, who queued together.
+3. Shop: accessory history, search and counts in past shops, share as a picture, money spent, value by weapon, wishes for sprays/cards/buddies.
+4. Widgets (shop, night market, rank, last match, pass, balance), quick settings tile, launcher shortcuts, in-game mail (inbox).
+5. Database: agents, maps, weapons, ranks, voice lines; event pass; leaderboard; other players' public profiles.
+Needs a permanent connection while playing (service + battery), and writes to the game session:
+6. Live party and match: queue, invite code, privacy, ready, ranks of the lobby, "match found" and "match finished" notices.
+7. Friends and whispers (XMPP), "friend online" notices.
+Left out on purpose: agent lock-in, dodge/quit, spoofed rank/level/presence, hidden names, "deranker" labels, win prediction (Riot bans or
+exposes other people). Also out: Statics Social and global chat (need a server), lineups copied from tracker.gg (not ours to copy; linking is fine),
+Wear OS, console.
