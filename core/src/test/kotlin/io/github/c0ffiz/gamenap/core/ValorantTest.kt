@@ -295,8 +295,9 @@ class ValorantTest {
         val sent = riot.worn.size
         ask("equip", "title" to "title-1")
         assertEquals("nothing to change, nothing sent", sent, riot.worn.size)
+        assertEquals(true, v.obj("loadout").bool("canUndo"))
         ask("undo")
-        assertEquals("title-0", riot.loadout.obj("Identity").str("PlayerTitleID"))
+        assertEquals("title-0" to false, riot.loadout.obj("Identity").str("PlayerTitleID") to v.obj("loadout").bool("canUndo"))
     }
 
     @Test fun `wears only what is owned and tells when Riot says no`() {

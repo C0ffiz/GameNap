@@ -445,7 +445,10 @@ class ValorantEngine internal constructor(
         dress(what) { Arsenal.restore(it, saved, items, free) }
     }
 
-    suspend fun undo() = restore("undone", state.before ?: throw IllegalStateException("nothing to undo"))
+    suspend fun undo() {
+        restore("undone", state.before ?: throw IllegalStateException("nothing to undo"))
+        change { it.copy(before = null) } // one step: the button would undo the undoing
+    }
 
     /** What is worn now, under a name; [id]: over a preset that exists. */
     suspend fun savePreset(id: String?, name: String) {
