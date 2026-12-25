@@ -45,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -197,15 +199,24 @@ class StoreActivity : Activity() {
         web = storeWebView(this, shop).also(::allowWindows).apply {
             // the sign-in went on: its second window did its part, and GOG doesn't close it
             webViewClient = object : StoreClient() {
-                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { visited.trySend(url); closePopup() }
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                    visited.trySend(url)
+                    closePopup()
+                    if (offer == null) cover(app.miner.isAnswer(shop, url))
+                }
+                override fun onPageFinished(view: WebView, url: String) { loaded.value++ }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (request.isForMainFrame) visited.trySend(request.url.toString())
                     return super.shouldOverrideUrlLoading(view, request)
                 }
             }
         }
+        finishing = TextView(this).apply {
+            text = app.localized.getString(R.string.finishing_sign_in); textSize = 16f; gravity = Gravity.CENTER
+            setTextColor(0xFFF3F0FA.toInt()); setBackgroundColor(0xFF0B0912.toInt()); visibility = View.GONE; isClickable = true
+        }
         web.setOnTouchListener { _, _ -> if (landed < 0) landed = web.copyBackForwardList().currentIndex; false }
-        pages = FrameLayout(this).apply { addView(web) }
+        pages = FrameLayout(this).apply { addView(web); addView(finishing) }
         val density = resources.displayMetrics.density
         hint = TextView(this).apply {
             setTextColor(0xFFF3F0FA.toInt()); setBackgroundColor(0xFF1F1A2D.toInt())
@@ -280,11 +291,25 @@ class StoreActivity : Activity() {
 
     private fun say(text: Int) { hint.text = app.localized.getString(text) }
 
+    private lateinit var finishing: TextView
+    private fun cover(on: Boolean) { finishing.visibility = if (on) View.VISIBLE else View.GONE }
+
+    /** Pages loaded so far: tells the page we asked for from the one it replaces. */
+    private val loaded = MutableStateFlow(0)
+    private suspend fun load(page: Page, url: String) {
+        val before = loaded.value
+        while (visited.tryReceive().isSuccess) Unit
+        page.open(url)
+        // until then the old page is still there, and would be taken for the new answer
+        withTimeoutOrNull(20_000) { loaded.first { it > before } }
+    }
+
     private suspend fun signIn(shop: String) {
         val page = WebPage(web)
         page.open(app.miner.signInPage(shop))
         var away = 0
         var helped = 0
+        var silent = 0
         while (true) {
             val passed = withTimeoutOrNull(700) { visited.receive() }
             val url = passed ?: web.url.orEmpty()
@@ -292,6 +317,9 @@ class StoreActivity : Activity() {
             try {
                 if (!app.miner.signIn(shop, url, text)) {
                     val next = app.miner.strayed(shop, url)
+                    // an answer that never comes: back to the page the user can use
+                    silent = if (passed == null && app.miner.isAnswer(shop, url)) silent + 1 else 0
+                    if (silent >= 15) { silent = 0; app.miner.log.warn(shop, "sign-in: no answer"); load(page, app.miner.signInPage(shop)); continue }
                     away = if (next != null && passed == null) away + 1 else if (next == null) 0 else away
                     if (away >= 4 && helped++ < 3) { away = 0; app.miner.log.info(shop, "sign-in: ended on ${place(url)}, going on"); page.open(next!!) }
                     continue
@@ -306,18 +334,26 @@ class StoreActivity : Activity() {
                 return finish()
             } catch (e: NeedsConsent) {
                 // asked once per ticket: if the shop asks again for the same, its own page must solve it
-                if (e.ticket == asked) { app.miner.log.warn(shop, "sign-in: ${e.message} again"); say(R.string.finish_on_page); hint.visibility = View.VISIBLE; page.open(ACCOUNT); asked = ""; delay(60_000); page.open(app.miner.signInPage(shop)); continue }
-                asked = e.ticket
-                if (!askConsent(e)) return finish()
-                try { app.miner.agree(shop, e) } catch (x: IOException) { app.miner.log.warn(shop, "sign-in: ${e.message}: ${x.message}") }
-                page.open(app.miner.signInPage(shop))
+                if (e.ticket == asked) {
+                    app.miner.log.warn(shop, "sign-in: ${e.message} again")
+                    asked = ""
+                    say(R.string.finish_on_page); hint.visibility = View.VISIBLE
+                    load(page, ACCOUNT)
+                    delay(60_000)
+                } else {
+                    asked = e.ticket
+                    if (!askConsent(e)) return finish()
+                    try { app.miner.agree(shop, e) } catch (x: IOException) { app.miner.log.warn(shop, "sign-in: ${e.message}: ${x.message}") }
+                }
+                load(page, app.miner.resumePage(shop)) // already signed in there: no sign-in page again
             } catch (e: Exception) { // the page explains itself; the code goes to the log for a report
                 app.miner.log.warn(shop, "sign-in: ${e.message}")
                 hint.text = app.localized.getString(R.string.sign_in_problem, e.message)
                 hint.visibility = View.VISIBLE
+                cover(false)
                 delay(5_000)
                 // codes work once: get a new one. Other problems (new terms to accept) are explained on this page
-                if (e is IOException) page.open(app.miner.signInPage(shop))
+                if (e is IOException) load(page, app.miner.signInPage(shop))
             }
         }
     }

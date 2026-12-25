@@ -49,9 +49,13 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
 
     override val loginUrl = "$WEB/id/login?redirectUrl=" + "$REDIRECT?clientId=$CLIENT&responseType=code".enc()
 
+    override val resumeUrl = "$REDIRECT?clientId=$CLIENT&responseType=code"
+
     /** After a code by e-mail or new terms Epic may end on its home or account page: signed in, this address answers at once. */
     override fun strayed(url: String) =
-        if (Regex("https://(www|store)\\.epicgames\\.com/.*").matches(url) && "/id/" !in url.substringBefore('?')) "$REDIRECT?clientId=$CLIENT&responseType=code" else null
+        if (Regex("https://(www|store)\\.epicgames\\.com/.*").matches(url) && "/id/" !in url.substringBefore('?')) resumeUrl else null
+
+    override fun isAnswer(url: String) = url.startsWith(REDIRECT)
 
     override suspend fun signIn(url: String, pageText: String): Boolean {
         if (!url.startsWith(REDIRECT)) return false

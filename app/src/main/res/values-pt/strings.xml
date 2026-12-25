@@ -30,4 +30,5 @@
     <string name="cancel">Cancelar</string>
     <string name="read">Ler</string>
     <string name="finish_on_page">A Epic precisa de mais um passo nesta página. O login continua sozinho em um minuto.</string>
+    <string name="finishing_sign_in">Concluindo o login…</string>
 </resources>

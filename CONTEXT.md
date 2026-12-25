@@ -665,3 +665,5 @@ Needs a permanent connection while playing (service + battery), and writes to th
 Left out on purpose: agent lock-in, dodge/quit, spoofed rank/level/presence, hidden names, "deranker" labels, win prediction (Riot bans or
 exposes other people). Also out: Statics Social and global chat (need a server), lineups copied from tracker.gg (not ours to copy; linking is fine),
 Wear OS, console.
+- On the phone with real accounts: the second Epic account signed in, and a giveaway was claimed for it on its own. The first real order (an
+  accessory, in the second VALORANT account) was accepted and then FAILED with nothing charged: it lacked the price.

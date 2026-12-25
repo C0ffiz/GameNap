@@ -59,6 +59,7 @@ const TEXT = {
   // buying
   buy: ["Comprar", "Buy"], buy_for: ["Na conta %", "On account %"], price: ["Preço", "Price"], balance: ["Seu saldo", "Your balance"], after_buying: ["Depois da compra", "After buying"], buy_now: ["Comprar por %", "Buy for %"], buying: ["Comprando", "Buying"], credits: ["Créditos", "Credits"], bought: ["Comprado! Saldo: %", "Bought! Balance: %"], kind_bought: ["Comprado na loja", "Bought in the shop"],
   buy_note: ["A compra é feita na hora, com o saldo do jogo, e o app não consegue desfazer.", "It is bought right away with the game's balance, and the app can't undo it."],
+  buy_note_kc: ["A Riot não devolve Créditos.", "Riot doesn't refund Kingdom Credits."],
   x_buy_balance: ["Saldo insuficiente.", "Not enough balance."], x_buy_price: ["O preço mudou. Confira de novo antes de comprar.", "The price changed. Check it again before buying."], x_buy_gone: ["Este item não está mais na sua loja.", "This item is no longer in your shop."], x_buy_owned: ["Você já tem este item.", "You already own this item."], x_buy_unsure: ["Este item só pode ser comprado no jogo.", "This item can only be bought in the game."],
   x_buy_refused: ["A Riot recusou a compra. Nada foi cobrado.", "Riot refused the purchase. Nothing was charged."], x_buy_unknown: ["A Riot não confirmou a compra e o saldo não mudou. Confira no jogo antes de tentar de novo.", "Riot didn't confirm the purchase and the balance didn't change. Check in the game before trying again."],
   // valorant

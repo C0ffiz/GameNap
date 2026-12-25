@@ -38,6 +38,10 @@ private class FakeRiot : Dispatcher() {
         val offer = json.parseToJsonElement(body).str("OfferID")!!
         orders += offer
         assertEquals(36, json.parseToJsonElement(body).str("XID")!!.length)
+        // as Riot did on 2026-12-25: an accessory without its price is accepted and then fails
+        val price = json.parseToJsonElement(body).obj("PurchasePrice")
+        if (offer == "bud-l1" && price != obj(ValorantEngine.KC to 3500)) return MockResponse(body = """{"OrderID":"bad","Status":"ACCEPTED"}""")
+        if (offer != "bud-l1") assertNull("only accessories say the price", price)
         val lost = MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.ShutdownConnection).build()
         if (orderGoes == "refused") return MockResponse(code = 400, body = """{"errorCode":"INSUFFICIENT_FUNDS"}""")
         if (orderGoes == "down") return lost
@@ -103,6 +107,7 @@ private class FakeRiot : Dispatcher() {
             ).toString())
             path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
             path == "/na/store/v1/order/" -> order(request.body!!.utf8())
+            path == "/na/store/v1/order/bad" -> MockResponse(body = """{"OrderID":"bad","Status":"FAILED"}""")
             path == "/na/store/v1/order/o1" -> MockResponse(body = """{"OrderID":"o1","Status":"COMPLETE"}""")
             path == "/na/personalization/v2/players/$ME/playerloadout" -> MockResponse(body = """{"Identity":{"AccountLevel":99}}""")
             path == "/na/account-xp/v1/players/$ME" -> MockResponse(body = """{"Progress":{"Level":214}}""")

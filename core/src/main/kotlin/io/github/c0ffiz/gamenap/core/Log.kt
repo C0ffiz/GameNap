@@ -5,7 +5,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** In-memory log for the Logs screen, mirrored to a small rotating file. */
-class Log(private val file: File?, private val echo: Boolean = false, private val onChange: () -> Unit = {}) {
+open class Log(private val file: File?, private val echo: Boolean = false, private val onChange: () -> Unit = {}) {
     data class Line(val time: String, val level: Char, val tag: String, val text: String)
 
     private val lines = ArrayDeque<Line>()
@@ -19,8 +19,14 @@ class Log(private val file: File?, private val echo: Boolean = false, private va
         }
     }
 
+    /** The same log for one account: its lines say `valorant@2`. */
+    fun of(account: String): Log = if (account.isEmpty()) this else object : Log(null) {
+        override fun add(level: Char, tag: String, text: String) = this@Log.add(level, if ('@' in tag) tag else seat(tag, account), text)
+        override fun snapshot() = this@Log.snapshot()
+    }
+
     @Synchronized
-    fun add(level: Char, tag: String, text: String) {
+    open fun add(level: Char, tag: String, text: String) {
         if (level == 'D' && !verbose) return
         val now = LocalDateTime.now()
         val line = Line(now.format(TIME), level, tag, text)
@@ -40,7 +46,7 @@ class Log(private val file: File?, private val echo: Boolean = false, private va
     fun warn(tag: String, text: String) = add('W', tag, text)
 
     @Synchronized
-    fun snapshot(): List<Line> = lines.toList()
+    open fun snapshot(): List<Line> = lines.toList()
 
     @Synchronized
     fun clear() { lines.clear(); onChange() }

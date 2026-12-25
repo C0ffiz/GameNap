@@ -34,6 +34,7 @@ internal class AccountHost(
         override fun set(name: String, value: String?) = app.secrets.set("${seat(service, id)}.$name", value)
     }
 
+    override val log = app.log.of(id)
     override fun touch(topic: String) = app.touch(seat(topic, id))
     override fun event(event: Event, notify: Boolean, record: Boolean) = app.event(event.copy(account = label(), seat = id), notify, record)
     override fun updateSettings(change: (Settings) -> Settings) {

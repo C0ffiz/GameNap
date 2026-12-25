@@ -133,7 +133,8 @@ Stores
 Valorant
 - Orders (`ValorantEngine.buy`): only from the user's confirmation, at the price they saw, sent once (`Http.request(once = true)`: OkHttp repeats a
   request by itself when a connection breaks; the test caught it paying three times). Never place one to test: it spends real money.
-  Bundle items aren't for sale here: their offer id is the same with and without the discount, so the price charged is unknown.
+  Accessories also need `PurchasePrice` (`{credits: price}`): without it Riot accepts the order and then fails it, without a reason. Learned from
+  Cookie12734/valorant-daily-drop, which copied the game client's order. Bundle items aren't for sale here: their offer id is the same with and without the discount, so the price charged is unknown.
 - Otherwise read only, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
   matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
 - Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.

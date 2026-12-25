@@ -438,7 +438,7 @@ function buySheet() {
   return html`<div role="dialog" aria-label="${t("buy")}"><div class="row"><div class="grow"><h2 class="clip2">${x.name}</h2><div class="muted small clip">${t("buy_for", `${v.name}#${v.tag}`)}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("cancel")}">${icon("close")}</button></div>
     <div class="scroll stack">${x.image && html`<img src="${x.image}" alt="" style="width:100%;height:120px;object-fit:contain;background:none">`}
       <div class="card flush list">${line(t("price"), x.cost)}${line(t("balance"), have)}${left >= 0 && line(t("after_buying"), left)}</div>
-      ${left < 0 ? html`<div class="bad small">${t("x_buy_balance")}</div>` : html`<div class="muted small">${t("buy_note")}</div>`}</div>
+      ${left < 0 ? html`<div class="bad small">${t("x_buy_balance")}</div>` : html`<div class="muted small">${t("buy_note")}${wallet === "kc" && ` ${t("buy_note_kc")}`}</div>`}</div>
     <button class="btn primary wide" data-act="buy" ${raw(x.busy || left < 0 ? "disabled" : "")}>${x.busy ? `${t("buying")}…` : t("buy_now", `${fmt.number(x.cost)} ${wallet === "vp" ? "VP" : t("credits")}`)}</button></div>`;
 }
 const valorantCard = v => html`<section class="vcard">${v.card && html`<img src="${v.card}" alt="">`}<div class="stack"><div class="row"><div class="grow"><h2 class="clip">${v.rank && v.rank.now.name || t("v_unranked")}</h2><div class="muted small clip">${[v.rank ? `${v.rank.rr} RR` : "", v.level ? t("v_level", v.level) : "", v.title].filter(Boolean).join(" · ")}</div></div>

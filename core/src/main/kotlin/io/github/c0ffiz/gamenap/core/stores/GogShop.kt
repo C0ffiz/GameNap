@@ -30,6 +30,8 @@ class GogShop(private val host: Host, dataDir: File, private val urls: GogEndpoi
     override val sites = listOf("https://www.gog.com", "https://login.gog.com", "https://auth.gog.com", "https://embed.gog.com")
     override val loginUrl = "https://auth.gog.com/auth?client_id=$CLIENT&redirect_uri=${REDIRECT.enc()}&response_type=code&layout=galaxy"
 
+    override fun isAnswer(url: String) = url.startsWith("https://embed.gog.com/on_login_success")
+
     /** The sign-in ends on an empty page with the code in its address. */
     override suspend fun signIn(url: String, pageText: String): Boolean {
         if (!url.startsWith("https://embed.gog.com/on_login_success") || CODE.find(url) == null) return false

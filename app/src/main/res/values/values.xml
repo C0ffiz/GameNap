@@ -31,6 +31,7 @@
     <string name="cancel">Cancel</string>
     <string name="read">Read</string>
     <string name="finish_on_page">Epic needs one more step on this page. The sign-in goes on by itself in a minute.</string>
+    <string name="finishing_sign_in">Finishing the sign-in…</string>
     <color name="surface">#0B0912</color>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/window</item>

@@ -245,12 +245,17 @@ class ValorantEngine internal constructor(
         log.info("valorant", "ordering $name for $cost")
         val status = try {
             // once: if the answer gets lost, the balance tells what happened, and nothing is ordered twice
-            val order = riot.call("POST", "/store/v1/order/", obj("XID" to UUID.randomUUID().toString(), "OfferID" to sale.offer).toString(), once = true)
+            // accessories also want the price; without it Riot takes the order and then fails it (2026-12-25)
+            val price = if (sale in shop.accessories) mapOf("PurchasePrice" to mapOf(currency to cost)) else emptyMap()
+            val order = riot.call("POST", "/store/v1/order/", toJson(mapOf("XID" to UUID.randomUUID().toString(), "OfferID" to sale.offer) + price).toString(), once = true)
+            log.info("valorant", "order: ${plain(order)}")
             var status = order.str("Status").orEmpty()
             val number = order.str("OrderID")
             for (i in 1..20) if (status == "ACCEPTED" && number != null) {
                 delay(second)
-                status = maybe { riot.call("GET", "/store/v1/order/$number").str("Status") } ?: status
+                val now = maybe { riot.call("GET", "/store/v1/order/$number") } ?: continue
+                status = now.str("Status") ?: status
+                if (status != "ACCEPTED") log.info("valorant", "order: ${plain(now)}")
             }
             status
         } catch (e: IOException) {
@@ -269,6 +274,9 @@ class ValorantEngine internal constructor(
         host.event(Event(System.currentTimeMillis(), "valorant", "bought", name, "", data.skin(sale.item)?.image ?: data.things[sale.item]?.image.orEmpty()), notify = false)
         obj("paid" to paid, "left" to (state.wallet[currency] ?: 0))
     }
+
+    /** Riot's answer for the log, without the ids. */
+    private fun plain(answer: JsonElement) = answer.toString().replace(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"), "…").take(400)
 
     /** The account is gone from the app. */
     fun close() { loop?.cancel(); loop = null; nextAt(null) }

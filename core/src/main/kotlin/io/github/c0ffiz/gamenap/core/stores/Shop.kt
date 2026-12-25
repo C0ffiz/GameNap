@@ -59,6 +59,12 @@ interface Shop {
     /** Looks at the sign-in page; true once the account is signed in here. */
     suspend fun signIn(url: String, pageText: String): Boolean
 
+    /** Where a browser that is already signed in gets our answer at once; null: only through [loginUrl]. */
+    val resumeUrl: String? get() = null
+
+    /** A page that only carries the shop's answer to us: nothing for a person to read. */
+    fun isAnswer(url: String): Boolean = false
+
     /** The user read (or could read) what [step] asks and accepted it. */
     suspend fun agree(step: NeedsConsent) {}
 

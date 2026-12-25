@@ -131,13 +131,13 @@ class AndroidShellTest {
         }
         val google = open()
         assertTrue(web.settings.supportMultipleWindows())
-        assertEquals(listOf(web, google), List(pages.childCount) { pages.getChildAt(it) })
+        assertEquals(listOf(web, google), List(pages.childCount) { pages.getChildAt(it) }.filterIsInstance<WebView>())
         shadowOf(google).webChromeClient.onCloseWindow(google)
-        assertEquals("closing it shows the sign-in page again", 1, pages.childCount)
+        assertEquals("closing it shows the sign-in page again", 1, List(pages.childCount) { pages.getChildAt(it) }.count { it is WebView })
         open(); shadowOf(web).webViewClient.onPageStarted(web, "https://login.gog.com/on_login_success_external?login_token=x", null)
-        assertEquals("the sign-in going on closes it", 1, pages.childCount)
+        assertEquals("the sign-in going on closes it", 1, List(pages.childCount) { pages.getChildAt(it) }.count { it is WebView })
         open(); controller.get().onBackPressed()
-        assertEquals("back closes the window, not the sign-in", 1, pages.childCount)
+        assertEquals("back closes the window, not the sign-in", 1, List(pages.childCount) { pages.getChildAt(it) }.count { it is WebView })
         assertFalse(controller.get().isFinishing)
         controller.pause().stop().destroy()
     }
@@ -161,6 +161,38 @@ class AndroidShellTest {
             assertEquals("https://legal.epicgames.com/privacy-policy", shadowOf(screen.get()).nextStartedActivity.dataString)
         })
         assertEquals(false, ask(android.app.AlertDialog.BUTTON_NEGATIVE))
+        screen.pause().stop().destroy()
+    }
+
+    /** Happened on the phone: after "Accept" the old answer, still on the page, was taken for a new refusal. */
+    @Test fun `after accepting, the sign-in waits for the new page`() {
+        val screen = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "epic")).setup()
+        val pages = (screen.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.view.ViewGroup
+        val web = pages.getChildAt(0) as WebView
+        val redirect = "https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code"
+        val refusal = """{"errorCode":"errors.com.epicgames.oauth.corrective_action_required","metadata":{"correctiveAction":"PRIVACY_POLICY_ACCEPTANCE","continuation":"one"}}"""
+        var shown = refusal
+        // the page is looked at every 700 ms of the phone's clock, which only moves when told to
+        fun look(what: String, check: () -> Boolean) = waitFor(what) {
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+            shadowOf(web).lastEvaluatedJavascriptCallback?.onReceiveValue(kotlinx.serialization.json.JsonPrimitive(shown).toString()); check()
+        }
+        fun dialog() = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()?.takeIf { it.isShowing }
+        waitFor("login page") { shadowOf(web).lastLoadedUrl.orEmpty().contains("/id/login?redirectUrl=") }
+        shadowOf(web).webViewClient.onPageStarted(web, redirect, null); shadowOf(web).pushEntryToHistory(redirect)
+        assertEquals("the raw answer is covered", android.view.View.VISIBLE, pages.getChildAt(1).visibility)
+        look("question") { dialog() != null }
+        dialog()!!.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        look("on to the answer, not to the sign-in page") { shadowOf(web).lastLoadedUrl.orEmpty().contains("/id/api/redirect?clientId=") }
+        val asked = shadowOf(web).lastLoadedUrl
+        shadowOf(web).pushEntryToHistory(redirect) // the old page hasn't gone yet
+        var looks = 0
+        look("nothing for 4 seconds") { ++looks > 20 }
+        assertNull("doesn't ask twice", dialog())
+        assertEquals("doesn't leave for another page", asked, shadowOf(web).lastLoadedUrl)
+        shown = """{"authorizationCode":"0123456789abcdef0123456789abcdef"}"""
+        shadowOf(web).webViewClient.onPageFinished(web, redirect)
+        look("the new answer is used") { app.miner.log.snapshot().any { it.tag == "epic" && "sign-in:" in it.text && "privacy" !in it.text } } // it goes to Epic, a closed port here
         screen.pause().stop().destroy()
     }
 

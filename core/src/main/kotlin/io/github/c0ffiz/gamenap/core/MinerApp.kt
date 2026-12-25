@@ -266,6 +266,10 @@ class MinerApp(
     /** Pages where the user signs in: a shop's (`epic`, `epic@2`), or `valorant`. */
     fun signInPage(site: String): String = if (seatBase(site) == "valorant") valorant.loginUrl else stores.loginUrl(site)
     suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (seatBase(site) == "valorant") signInValorant(seatId(site), url) else stores.signIn(site, url, pageText) }
+    fun resumePage(site: String): String = shops.firstOrNull { it.id == site }?.resumeUrl ?: signInPage(site)
+
+    /** The page at [url] is an answer for the app, not for the eyes. */
+    fun isAnswer(site: String, url: String) = if (seatBase(site) == "valorant") url.startsWith("https://playvalorant.com/opt_in") else shops.firstOrNull { it.id == site }?.isAnswer(url) == true
     suspend fun agree(site: String, step: NeedsConsent) = onEngine { shops.first { it.id == site }.agree(step); log.info(site, "sign-in: the user accepted the ${step.message}") }
 
     /** Where to continue a sign-in that ended on another page of the shop; null: it is still going on. */

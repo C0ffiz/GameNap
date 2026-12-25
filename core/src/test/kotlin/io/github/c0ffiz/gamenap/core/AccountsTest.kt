@@ -100,6 +100,8 @@ class AccountsTest {
         assertEquals(listOf("epic", "epic@2", "gog"), shops.map { it.str("id") })
         assertEquals(listOf("acc@example.com", "other@example.com", ""), shops.map { it.str("email") })
         assertFalse("addresses stay out of the log", app.log.snapshot().any { "example.com" in it.text })
+        assertTrue("Epic's raw answer isn't for the eyes", app.isAnswer("epic@2", "https://www.epicgames.com/id/api/redirect?clientId=x"))
+        assertFalse(app.isAnswer("epic@2", "https://www.epicgames.com/id/login")); assertTrue(app.isAnswer("valorant", "https://playvalorant.com/opt_in#access_token=x"))
         val back = app.strayed("epic@2", "https://www.epicgames.com/account/personal")!!
         assertTrue(back, back.startsWith("https://www.epicgames.com/id/api/redirect?clientId="))
         for (still in listOf("https://www.epicgames.com/id/login/mfa?x=1", back, "https://accounts.google.com/o")) assertNull(still, app.strayed("epic@2", still))
