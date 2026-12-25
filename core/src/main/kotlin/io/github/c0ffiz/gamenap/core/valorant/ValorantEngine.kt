@@ -33,6 +33,8 @@ import kotlin.random.Random
 @Serializable data class Played(
     val id: String, val queue: String, val map: String, val agent: String, val won: Boolean, val us: Int, val them: Int, val teams: Boolean,
     val kills: Int, val deaths: Int, val assists: Int, val score: Int, val headshots: Int, val start: Long, val rr: Int? = null,
+    /** Only what the ranked updates say (map, date, RR): Riot gave no details of this one. */
+    val partial: Boolean = false,
 )
 @Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
 @Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>)
@@ -231,13 +233,17 @@ class ValorantEngine(
         change { it.copy(rank = parseRank(mmr, updates, catalog.data)) }
         val gained = updates.associate { it.str("MatchID") to it.int("RankedRatingEarned") }
         val history = riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").mapNotNull { it.str("MatchID") }
-        val known = state.matches.map { it.id }.toSet() + gone
+        val known = state.matches.filter { !it.partial }.map { it.id }.toSet() + gone
         // the history may be shorter than the list of ranked games (seen: 1 against 20)
         for (part in (history + updates.mapNotNull { it.str("MatchID") }).distinct().filter { it !in known }.chunked(4)) coroutineScope { // shown as they arrive
             val found = part.map { id -> async { maybe { parseMatch(riot.call("GET", "/match-details/v1/matches/$id"), riot.puuid) } } }.awaitAll().filterNotNull()
             gone += part - found.map { it.id }.toSet()
-            change { s -> s.copy(matches = (s.matches + found).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
+            change { s -> s.copy(matches = (found + s.matches).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
         }
+        val rest = updates.mapNotNull { u ->
+            Played(u.str("MatchID") ?: return@mapNotNull null, "competitive", u.str("MapID").orEmpty(), "", false, 0, 0, false, 0, 0, 0, 0, 0, u.long("MatchStartTime") ?: return@mapNotNull null, u.int("RankedRatingEarned"), partial = true)
+        }
+        change { s -> s.copy(matches = (s.matches + rest).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
         change { s -> s.copy(matches = s.matches.map { m -> gained[m.id]?.let { m.copy(rr = it) } ?: m }) }
     }
 
@@ -326,7 +332,7 @@ class ValorantEngine(
             "matches" to s.matches.take(60).map { m ->
                 obj(
                     "id" to m.id, "queue" to m.queue, "map" to data.maps[m.map]?.name.orEmpty(), "mapImage" to data.maps[m.map]?.image.orEmpty(), "agent" to data.agents[m.agent]?.name.orEmpty(), "agentImage" to data.agents[m.agent]?.image.orEmpty(),
-                    "won" to m.won, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr,
+                    "won" to m.won, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr, "partial" to m.partial,
                 )
             },
             "pass" to s.pass?.takeIf { pass != null || it.missions.isNotEmpty() }?.let { p ->

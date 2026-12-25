@@ -175,7 +175,7 @@ const jobs = [
     await page.locator("[data-act=skin]").first().click(); await page.waitForSelector("#sheet .looks"); await shot(page, "valorant-skin"); await page.click("#sheet [data-act=sheet]");
     await page.click("[data-act=bundle]"); check(await page.locator(".skin").count() === 10, "a bundle shows its items");
     await page.click("[data-act=valTab][data-arg=career]"); await shot(page, "valorant-career");
-    await page.locator("[data-act=match]").first().click(); await page.waitForSelector(".score"); await shot(page, "valorant-match"); check(await page.evaluate(() => App.back()) && await page.locator("[data-act=match]").count() === 5, "back leaves the match");
+    await page.locator("[data-act=match]").first().click(); await page.waitForSelector(".score"); await shot(page, "valorant-match"); check(await page.evaluate(() => App.back()) && await page.locator("[data-act=match]").count() === 5 && await page.locator(".match").count() === 7, "back leaves the match");
     await page.click("[data-act=valTab][data-arg=pass]"); await shot(page, "valorant-pass");
     await page.click("[data-act=valTab][data-arg=skins]"); await page.waitForSelector(".skins .skin"); await shot(page, "valorant-skins");
     await page.click("[data-act=valOnly][data-arg=wished]"); check(await page.locator(".skins .skin").count() === 3, "wished skins only, the new one too");
@@ -184,6 +184,8 @@ const jobs = [
     check(await page.evaluate(() => { const [a, b] = document.querySelectorAll(".game.open"); return a.querySelector(".inside").getBoundingClientRect().bottom <= a.getBoundingClientRect().bottom && a.getBoundingClientRect().bottom < b.getBoundingClientRect().top && getComputedStyle(a).backgroundColor !== getComputedStyle(b).backgroundColor; }), "two open games are two boxes, each in its color");
     await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 844 });
     await open1().click(); check(await page.locator(".game .inside").count() === 0, "it closes again");
+    await go(page, "twitch"); await page.click("[data-arg=campaigns]"); for (let i = 0; i < 2; i++) await page.locator("[data-act=openCampaign]").first().click();
+    await go(page, "games"); check(await page.locator(".game").count() === 2, "games still open after a Twitch campaign was opened and closed");
     const out = await open({ native: true, change: s => { s.valorant = { ...s.valorant, loggedIn: false, shop: null, rank: null, matches: [], pass: null, owned: [], days: [] }; } });
     await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); App.open("valorant"); }); await out.waitForSelector("[data-act=valorantLogin]"); await shot(out, "valorant-login");
     await out.click(".inside [data-act=valorantLogin]"); check(await out.evaluate(() => stores.join()) === "valorant,", "sign in opens Riot's page");

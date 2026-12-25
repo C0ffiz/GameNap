@@ -87,7 +87,7 @@ private class FakeRiot : Dispatcher() {
             path == "/na/account-xp/v1/players/$ME" -> MockResponse(body = """{"Progress":{"Level":214}}""")
             path == "/na/mmr/v1/players/$ME" -> MockResponse(body = obj("LatestCompetitiveUpdate" to obj("SeasonID" to "act", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63),
                 "QueueSkills" to obj("competitive" to obj("SeasonalInfoBySeasonID" to obj("act" to obj("NumberOfWins" to 31, "NumberOfGames" to 58, "WinsByTier" to obj("16" to 9)), "old" to obj("WinsByTier" to obj("21" to 2)))))).toString())
-            path == "/na/mmr/v1/players/$ME/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "m1", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63, "RankedRatingEarned" to 21), obj("MatchID" to "m0", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 42, "RankedRatingEarned" to -12))).toString())
+            path == "/na/mmr/v1/players/$ME/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "m1", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63, "RankedRatingEarned" to 21), obj("MatchID" to "m0", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 42, "RankedRatingEarned" to -12), obj("MatchID" to "lost", "MapID" to "/Game/Maps/Ascent/Ascent", "MatchStartTime" to now - 900 * 3_600_000L, "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 54, "RankedRatingEarned" to 9))).toString())
             path == "/na/match-history/v1/history/$ME" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "m1"), obj("MatchID" to "broken"))).toString())
             path == "/na/match-details/v1/matches/m1" -> MockResponse(body = match("m1", 1).toString())
             path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
@@ -125,7 +125,7 @@ class ValorantTest {
         assertFalse("still on Riot's page", app.signIn("valorant", "https://authenticate.riotgames.com/login#access_token=stolen", ""))
         riot.tokens = 1
         assertTrue(app.signIn("valorant", "https://playvalorant.com/opt_in#access_token=token-1&id_token=id&token_type=Bearer&expires_in=3600", ""))
-        waitFor("everything") { v.obj("shop") != null && v.arr("matches").size == 2 && v.obj("pass") != null && v.arr("owned").size == 2 && v.int("level") == 214 && v.arr("busy").isEmpty() }
+        waitFor("everything") { v.obj("shop") != null && v.arr("matches").size == 3 && v.obj("pass") != null && v.arr("owned").size == 2 && v.int("level") == 214 && v.arr("busy").isEmpty() }
     }
 
     @Test fun `shows the account, shop, rank, matches, pass and skins`() {
@@ -139,8 +139,9 @@ class ValorantTest {
         assertEquals("a knife costs twice a gun", 875 + 2 * 2475, v.int("value"))
         assertEquals("PLATINA 2", v.obj("rank").obj("now").str("name"))
         assertEquals("ranks before Ascendant are three higher today", "IMORTAL 1", v.obj("rank").obj("peak").str("name"))
-        assertEquals("[1642,1663]", v.obj("rank").arr("points").toString())
-        assertEquals("ranked games missing from the history count too", listOf("m1" to 21, "m0" to -12), v.arr("matches").map { it.str("id") to it.int("rr") })
+        assertEquals("[1654,1642,1663]", v.obj("rank").arr("points").toString())
+        assertEquals("ranked games missing from the history count too", listOf("m1" to 21, "m0" to -12, "lost" to 9), v.arr("matches").map { it.str("id") to it.int("rr") })
+        assertEquals("without its details, a game still shows map and RR", listOf(false, false, true) to "Ascent", v.arr("matches").map { it.bool("partial") } to v.arr("matches").last().str("map"))
         val match = v.arr("matches").first()
         assertEquals(listOf("Ascent", "Jett", "3", "1", "20", "25", "21"), listOf("map", "agent", "us", "them", "kills", "headshots", "rr").map { match.str(it) })
         assertEquals("Cause dano", v.obj("pass").arr("missions").single().str("title"))

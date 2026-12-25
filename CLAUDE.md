@@ -128,7 +128,8 @@ Valorant
 - A stale token is 400 `BAD_CLAIMS`, not 401. Several requests may see it at once: only the first drops the token.
 - br/latam accounts live on shard `na`. The shop changes at 00:00 UTC; the visit waits 2–12 minutes more.
 - Prices outside the shop are estimates by tier (`≈`). Ranks before Ascendant (June 2022) are 3 tiers higher today.
-- The match history may list fewer games than the ranked updates: `readCareer` joins both.
+- The match history may list fewer games than the ranked updates, and old games lose their details: `readCareer` joins both
+  lists and keeps map, date and RR of the rest (`partial`).
 
 Android / build
 - A new `MainActivity` may start before the old one stops: only the owner of `MinerApp.listener` clears it (the screen froze otherwise).
