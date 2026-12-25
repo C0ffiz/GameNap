@@ -635,3 +635,7 @@ each game in a drop-down with icon, name and an arrow (up = closed, down = open:
   widgets, more than one account.
 - Session by the website's implicit grant and cookies, not the game client's password endpoint (captcha since 2023).
 - Test builds go to the user's PC through the temporary branch `claude/test-apk` (APK only) and a helper session with adb.
+- First run on the phone with the user's account (over adb, from a helper session): sign-in with Google on Riot's page, shop, night
+  market, career, pass, skins and videos all worked. It found a freeze older than this version (two `MainActivity` instances, see
+  CLAUDE.md), the 32 px DST icon (now the client's own icon, 256 px) and a history of one match against twenty ranked updates.
+- The user asked for the open game and its content to share one background: each open game is a box in its color.
