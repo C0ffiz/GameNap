@@ -3,7 +3,7 @@
 // Every change ends in render(), which patches the page in place.
 
 const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], update: {}, history: null, log: [] };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", paste: null };
+const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free" };
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
@@ -238,12 +238,8 @@ function storesPage() {
     ${mine.length > 0 && !library && logins}`;
 }
 function shopLogin(shop) {
-  const name = SHOPS[shop.id], paste = ui.paste === shop.id || !engine.native;
-  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${name}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what_" + shop.id)}</div></div>
-      ${engine.native && html`<button class="btn primary slim" data-act="shopLogin" data-arg="${shop.id}">${t("sign_in")}</button>`}</div>
-    ${paste ? html`<div class="muted small">${t("paste_hint_" + shop.id)}</div><button class="btn wide" data-act="shopBrowser" data-arg="${shop.id}">${icon("link", "sm")}${t("open_browser")}</button>
-      <form class="stack" data-submit="shopCode" data-shop="${shop.id}"><input class="field" name="code" autocomplete="off" autocapitalize="none" placeholder="${t("paste_ph")}" aria-label="${t("paste_ph")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`
-    : html`<button class="btn slim" data-act="paste" data-arg="${shop.id}">${t("login_google")}</button>`}</section>`;
+  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${SHOPS[shop.id]}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what_" + shop.id)}</div></div>
+      <button class="btn primary slim" data-act="shopLogin" data-arg="${shop.id}">${t("sign_in")}</button></div></section>`;
 }
 function autoClaimCard(shops) {
   const line = shop => shop.busy ? t("checking") : shop.problem ? t("shop_" + shop.problem) : shop.nextCheck > Date.now() ? html`${t("next_check")} ${until(shop.nextCheck)}` : "";
@@ -368,15 +364,18 @@ const steamSet = patch => set({ steam: patch });
 
 const ACTIONS = {
   go(page) {
-    ui.page = page; ui.ach = null; ui.query = ""; ui.shown = 30; ui.paste = null; render(); document.getElementById("page").scrollTop = 0;
+    ui.page = page; ui.ach = null; ui.query = ""; ui.shown = 30; render(); document.getElementById("page").scrollTop = 0;
     // what is free shows before signing in too
     if (page === "stores" && S.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
   },
   storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, game(id) { ui.game = id; },
   autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
-  shopLogin(shop) { engine.native.openStore(shop, ""); }, paste(shop) { ui.paste = shop; },
-  async shopBrowser(shop) { ACTIONS.open(await engine.call("stores.loginUrl", { shop })); },
-  async shopCode(form) { try { await engine.call("stores.code", { shop: form.dataset.shop, code: form.code.value }); } catch (e) { throw new Error(e.message === "bad_code" ? t("bad_code") : e.message); } ui.paste = null; },
+  async shopLogin(shop) {
+    if (engine.native) return engine.native.openStore(shop, "");
+    ACTIONS.open(await engine.call("stores.loginUrl", { shop })); // on a computer: the browser, then its answer
+    const code = prompt("authorizationCode / …?code=");
+    if (code) await engine.call("stores.code", { shop, code });
+  },
   shopLogout: shop => engine.call("stores.logout", { shop }),
   claim(arg) {
     const [shop, id] = arg.split("|"), s = S.stores.shops.find(x => x.id === shop);

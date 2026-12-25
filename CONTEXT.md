@@ -621,3 +621,7 @@ each game, and a small window that announces a new version, downloads it and ope
 - PackageInstaller instead of a file intent: no FileProvider, and Android itself checks the signing key.
 - GOG came along because the user liked it. Steam's giveaways were left for later: Valve's docs say games owned through a
   Free to Keep package drop no trading cards, and most of what it gives away is add-ons.
+
+GOG's "sign in with Google" was a blank page on the phone (2.1.1 test): its script opens a second window and waits for a
+message from it. `StoreActivity` now really opens it. The extra "My account uses Google" button is gone: it came from the
+wrong assumption that Google refuses in-app sign-ins, which Epic's page disproved.

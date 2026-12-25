@@ -9,6 +9,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
@@ -16,14 +17,17 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.c0ffiz.gamenap.core.json
@@ -161,7 +165,9 @@ class StoreVisitService : JobService() {
 /** A shop's page on screen: to sign in, or to finish a claim that needs the user. */
 class StoreActivity : Activity() {
     private lateinit var web: WebView
+    private lateinit var pages: FrameLayout
     private lateinit var hint: TextView
+    private var popup: WebView? = null
     private val app get() = application as MinerApplication
     private var work: Job? = null
 
@@ -169,7 +175,11 @@ class StoreActivity : Activity() {
         super.onCreate(savedInstanceState)
         val shop = intent.getStringExtra(SHOP)!!
         val offer = intent.getStringExtra(OFFER)
-        web = storeWebView(this)
+        web = storeWebView(this).also(::allowWindows).apply {
+            // the sign-in went on: its second window did its part, and GOG doesn't close it
+            webViewClient = object : StoreClient() { override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = closePopup() }
+        }
+        pages = FrameLayout(this).apply { addView(web) }
         val density = resources.displayMetrics.density
         hint = TextView(this).apply {
             setTextColor(0xFFF3F0FA.toInt()); setBackgroundColor(0xFF1F1A2D.toInt())
@@ -181,7 +191,7 @@ class StoreActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0B0912.toInt())
-            addView(web, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(pages, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(hint, LinearLayout.LayoutParams(-1, -2))
         }
         setContentView(root)
@@ -191,6 +201,34 @@ class StoreActivity : Activity() {
             WindowInsets.CONSUMED
         }
         work = app.miner.scope.launch(Dispatchers.Main) { if (offer == null) signIn(shop) else claim(shop, offer) }
+    }
+
+    /**
+     * "Sign in with Google" and the like may open a second window that reports to the page which opened it
+     * (GOG does). In a single WebView it would replace that page, and the sign-in ends on a blank screen.
+     */
+    private fun allowWindows(page: WebView) {
+        page.settings.setSupportMultipleWindows(true)
+        page.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                closePopup()
+                val window = storeWebView(this@StoreActivity).also(::allowWindows)
+                popup = window
+                pages.addView(window)
+                (resultMsg.obj as WebView.WebViewTransport).webView = window
+                resultMsg.sendToTarget()
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) { if (window === popup) closePopup() }
+        }
+    }
+
+    private fun closePopup() {
+        val window = popup ?: return
+        popup = null
+        pages.removeView(window)
+        window.post { window.destroy() } // not while it is still calling us
     }
 
     private fun say(text: Int) { hint.text = app.localized.getString(text) }
@@ -242,12 +280,14 @@ class StoreActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        popup?.let { return if (it.canGoBack()) it.goBack() else closePopup() }
         @Suppress("DEPRECATION")
         if (intent.getStringExtra(OFFER) == null && web.canGoBack()) web.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {
         work?.cancel()
+        closePopup()
         web.destroy()
         super.onDestroy()
     }

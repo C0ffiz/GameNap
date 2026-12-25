@@ -41,7 +41,7 @@ Coming from TwitchDropsMiner (1.x)? GameNap is a separate app: install it, sign 
 
 - Twitch login happens on Twitch's page; the app only receives the access token.
 - Steam login uses your password, encrypted for Steam and never stored, plus approval in the Steam app; or a QR code scanned with the Steam app on another phone.
-- Epic and GOG logins happen on their pages. Accounts that use Google sign in with the browser and paste the code shown at the end. That code opens your account: paste it only in the app.
+- Epic and GOG logins happen on their own pages, including the ones through Google, Steam, Discord or Xbox.
 - Tokens are encrypted with the phone's Keystore. Nothing is sent to anyone but Twitch, Steam, Klei, Epic and GOG. GitHub is asked for new versions.
 
 **Risks:** farming hours, cards and gifts, changing achievements and claiming games with an app may be against the terms of Steam, Twitch, Klei, Epic and GOG. Use it at your own risk, and stop everything before playing on VAC-secured servers.

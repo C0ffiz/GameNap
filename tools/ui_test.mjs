@@ -147,10 +147,10 @@ const jobs = [
     const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
     await go(half, "stores"); check(await half.locator("[data-act=shopLogin]").count() === 1, "the other store can still be connected"); await half.evaluate(() => document.getElementById("page").scrollTop = 1e6); await shot(half, "stores-one");
     const out = await open({ native: true, change: signedOut });
-    const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=paste]"); await shot(out, "stores-login");
+    const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=shopLogin]"); await shot(out, "stores-login");
     await called(m => m === "stores.refresh", "opening the tab looks for free games", before);
-    await out.locator("[data-act=paste]").first().click(); await out.fill("[name=code]", '{"authorizationCode":"x"}'); await shot(out, "stores-paste"); await out.click("[data-submit=shopCode] .primary");
-    await called((m, a) => m === "stores.code" && a.shop === "epic" && a.code.includes("authorizationCode"), "a pasted code reaches the engine");
+    await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); }); await out.locator("[data-act=shopLogin]").nth(1).click();
+    check(await out.evaluate(() => stores.join("|")) === "gog,", "sign in opens the store's own page");
   },
   async () => {
     const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });

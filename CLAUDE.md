@@ -30,7 +30,7 @@ Send APKs with SendUserFile.
   - `stores/` shops that give games away. `StoresEngine` visits every signed-in `Shop` (6 h, or when the next offer
     starts), `Claimer` drives one claim on a `Page`, `EpicShop`/`GogShop` are the shops, `Session` their OAuth tokens;
     `resources/*-claim.js` run in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp`, in
-    `SHOPS` (ui/app.js) and `LOGOS` (ui/lib.js), plus `shop_what_X`/`paste_hint_X` texts.
+    `SHOPS` (ui/app.js) and `LOGOS` (ui/lib.js), plus a `shop_what_X` text.
     **New game** (like DST) = its own package + a page in `GAMES` (ui/app.js).
   - `Updates.kt` looks for a newer GitHub release while on screen, downloads and verifies its APK; `AppUpdate.kt` (app/)
     hands it to Android's installer. The window's text is the release's, which CI takes from `CHANGELOG.md`.
@@ -58,7 +58,7 @@ text (`raw()` only for constants).
   to paste the report of Settings → Self-test (`diagnose`, `Diagnostics.kt`) or the logs.
 - Epic: the list of free games and the API's answers to bad codes work from here. The store and sign-in pages don't
   (Cloudflare refuses the sandbox; don't work around it): ask for the self-test report, which says what the page showed.
-- GOG: front page, signed-out answers and `gog-claim.js` work from here (login.gog.com isn't allowed).
+- GOG: front page, sign-in page, signed-out answers and `gog-claim.js` work from here; Google's own page doesn't.
 - `api.github.com` refuses the repository's new name from cloud sessions: use the old one to look at releases.
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
@@ -104,6 +104,9 @@ Stores
 - Epic's pages follow the account's language, even with `?lang=en-US`: `WORDS` has six languages.
 - Holiday gifts share one namespace (`d5241c76…`) and may have the text `[]` as slug: `key` stays empty for them.
 - Each refresh cancels the previous refresh token: only `EpicShop.access()` may refresh (mutex), and it is saved at once.
+- Google sign-in works inside the WebView. GOG opens it (and Steam, Discord, Xbox) with `window.open` and waits for a
+  `postMessage` from that window: `StoreActivity.allowWindows` shows it over the page. One WebView alone = blank screen
+  (Minigalaxy does the same since 2022; Heroic has used the same sign-in address since then: look there if it breaks).
 - GOG claims with one GET (`/giveaway/claim`, `{}` = done) from a signed-in gog.com page; the API's tokens can't do it.
   An invalid API session gets a 302 to the sign-in page (HTML, status 200 after redirects), not a 401.
 - The reference projects are GPL/AGPL: learn facts from them, don't copy code.

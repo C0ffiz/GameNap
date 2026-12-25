@@ -107,8 +107,27 @@ class AndroidShellTest {
 
     @Test fun `store sign-in opens the shop's own page`() {
         val controller = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "epic")).setup()
-        val web = (controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        val pages = (controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.view.ViewGroup
+        val web = pages.getChildAt(0) as WebView
         waitFor("page") { shadowOf(web).lastLoadedUrl.orEmpty().startsWith("https://www.epicgames.com/id/login?redirectUrl=https%3A%2F%2Fwww.epicgames.com%2Fid%2Fapi%2Fredirect%3FclientId") }
+
+        // GOG's "sign in with Google" is a second window that answers to the first: both must exist
+        fun open(): WebView {
+            val transport = web.WebViewTransport()
+            val answer = android.os.Message.obtain(android.os.Handler(android.os.Looper.getMainLooper()), 0, transport)
+            assertTrue(shadowOf(web).webChromeClient.onCreateWindow(web, false, true, answer))
+            return transport.webView!!
+        }
+        val google = open()
+        assertTrue(web.settings.supportMultipleWindows())
+        assertEquals(listOf(web, google), List(pages.childCount) { pages.getChildAt(it) })
+        shadowOf(google).webChromeClient.onCloseWindow(google)
+        assertEquals("closing it shows the sign-in page again", 1, pages.childCount)
+        open(); shadowOf(web).webViewClient.onPageStarted(web, "https://login.gog.com/on_login_success_external?login_token=x", null)
+        assertEquals("the sign-in going on closes it", 1, pages.childCount)
+        open(); controller.get().onBackPressed()
+        assertEquals("back closes the window, not the sign-in", 1, pages.childCount)
+        assertFalse(controller.get().isFinishing)
         controller.pause().stop().destroy()
     }
 

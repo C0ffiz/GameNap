@@ -45,7 +45,7 @@ interface Shop {
     /** Looks at the sign-in page; true once the account is signed in here. */
     suspend fun signIn(url: String, pageText: String): Boolean
 
-    /** For accounts that can't sign in inside an app (Google): what the page showed in the browser. */
+    /** Without a page of our own (computer): what the browser showed at the end of the sign-in. */
     suspend fun signInWithCode(text: String)
     suspend fun signOut()
 
