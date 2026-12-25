@@ -46,7 +46,7 @@ async function open({ width = 390, height = 844, change = () => {}, native = fal
   const state = sampleState(); change(state);
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: +process.env.SCALE || 1, locale: "pt-BR", hasTouch: true });
   page.on("pageerror", e => failures.push("page error: " + e.message));
-  page.on("console", m => m.type() === "error" && failures.push("console: " + m.text()));
+  page.on("console", m => m.type() === "error" && !m.text().includes("ERR_FAILED") && failures.push("console: " + m.text())); // ERR_FAILED: pictures a test refuses on purpose
   // the Android bridge (MainActivity.Bridge), with the same engine behind it
   if (native) await page.addInitScript(() => { window.opened = 0; window.Native = { ready() {}, openSteam() { window.opened++; }, call(id, method, args) { fetch("/api/" + method, { method: "POST", body: args }).then(r => r.json()).then(answer => App.reply(id, answer)); } }; });
   // stand-in artwork: no network in the test, same picture every run
@@ -237,6 +237,11 @@ const jobs = [
     await go(phone, "stores"); await phone.click("[data-act=chooseService]"); await phone.click("#sheet [data-act=addAccount][data-arg=gog]"); await phone.waitForFunction(() => went.length); check(await phone.evaluate(() => went[0]) === "gog@3,", "a new store account signs in apart: " + await phone.evaluate(() => went[0]));
     const old = await open({ native: true, change: s => { sampleState.family(s); s["twitch@2"] = { ...s["twitch@2"], loggedIn: false, running: false, drops: [], channel: null, status: { code: "login", arg: "" } }; } }); await old.evaluate(() => { window.went = []; window.Native.twitchLogin = (...a) => went.push(a[1]); });
     await go(old, "twitch"); await fold(old, "twitch:2"); await shot(old, "family-expired"); await inside(old, "twitch:2").locator("[data-act=twitchLogin]").click(); await old.waitForFunction(() => went.length); check(await old.evaluate(() => went[0]) === "2", "an account whose session ended signs in again in its own place");
+  },
+  async () => {
+    const page = await open(); let refused = 0; // the network isn't up yet when the app opens
+    await page.route(/media\.valorant-api\.com/, r => refused++ < 6 ? r.abort() : r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }));
+    await page.reload(); await page.waitForSelector(".today img"); await page.waitForFunction(() => [...document.querySelectorAll(".today img")].every(i => i.naturalWidth && !("failed" in i.dataset)), null, { timeout: 9000 }).catch(() => failures.push("pictures that failed at first never come back"));
   },
   async () => {
     const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });

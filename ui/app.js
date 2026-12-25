@@ -813,7 +813,14 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => { const d = e.target.dataset; if (d.change) act(e.target, d.change, e.target.type === "checkbox" ? e.target.checked : e.target.value, d.arg); });
 document.addEventListener("input", e => { const k = e.target.dataset.input; if (k) { as(e.target, () => { ui[k] = e.target.value; ui.shown = 30; }); render(); } });
 document.addEventListener("submit", e => { e.preventDefault(); act(e.target, e.target.dataset.submit, e.target); });
-document.addEventListener("error", e => { if (e.target.tagName === "IMG") e.target.dataset.failed = ""; }, true);
+// a picture that doesn't come is hidden and asked for again: often the network was only waking up
+document.addEventListener("error", e => {
+  const i = e.target;
+  if (i.tagName !== "IMG") return;
+  i.dataset.failed = ""; i.tries = (i.tries || 0) + 1;
+  if (i.tries <= 5) setTimeout(() => { if (i.isConnected) i.src = i.src; }, 500 * 2 ** i.tries);
+}, true);
+document.addEventListener("load", e => { if (e.target.tagName === "IMG") { delete e.target.dataset.failed; e.target.tries = 0; } }, true);
 
 // ---------------------------------------------------------------- render
 
