@@ -442,6 +442,7 @@ class MinerApp(
             "valorant" -> valorants[id].let { it.signOut(); if (id.isNotEmpty()) it.close() }
             else -> stores.signOut(name)
         }
+        if (id.isNotEmpty()) platform.pages?.of(name)?.forget(emptyList()) // the whole browser was this account's
         service(service).remove(id)
         stores.accountsChanged(shops)
         reconcile()

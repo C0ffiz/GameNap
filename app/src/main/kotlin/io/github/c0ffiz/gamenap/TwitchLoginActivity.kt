@@ -48,8 +48,9 @@ class TwitchLoginActivity : Activity() {
             view.setPadding(i.left, i.top, i.right, i.bottom)
             WindowInsets.CONSUMED
         }
-        if (intent.getBooleanExtra(FRESH, false)) Profiles.forget(seat, SITES) // only Twitch's: the stores' sign-ins live here too
-        web.loadUrl(intent.getStringExtra(URL)!!)
+        val load = { if (!isDestroyed) web.loadUrl(intent.getStringExtra(URL)!!) }
+        // only Twitch's: the stores' sign-ins live in the first account's browser too
+        if (intent.getBooleanExtra(FRESH, false)) Profiles.forget(seat, SITES, load) else load()
     }
 
     private fun check(url: String?): Boolean {
