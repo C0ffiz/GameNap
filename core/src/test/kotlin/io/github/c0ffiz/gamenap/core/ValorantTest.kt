@@ -39,8 +39,8 @@ private class FakeRiot : Dispatcher() {
     )
     private fun offer(item: String, cost: Int, currency: String = ValorantEngine.VP) = obj("OfferID" to item, "Cost" to obj(currency to cost), "Rewards" to listOf(obj("ItemID" to item, "Quantity" to 1)))
     private fun player(id: String, team: String, agent: String, kills: Int) = obj("subject" to id, "teamId" to team, "characterId" to agent, "competitiveTier" to 16, "stats" to obj("score" to kills * 200, "kills" to kills, "deaths" to 10, "assists" to 3))
-    private fun match(id: String) = obj(
-        "matchInfo" to obj("matchId" to id, "queueID" to "competitive", "mapId" to "/Game/Maps/Ascent/Ascent", "gameStartMillis" to now - 3_600_000, "gameLengthMillis" to 2_280_000),
+    private fun match(id: String, hoursAgo: Int) = obj(
+        "matchInfo" to obj("matchId" to id, "queueID" to "competitive", "mapId" to "/Game/Maps/Ascent/Ascent", "gameStartMillis" to now - hoursAgo * 3_600_000L, "gameLengthMillis" to 2_280_000),
         "players" to listOf(player(ME, "Blue", "AGENT-1", 20), player("friend", "Blue", "agent-2", 12), player("rival", "Red", "agent-1", 25)),
         "teams" to listOf(obj("teamId" to "Red", "won" to false, "roundsWon" to 1), obj("teamId" to "Blue", "won" to true, "roundsWon" to 3)),
         "roundResults" to listOf("Blue", "Red", "Blue", "Blue").map { obj("winningTeam" to it, "playerStats" to listOf(obj("subject" to ME, "damage" to listOf(obj("headshots" to 1, "bodyshots" to 2, "legshots" to 1, "damage" to 150))))) },
@@ -89,7 +89,8 @@ private class FakeRiot : Dispatcher() {
                 "QueueSkills" to obj("competitive" to obj("SeasonalInfoBySeasonID" to obj("act" to obj("NumberOfWins" to 31, "NumberOfGames" to 58, "WinsByTier" to obj("16" to 9)), "old" to obj("WinsByTier" to obj("21" to 2)))))).toString())
             path == "/na/mmr/v1/players/$ME/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "m1", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63, "RankedRatingEarned" to 21), obj("MatchID" to "m0", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 42, "RankedRatingEarned" to -12))).toString())
             path == "/na/match-history/v1/history/$ME" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "m1"), obj("MatchID" to "broken"))).toString())
-            path == "/na/match-details/v1/matches/m1" -> MockResponse(body = match("m1").toString())
+            path == "/na/match-details/v1/matches/m1" -> MockResponse(body = match("m1", 1).toString())
+            path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
             path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""))).toString())
             path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
             path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to listOf(obj("ItemID" to "b-l1"), obj("ItemID" to "b-l2"), obj("ItemID" to "k-l1"))).toString())
@@ -124,7 +125,7 @@ class ValorantTest {
         assertFalse("still on Riot's page", app.signIn("valorant", "https://authenticate.riotgames.com/login#access_token=stolen", ""))
         riot.tokens = 1
         assertTrue(app.signIn("valorant", "https://playvalorant.com/opt_in#access_token=token-1&id_token=id&token_type=Bearer&expires_in=3600", ""))
-        waitFor("everything") { v.obj("shop") != null && v.arr("matches").size == 1 && v.obj("pass") != null && v.arr("owned").size == 2 && v.int("level") == 214 && v.arr("busy").isEmpty() }
+        waitFor("everything") { v.obj("shop") != null && v.arr("matches").size == 2 && v.obj("pass") != null && v.arr("owned").size == 2 && v.int("level") == 214 && v.arr("busy").isEmpty() }
     }
 
     @Test fun `shows the account, shop, rank, matches, pass and skins`() {
@@ -139,7 +140,8 @@ class ValorantTest {
         assertEquals("PLATINA 2", v.obj("rank").obj("now").str("name"))
         assertEquals("ranks before Ascendant are three higher today", "IMORTAL 1", v.obj("rank").obj("peak").str("name"))
         assertEquals("[1642,1663]", v.obj("rank").arr("points").toString())
-        val match = v.arr("matches").single()
+        assertEquals("ranked games missing from the history count too", listOf("m1" to 21, "m0" to -12), v.arr("matches").map { it.str("id") to it.int("rr") })
+        val match = v.arr("matches").first()
         assertEquals(listOf("Ascent", "Jett", "3", "1", "20", "25", "21"), listOf("map", "agent", "us", "them", "kills", "headshots", "rr").map { match.str(it) })
         assertEquals("Cause dano", v.obj("pass").arr("missions").single().str("title"))
         assertEquals("Buddy", v.obj("pass").arr("next").single().str("name"))

@@ -17,6 +17,8 @@ tools/dev.sh apk release   # signed APK in dist/ (needs ANDROID_KEYSTORE_FILE/_P
 ```
 Test here, on a real account when one is available, before asking the user to try it on the phone.
 Send APKs with SendUserFile.
+With the user's PC connected (`claude remote-control`), a helper session there can install with adb, take screenshots and read logcat:
+ask before uploading APKs anywhere, and never let it read or send tokens, names or messages.
 
 ## Layout
 
@@ -127,7 +129,10 @@ Valorant
 - br/latam accounts live on shard `na`. The shop changes at 00:00 UTC; the visit waits 2–12 minutes more.
 - Prices outside the shop are estimates by tier (`≈`). Ranks before Ascendant (June 2022) are 3 tiers higher today.
 
+- The match history may list fewer games than the ranked updates: `readCareer` joins both.
+
 Android / build
+- A new `MainActivity` may start before the old one stops: only the owner of `MinerApp.listener` clears it (the screen froze otherwise).
 - Language: English by default, chosen in the app (`Settings.language`), not the phone's. Notifications use `localized`.
 - No `<select>` in the UI; use `seg()` or chips.
 - Service type is `specialUse`: `dataSync` is killed after 6 h/day on Android 15+. targetSdk 35 = edge-to-edge

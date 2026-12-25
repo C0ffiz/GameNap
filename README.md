@@ -46,7 +46,7 @@ Coming from TwitchDropsMiner (1.x)? GameNap is a separate app: install it, sign 
 - Epic, GOG and Riot logins happen on their own pages, including the ones through Google, Steam, Discord or Xbox.
 - Tokens are encrypted with the phone's Keystore. They are sent to nobody but Twitch, Steam, Klei, Epic, GOG and Riot. GitHub is asked for new versions, and valorant-api.com for the names and pictures of VALORANT items, without any account data.
 
-**Risks:** farming hours, cards and gifts, changing achievements claiming games and reading accounts with an app may be against the terms of Steam, Twitch, Klei, Epic, GOG and Riot (the VALORANT part uses the game's own endpoints, which Riot has not opened to apps). Use it at your own risk, and stop everything before playing on VAC-secured servers.
+**Risks:** farming hours, cards and gifts, changing achievements, claiming games and reading accounts with an app may be against the terms of Steam, Twitch, Klei, Epic, GOG and Riot (the VALORANT part uses the game's own endpoints, which Riot has not opened to apps). Use it at your own risk, and stop everything before playing on VAC-secured servers.
 
 ## Build and develop
 

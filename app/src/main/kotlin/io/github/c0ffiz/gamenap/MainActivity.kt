@@ -65,6 +65,7 @@ class MainActivity : Activity() {
         }
     }
 
+    private val screen: (String, String) -> Unit = { topic, data -> show(topic, data) }
     private var wantedPage: String? = null
 
     /** From a notification: straight to its tab, now or as soon as the page is there. */
@@ -82,7 +83,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         web.onResume()
-        app.miner.listener = { topic, data -> show(topic, data) }
+        app.miner.listener = screen
         app.miner.resume()
         app.miner.visibilityChanged(true)
         applyTheme()
@@ -96,9 +97,12 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        // nothing is rendered while the app is not on screen
-        app.miner.listener = null
-        app.miner.visibilityChanged(false)
+        // nothing is rendered while the app is not on screen; but another instance (opened by a notification) may
+        // have started before this one stops, and then the screen is that one's
+        if (app.miner.listener === screen) {
+            app.miner.listener = null
+            app.miner.visibilityChanged(false)
+        }
         web.onPause()
         super.onStop()
     }

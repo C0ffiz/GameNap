@@ -60,6 +60,15 @@ class AndroidShellTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun `an old screen that stops late doesn't freeze the new one`() {
+        val old = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val new = Robolectric.buildActivity(MainActivity::class.java).setup()
+        old.pause().stop().destroy()
+        assertNotNull("the new screen still gets updates", app.miner.listener)
+        new.pause().stop().destroy()
+        assertNull(app.miner.listener)
+    }
+
     @Test fun `farming keeps a foreground service with its notification, and stops with it`() {
         app.miner.secrets.set("twitch.token", "token")
         app.miner.updateSettings { it.copy(twitch = it.twitch.copy(enabled = true)) }

@@ -8,12 +8,14 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 - VALORANT: your shop, night market, bundles, rank, matches, battle pass and skins, without opening the game
 - Wish for a skin and be told when it shows up in your shop
 - Games: one line per game that opens to all its options
+- Fixed: the screen could stop updating when the app was opened by a notification
 
 **Português**
 
 - VALORANT: loja, mercado noturno, pacotes, patente, partidas, passe e skins, sem abrir o jogo
 - Marque as skins que você quer e receba um aviso quando aparecerem na loja
 - Jogos: uma linha por jogo, que abre com todas as opções dele
+- Corrigido: a tela podia parar de atualizar ao abrir o app por uma notificação
 
 ## 2.2.0
 

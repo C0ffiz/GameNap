@@ -71,6 +71,8 @@ class ValorantEngine(
     private val busy = LinkedHashSet<String>()
     private val readAt = HashMap<String, Long>()
     private val details = LinkedHashMap<String, JsonElement>()
+    /** Matches Riot didn't give: not asked for again until the app restarts. */
+    private val gone = HashSet<String>()
 
     val signedIn get() = riot.signedIn
     val state get() = store.value
@@ -229,9 +231,11 @@ class ValorantEngine(
         change { it.copy(rank = parseRank(mmr, updates, catalog.data)) }
         val gained = updates.associate { it.str("MatchID") to it.int("RankedRatingEarned") }
         val history = riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").mapNotNull { it.str("MatchID") }
-        val known = state.matches.map { it.id }.toSet()
-        for (part in history.filter { it !in known }.chunked(4)) coroutineScope { // shown as they arrive
+        val known = state.matches.map { it.id }.toSet() + gone
+        // the history may be shorter than the list of ranked games (seen: 1 against 20)
+        for (part in (history + updates.mapNotNull { it.str("MatchID") }).distinct().filter { it !in known }.chunked(4)) coroutineScope { // shown as they arrive
             val found = part.map { id -> async { maybe { parseMatch(riot.call("GET", "/match-details/v1/matches/$id"), riot.puuid) } } }.awaitAll().filterNotNull()
+            gone += part - found.map { it.id }.toSet()
             change { s -> s.copy(matches = (s.matches + found).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
         }
         change { s -> s.copy(matches = s.matches.map { m -> gained[m.id]?.let { m.copy(rr = it) } ?: m }) }
