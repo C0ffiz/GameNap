@@ -38,6 +38,7 @@ class Claimer(private val shop: Shop, private val page: Page, /** Length of a se
                 checking in 1..CHECK_SECONDS -> Unit // the browser check usually lets a normal browser through by itself
                 step == "done" -> return end(ClaimEnd.CLAIMED)
                 step == "owned" -> return end(if (pressed) ClaimEnd.CLAIMED else ClaimEnd.OWNED)
+                step == "gone" -> return end(ClaimEnd.FAILED, "over")
                 step == "unavailable" -> return end(ClaimEnd.UNAVAILABLE)
                 step.startsWith("press:") -> { pressed = true; left = maxOf(left, ORDER_SECONDS) }
                 step.startsWith("user:") -> {
@@ -49,7 +50,8 @@ class Claimer(private val shop: Shop, private val page: Page, /** Length of a se
                     left = PAGE_SECONDS
                     page.open(shop.webSession(offer.url))
                 }
-                signedOut >= 10 && !interactive -> return end(ClaimEnd.SIGNED_OUT)
+                signedOut > 0 && interactive -> left = maxOf(left, ORDER_SECONDS) // signing in on this page
+                signedOut >= 10 -> return end(ClaimEnd.SIGNED_OUT)
             }
             // looking after an order: the button is still there, so it didn't go through (what is owned shows a little late)
             if (!act && step.startsWith("see:") && left < PAGE_SECONDS - 15) {

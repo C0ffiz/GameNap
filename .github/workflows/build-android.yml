@@ -50,6 +50,9 @@ jobs:
           npx playwright install --with-deps chromium
           tools/dev.sh test
 
+      - name: Release text
+        run: tools/dev.sh notes > notes.md
+
       - name: Debug APK
         run: tools/dev.sh apk debug
 
@@ -72,7 +75,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            notes.md
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -98,10 +103,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           name: GameNap ${{ github.ref_name }}
-          files: apks/*.apk
+          files: apks/dist/*.apk
           fail_on_unmatched_files: true
           generate_release_notes: true
-          body: |
-            **Which file?** `GameNap-….apk` works on every phone with Android 7.0 or newer. It updates GameNap and keeps the logins; TwitchDropsMiner (1.x) is a different app, uninstall it afterwards. `…-debug.apk` installs next to it, for bug reports.
-
-            **Install:** download it, allow "Install unknown apps" for the browser when asked, and open it.
+          body_path: apks/notes.md # the app reads its lists for the update window (Updates.kt)

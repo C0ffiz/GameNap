@@ -4,6 +4,7 @@
 #   tools/dev.sh ui                 only the UI test; screenshots in .dev/preview/
 #   tools/dev.sh claim              only the free-game claim script, against stand-ins of the store
 #   tools/dev.sh apk [release]      debug APK (or signed release, needs ANDROID_KEYSTORE_*) into dist/
+#   tools/dev.sh notes              text of the GitHub release, from CHANGELOG.md
 #   tools/dev.sh run [options]      the real engine + UI on http://localhost:8787 (--data DIR, --minutes N…)
 #   tools/dev.sh setup              installs the Android SDK parts (cloud sessions: environment setup script)
 set -euo pipefail
@@ -44,6 +45,17 @@ PY
     "$tools/apksigner" verify --print-certs "$out" 2>/dev/null | grep "SHA-256" | head -1
     ls -lh "$out" | awk '{print $5, $9}'
     ;;
+  notes)
+    awk -v v="$version" '$0 == "## " v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md | sed '/./,$!d'
+    cat <<'TXT'
+
+---
+
+**Which file?** `GameNap-….apk` works on every phone with Android 7.0 or newer. It updates GameNap and keeps the logins; TwitchDropsMiner (1.x) is a different app, uninstall it afterwards. `…-debug.apk` installs next to it, for bug reports.
+
+**Install:** download it, allow "Install unknown apps" for the browser when asked, and open it.
+TXT
+    ;;
   run) shift; gradle :dev:installDist; exec dev/build/install/dev/bin/dev "$@" ;;
   setup)
     if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
@@ -54,5 +66,5 @@ PY
     yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || [ $? -eq 141 ]
     ./gradlew -q :core:testClasses :dev:installDist :app:assembleDebug :app:testDebugUnitTest || true # fills the caches
     ;;
-  *) sed -n '2,9p' "$0"; exit 1 ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

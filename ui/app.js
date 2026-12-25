@@ -2,17 +2,18 @@
 // Screens. `S` holds the latest engine snapshots, `ui` what only the screen knows.
 // Every change ends in render(), which patches the page in place.
 
-const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], history: null, log: [] };
+const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], update: {}, history: null, log: [] };
 const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", paste: null };
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
 // Shops that give games away (core: stores/Shop.kt) and games with a page of their own: a new one goes here.
-const SHOPS = { epic: "Epic Games" };
+const SHOPS = { epic: "Epic Games", gog: "GOG" };
 const GAMES = { dst: "Don't Starve Together" };
 const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "dst", dst: "dst", ...Object.fromEntries(Object.keys(SHOPS).map(id => [id, "stores"])) };
 const color = page => COLORS[page] ? raw(`style="--c:var(--${COLORS[page]})"`) : "";
-const serviceIcon = id => icon(SHOPS[id] ? "stores" : id);
+/** A service's icon in its square: the drawing in its colour, or a store's logo on grey. */
+const badge = id => LOGOS[id] ? html`<span class="shop">${logo(id)}</span>` : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
 
 // ---------------------------------------------------------------- pieces
 
@@ -30,7 +31,7 @@ const status = (prefix, s) => t(prefix + s.code, s.arg);
 /** One service: what it is doing (with a switch) and, while it runs, the thing being farmed. */
 function serviceCard(id, name, line, control, now, page = id) {
   return html`<section class="card stack ${now ? "now" : ""}" ${color(id)} data-key="${id}">
-    <div class="row"><button class="row grow" data-act="go" data-arg="${page}"><span class="svc">${serviceIcon(id)}</span>
+    <div class="row"><button class="row grow" data-act="go" data-arg="${page}">${badge(id)}
       <span class="grow"><h2>${name}</h2><span class="muted small clip2">${line}</span></span></button>${control}</div>${now}</section>`;
 }
 function homePage() {
@@ -49,20 +50,21 @@ function homePage() {
     p.kind !== "none" && html`<div class="row">${app && img(app.image, "cover")}<div class="grow"><b class="clip">${app ? app.name : p.custom}</b><div class="muted small clip num">${p.kind === "cards" ? t("cards_left", steam.cards.total) : t("games_running", p.apps.length + (p.custom ? 1 : 0))}</div></div></div>`)}
       ${serviceCard("dst", "Don't Starve Together", dst.running ? status("d_", dst.status) : t("d_stopped"), toggle(s.dst.enabled, "dstOn", "Don't Starve Together"),
     dst.running && html`${bar(dst.timed / dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${dst.timed}/${dst.limit}</span><span>${t("resets")} ${until(dst.resetAt)}</span></div>`, "games")}
-      ${S.stores.shops.map(shopCard)}
+      ${S.stores.shops.some(s => s.loggedIn) ? S.stores.shops.filter(s => s.loggedIn).map(shopCard)
+    : serviceCard("stores", t("free_games_title"), t("shop_pitch"), html`<button class="btn slim" data-act="go" data-arg="stores">${t("sign_in")}</button>`)}
     </div>
     <section class="card stats num">
       ${[[h.drops, "drops"], [h.cards, "cards"], [fmt.hours(h.seconds / 3600), "hours"], [h.gifts, "gifts"], [h.games, "free_games"], [h.achievements, "achievements"]].map(([n, k]) => html`<div><b>${n}</b><span class="muted small">${t(k)}</span></div>`)}
     </section>
     <section class="stack"><h2>${t("activity")}</h2>
-      ${h.events.length ? html`<div class="card flush list">${h.events.slice(0, 15).map(e => html`<div class="row">${e.image ? img(e.image, "thumb") : html`<span class="svc" ${color(e.service)}>${serviceIcon(e.service)}</span>`}<div class="grow"><b class="clip2">${e.title}</b><div class="muted small clip">${t("kind_" + e.kind)}${e.detail && ` · ${e.detail}`}</div></div><span class="muted small">${fmt.ago(e.time)}</span></div>`)}</div>`
+      ${h.events.length ? html`<div class="card flush list">${h.events.slice(0, 15).map(e => html`<div class="row">${e.image ? img(e.image, "thumb") : badge(e.service)}<div class="grow"><b class="clip2">${e.title}</b><div class="muted small clip">${t("kind_" + e.kind)}${e.detail && ` · ${e.detail}`}</div></div><span class="muted small">${fmt.ago(e.time)}</span></div>`)}</div>`
     : empty("trophy", t("no_activity"))}</section>`;
 }
 function shopCard(shop) {
   const waiting = shop.offers.filter(o => needsYou(o)), claiming = shop.offers.find(o => o.state === "claiming");
   return serviceCard(shop.id, SHOPS[shop.id], claiming ? t("o_claiming") : shopLine(shop),
-    shop.loggedIn ? toggle(shop.auto, "autoClaim", t("auto_claim"), shop.id) : html`<button class="btn slim" data-act="go" data-arg="stores">${t("sign_in")}</button>`,
-    shop.loggedIn && waiting.length > 0 && html`<div class="row">${img(waiting[0].image, "cover")}<div class="grow"><b class="clip2">${waiting[0].title}</b><div class="muted small">${t("ends", fmt.date(waiting[0].end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${shop.id}|${waiting[0].id}">${t("claim")}</button></div>`, "stores");
+    toggle(shop.auto, "autoClaim", t("auto_claim"), shop.id),
+    waiting.length > 0 && html`<div class="row">${img(waiting[0].image, "cover")}<div class="grow"><b class="clip2">${waiting[0].title}</b><div class="muted small">${t("ends", fmt.date(waiting[0].end))}</div></div><button class="btn primary slim" data-act="claim" data-arg="${shop.id}|${waiting[0].id}">${t("claim")}</button></div>`, "stores");
 }
 const networkNote = () => S.app.blockedByNetwork && html`<div class="card note">${icon("alert", "sm")}<div>${t("network_blocked")}</div></div>`;
 
@@ -227,39 +229,45 @@ function shopLine(shop) {
   return !now.length ? t("nothing_free") : open ? t(open === 1 ? "free_1" : "free_n", open) : t("all_claimed");
 }
 function storesPage() {
-  const shops = S.stores.shops;
+  const shops = S.stores.shops, mine = shops.filter(s => s.loggedIn), library = ui.stores === "library" && mine.length > 0;
+  const logins = shops.filter(s => !s.loggedIn).map(shopLogin);
   return html`${pageHead(t("stores"), html`<button class="icon-btn" data-act="call" data-arg="stores.refresh" aria-label="${t("check_now")}">${icon("refresh")}</button>`)}${networkNote()}
-    ${shops.filter(s => !s.loggedIn).map(shopLogin)}
-    ${shops.some(s => s.loggedIn) && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
-    ${ui.stores === "library" && shops.some(s => s.loggedIn) ? storeLibrary() : shops.map(shopOffers)}`;
+    ${mine.length > 0 && seg("storesTab", ui.stores, [["free", t("tab_free")], ["library", t("tab_library")]])}
+    ${!mine.length && html`<div class="muted">${t("shop_pitch")}</div>${logins}`}
+    ${library ? storeLibrary() : html`${mine.length > 0 && autoClaimCard(mine)}${freeGames(shops)}`}
+    ${mine.length > 0 && !library && logins}`;
 }
 function shopLogin(shop) {
-  const name = SHOPS[shop.id], paste = ui.paste === shop.id;
-  return html`<section class="card now stack" data-key="login-${shop.id}"><div class="row"><span class="svc">${icon("stores")}</span><div class="grow"><h2>${name}</h2><div class="muted small">${t("shop_pitch")}</div></div></div>
-    ${shop.problem === "signed_out" && html`<div class="bad small">${t("shop_signed_out")}</div>`}
-    ${engine.native && html`<button class="btn primary wide" data-act="shopLogin" data-arg="${shop.id}">${t("login_shop", name)}</button>`}
-    ${engine.native && !paste ? html`<button class="btn wide" data-act="paste" data-arg="${shop.id}">${t("login_google")}</button>`
-    : html`<div class="muted small">${t("paste_hint")}</div><button class="btn wide" data-act="shopBrowser" data-arg="${shop.id}">${icon("link", "sm")}${t("open_browser")}</button>
-      <form class="stack" data-submit="shopCode" data-shop="${shop.id}"><input class="field" name="code" autocomplete="off" autocapitalize="none" placeholder="${t("paste_ph")}" aria-label="${t("paste_ph")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`}</section>`;
+  const name = SHOPS[shop.id], paste = ui.paste === shop.id || !engine.native;
+  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${name}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what")}</div></div>
+      ${engine.native && html`<button class="btn primary slim" data-act="shopLogin" data-arg="${shop.id}">${t("sign_in")}</button>`}</div>
+    ${paste ? html`<div class="muted small">${t("paste_hint_" + shop.id)}</div><button class="btn wide" data-act="shopBrowser" data-arg="${shop.id}">${icon("link", "sm")}${t("open_browser")}</button>
+      <form class="stack" data-submit="shopCode" data-shop="${shop.id}"><input class="field" name="code" autocomplete="off" autocapitalize="none" placeholder="${t("paste_ph")}" aria-label="${t("paste_ph")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`
+    : html`<button class="btn slim" data-act="paste" data-arg="${shop.id}">${t("login_google")}</button>`}</section>`;
+}
+function autoClaimCard(shops) {
+  const line = shop => shop.busy ? t("checking") : shop.problem ? t("shop_" + shop.problem) : shop.nextCheck > Date.now() ? html`${t("next_check")} ${until(shop.nextCheck)}` : "";
+  return html`<section class="card stack"><div><b>${t("auto_claim")}</b><div class="muted small">${t("auto_claim_hint")}</div></div>
+    <div class="list">${shops.map(shop => html`<div class="row" data-key="auto-${shop.id}">${badge(shop.id)}<div class="grow"><b>${SHOPS[shop.id]}</b><div class="muted small">${line(shop)}</div></div>${toggle(shop.auto, "autoClaim", `${t("auto_claim")}: ${SHOPS[shop.id]}`, shop.id)}</div>`)}</div></section>`;
 }
 function offerTag(o) {
   const kind = { claimed: "good", owned: "good", claiming: "gold", needs_user: "gold", signed_out: "gold", unavailable: "bad", not_free: "bad" }[o.state] || "";
   return html`<span class="tag ${kind}">${t("o_" + o.state)}</span>`;
 }
-function shopOffers(shop) {
-  const now = shop.offers.filter(o => o.state !== "upcoming").sort((a, b) => isFree(b) - isFree(a)), soon = shop.offers.filter(o => o.state === "upcoming");
-  const price = o => o.price && html`<span class="old">${o.price}</span> `;
-  return html`${shop.loggedIn && html`<section class="card stack" data-key="auto-${shop.id}">${setting(html`<b>${t("auto_claim")}</b>`, t("auto_claim_hint"), toggle(shop.auto, "autoClaim", t("auto_claim"), shop.id))}
-      <div class="muted small">${shop.busy ? t("checking") : shop.problem ? t("shop_" + shop.problem) : shop.nextCheck > Date.now() ? html`${t("next_check")} ${until(shop.nextCheck)}` : ""}</div></section>`}
-    ${now.map(o => html`<section class="card stack ${isFree(o) ? "now" : ""}" ${color(shop.id)} data-key="o${o.id}">${img(o.image, "poster")}
-      <div class="row top"><div class="grow"><h2 class="clip2">${o.title}</h2><div class="muted small">${price(o)}${t("free")} · ${t("ends", fmt.date(o.end))}</div></div>${offerTag(o)}</div>
+/** Every store's games in one list; the logo tells whose they are. */
+function freeGames(shops) {
+  const all = shops.flatMap(shop => shop.offers.map(o => ({ ...o, shop }))), price = o => o.price && html`<span class="old">${o.price}</span> `;
+  const now = all.filter(o => o.state !== "upcoming").sort((a, b) => isFree(b) - isFree(a)), soon = all.filter(o => o.state === "upcoming").sort((a, b) => a.start - b.start);
+  const waiting = shops.some(s => !s.checkedAt && !s.problem);
+  return html`${now.map(o => html`<section class="card stack ${isFree(o) ? "now" : ""}" ${color(o.shop.id)} data-key="o${o.shop.id}${o.id}">${img(o.image, "poster")}
+      <div class="row top">${badge(o.shop.id)}<div class="grow"><h2 class="clip2">${o.title}</h2><div class="muted small">${price(o)}${t("free")} · ${t("ends", fmt.date(o.end))}</div></div>${offerTag(o)}</div>
       ${o.state === "needs_user" && html`<div class="muted small">${t(["captcha", "terms", "age", "pin", "base_game", "security"].includes(o.detail) ? "u_" + o.detail : "u_other")}</div>`}
-      ${(shop.loggedIn ? needsYou(o) : true) && html`<button class="btn ${shop.loggedIn ? "primary" : ""} wide" data-act="claim" data-arg="${shop.id}|${o.id}">${t(shop.loggedIn ? "claim" : "see_store")}</button>`}</section>`)}
-    ${!shop.offers.length && empty("stores", t(shop.checkedAt ? "nothing_free" : shop.problem ? "shop_" + shop.problem : "loading"))}
+      ${(!o.shop.loggedIn || needsYou(o)) && html`<button class="btn ${o.shop.loggedIn ? "primary" : ""} wide" data-act="claim" data-arg="${o.shop.id}|${o.id}">${t(o.shop.loggedIn ? "claim" : "see_store")}</button>`}</section>`)}
+    ${!all.length && empty("stores", t(waiting ? "loading" : shops.every(s => s.problem) ? "shop_error" : "nothing_free"))}
     ${soon.length > 0 && html`<section class="stack"><h2>${t("soon_free")}</h2><div class="card flush list">${soon.map(o => html`<div class="row" data-key="s${o.id}">${img(o.image, "cover")}<div class="grow"><b class="clip2">${o.title}</b><div class="muted small">${price(o)}${t("starts", fmt.date(o.start))}</div></div></div>`)}</div></section>`}`;
 }
 function storeLibrary() {
-  const q = ui.query.toLowerCase(), list = S.storeLibrary.filter(g => !q || g.title.toLowerCase().includes(q)), many = S.stores.shops.length > 1;
+  const q = ui.query.toLowerCase(), list = S.storeLibrary.filter(g => !q || g.title.toLowerCase().includes(q)), many = S.stores.shops.filter(s => s.loggedIn).length > 1;
   if (!S.storeLibrary.length) return empty("stores", t(S.stores.shops.some(s => s.busy) ? "loading" : "store_library_empty"));
   return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search_n_games", S.storeLibrary.length)}" value="${ui.query}" data-input="query" data-keep></div>
     ${list.length ? html`<section class="card flush list">${list.slice(0, ui.shown).map(g => html`<div class="row" data-key="l${g.shop}${g.id}">${img(g.image, "cover")}<div class="grow"><div class="clip2">${g.title}</div><div class="muted small num clip">${[many && SHOPS[g.shop], g.minutes > 0 && `${fmt.hours(g.minutes / 60)} h`, g.added > 0 && t("added", new Date(g.added).toLocaleDateString(lang()))].filter(Boolean).join(" · ")}</div></div></div>`)}</section>` : empty("search", t("no_match"))}
@@ -301,7 +309,7 @@ function settingsPage() {
     <section class="stack"><h2>${t("accounts")}</h2><div class="card flush list">
       <div class="row"><span class="svc" ${color("twitch")}>${icon("twitch")}</span><div class="grow"><b class="clip">${S.twitch.loggedIn ? S.twitch.user : "Twitch"}</b><div class="muted small">${S.twitch.loggedIn ? "Twitch" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${S.twitch.loggedIn ? "logoutTwitch" : "twitchLogin"}">${t(S.twitch.loggedIn ? "sign_out" : "sign_in")}</button></div>
       <div class="row"><span class="svc" ${color("steam")}>${icon("steam")}</span><div class="grow"><b class="clip">${st.loggedIn ? st.user.name : "Steam"}</b><div class="muted small">${st.loggedIn ? "Steam · DST" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${st.loggedIn ? "logoutSteam" : "go"}" data-arg="steam">${t(st.loggedIn ? "sign_out" : "sign_in")}</button></div>
-      ${S.stores.shops.map(shop => html`<div class="row"><span class="svc" ${color(shop.id)}>${icon("stores")}</span><div class="grow"><b class="clip">${shop.loggedIn && shop.user || SHOPS[shop.id]}</b><div class="muted small">${shop.loggedIn ? SHOPS[shop.id] : t("s_signed_out")}</div></div><button class="btn slim" data-act="${shop.loggedIn ? "shopLogout" : "go"}" data-arg="${shop.loggedIn ? shop.id : "stores"}">${t(shop.loggedIn ? "sign_out" : "sign_in")}</button></div>`)}</div></section>
+      ${S.stores.shops.map(shop => html`<div class="row">${badge(shop.id)}<div class="grow"><b class="clip">${shop.loggedIn && shop.user || SHOPS[shop.id]}</b><div class="muted small">${shop.loggedIn ? SHOPS[shop.id] : t("s_signed_out")}</div></div><button class="btn slim" data-act="${shop.loggedIn ? "shopLogout" : "go"}" data-arg="${shop.loggedIn ? shop.id : "stores"}">${t(shop.loggedIn ? "sign_out" : "sign_in")}</button></div>`)}</div></section>
     <section class="stack"><h2>${t("general")}</h2><div class="card flush list">
       ${pick(t("language"), "language", lang(), [["en", "English"], ["pt-BR", "Português"]])}
       ${pick(t("theme"), "theme", s.theme, [["dark", t("dark")], ["light", t("light")]])}
@@ -314,7 +322,7 @@ function settingsPage() {
       <div class="stack"><div>${t("ignored_games")}</div>${gameChips("exclude")}</div>
       ${setting(t("unlinked"), t("unlinked_hint"), toggle(tw.unlinked, "set", t("unlinked"), "twitch.unlinked"))}
       ${setting(t("badges"), "", toggle(tw.badges, "set", t("badges"), "twitch.badges"))}</div></section>
-    <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><span class="grow">GameNap</span><span class="muted num">${S.app.version}</span></div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
+    <section class="stack"><h2>${t("about")}</h2><div class="card stack"><div class="row"><div class="grow">GameNap <span class="muted num">${S.app.version}</span></div>${S.update.supported && html`<button class="btn slim" data-act="checkUpdate">${S.update.version ? t("update_to", S.update.version) : t("check_updates")}</button>`}</div><div class="note">${icon("alert", "sm")}<div>${t("risk")}</div></div>
       <button class="btn wide" data-act="selftest">${icon("check", "sm")}${t("selftest")}</button>
       <button class="btn wide" data-act="sheet" data-arg="logs">${icon("list", "sm")}${t("logs")}</button></div></section>`;
 }
@@ -337,6 +345,17 @@ function sheetView() {
   const games = [...new Map(S.campaigns.map(c => [c.game, c])).values()].filter(c => c.game.toLowerCase().includes(q)).sort((a, b) => a.game.localeCompare(b.game));
   return html`<div role="dialog" aria-label="${t("add_game")}"><h2>${t(ui.sheet === "priority" ? "priority_games" : "ignored_games")}</h2>${search(t("search_campaign"))}
     <div class="scroll">${games.length ? html`<div class="list">${games.map(c => html`<button class="row ${chosen.includes(c.game) ? "on" : ""}" style="width:100%" data-key="p${c.game}" data-act="${ui.sheet}" data-arg="${c.game}">${img(c.image, "art")}<span class="grow clip2">${c.game}</span><span class="tick">${icon("check", "sm")}</span></button>`)}</div>` : empty("twitch", t("start_to_see"))}</div><button class="btn primary wide" data-act="sheet">${t("done")}</button></div>`;
+}
+
+// ---------------------------------------------------------------- update window
+
+function updateView() {
+  const u = S.update, busy = u.phase === "downloading";
+  return html`<div role="dialog" aria-modal="true" aria-label="${t("update_title")}"><button class="icon-btn close" data-act="closeUpdate" aria-label="${t("close")}">${icon("close")}</button>
+    <div><h2>${t("update_title")}</h2><div class="muted small num">${t("update_version", u.version)}</div></div>
+    ${u.notes.length > 0 && html`<ul>${u.notes.map(n => html`<li>${n}</li>`)}</ul>`}
+    ${u.phase === "error" && html`<div class="bad small" role="alert">${t("update_failed", u.problem)}</div>`}
+    <button class="btn wide" data-act="downloadUpdate" ${raw(busy ? "disabled" : "")}>${busy && html`<i style="width:${u.percent}%"></i>`}<span class="num">${busy ? t("downloading", u.percent + "%") : t({ ready: "install", error: "retry" }[u.phase] || "download")}</span></button></div>`;
 }
 
 // ---------------------------------------------------------------- actions
@@ -407,6 +426,9 @@ const ACTIONS = {
   copyReport() { copy(ui.test.report); },
   connectKlei() { engine.native.connectKlei(); },
   openSteam() { engine.native ? engine.native.openSteam() : window.open("https://steamcommunity.com", "_blank", "noopener"); },
+  async checkUpdate() { if (!await engine.call("update.check")) toast(t("up_to_date")); },
+  downloadUpdate: () => engine.call("update.download"),
+  closeUpdate() { S.update.show = false; return engine.call("update.close"); },
   battery() { engine.native && engine.native.batteryExemption(); },
   logoutTwitch: () => engine.call("twitch.logout"), logoutSteam: () => engine.call("steam.logout"),
   copyLog() { copy(S.log.map(l => l.join(" ")).join("\n")); },
@@ -418,7 +440,7 @@ const ACTIONS = {
 /** Android back button: true if the app handled it. */
 window.openPage = page => { if (VIEWS[page]) { ui.page = page; if (S.settings) run("go", page); } };
 window.goBack = () => {
-  if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
+  if (S.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };
 
@@ -453,6 +475,9 @@ function render() {
   const sheet = document.getElementById("sheet");
   sheet.hidden = !ui.sheet;
   if (ui.sheet) patch(sheet, String(sheetView())); else sheet.textContent = "";
+  const modal = document.getElementById("modal");
+  modal.hidden = !S.update.show;
+  if (S.update.show) patch(modal, String(updateView())); else modal.textContent = "";
 }
 let frame;
 /** Password accepted, Steam wants the approval: go straight to its app (once per sign-in, only from this screen). */

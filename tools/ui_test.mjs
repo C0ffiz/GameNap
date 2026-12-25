@@ -143,12 +143,26 @@ const jobs = [
     await called((m, a) => m === "settings.set" && a.stores?.epic?.autoClaim === false, "automatic claims can be switched off");
     await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "stores-library");
     await page.fill("[data-input=query]", "celeste 2"); check(await page.locator(".list .row").count() < 12, "search filters the library");
-    const signedOut = s => { Object.assign(s.stores.shops[0], { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); s.stores.shops[0].offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); s.storeLibrary = []; };
+    const signedOut = s => { for (const shop of s.stores.shops) { Object.assign(shop, { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); shop.offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); } s.storeLibrary = []; };
+    const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
+    await go(half, "stores"); check(await half.locator("[data-act=shopLogin]").count() === 1, "the other store can still be connected"); await half.evaluate(() => document.getElementById("page").scrollTop = 1e6); await shot(half, "stores-one");
     const out = await open({ native: true, change: signedOut });
     const before = calls.length; await out.evaluate(() => App.open("stores")); await out.waitForSelector("[data-act=paste]"); await shot(out, "stores-login");
     await called(m => m === "stores.refresh", "opening the tab looks for free games", before);
-    await out.click("[data-act=paste]"); await out.fill("[name=code]", '{"authorizationCode":"x"}'); await shot(out, "stores-paste"); await out.click("[data-submit=shopCode] .primary");
+    await out.locator("[data-act=paste]").first().click(); await out.fill("[name=code]", '{"authorizationCode":"x"}'); await shot(out, "stores-paste"); await out.click("[data-submit=shopCode] .primary");
     await called((m, a) => m === "stores.code" && a.shop === "epic" && a.code.includes("authorizationCode"), "a pasted code reaches the engine");
+  },
+  async () => {
+    const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });
+    const page = await open({ change: s => { s.update = update("idle"); s.settings.language = "pt-BR"; } });
+    await page.waitForSelector("#modal .btn"); await shot(page, "update");
+    const box = await page.locator("#modal > div").boundingBox(); check(box.height < 330 && box.width <= 320, `the update window stays small, got ${box.width}x${box.height}`);
+    await page.click("#modal .btn"); await called(m => m === "update.download", "the button downloads the update");
+    await page.evaluate(u => App.push("update", u), update("downloading")); await page.waitForSelector("#modal .btn:disabled"); await shot(page, "update-downloading");
+    await page.evaluate(u => App.push("update", u), update("error")); await page.waitForSelector("#modal .bad");
+    await page.click("#modal .close"); check(await page.locator("#modal").isHidden(), "X closes the window"); await called(m => m === "update.close", "closing is remembered");
+    const light = await open({ change: s => { s.update = update("ready"); s.settings.theme = "light"; } }); await light.waitForSelector("#modal .btn"); await shot(light, "update-light");
+    check(await light.evaluate(() => App.back()) && await light.locator("#modal").isHidden(), "back closes the window, not the app");
   },
   async () => {
     const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");

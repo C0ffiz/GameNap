@@ -4,8 +4,6 @@ import io.github.c0ffiz.gamenap.core.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -32,12 +30,15 @@ data class EpicState(val user: String = "", val country: String = "US", /** By "
 /** The Epic Games Store, with the public client id every open source launcher uses (Legendary, Heroic…). */
 class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndpoints = EpicEndpoints()) : Shop {
     private val store = Store(File(dataDir, "epic.json"), EpicState.serializer(), EpicState())
-    private val tokens = Mutex() // a refresh cancels the previous refresh token: never two at once
-    private var access: String? = null
-    private var accessUntil = 0L
+    private val session = Session(host, "epic", "account_id", "bearer") { grant ->
+        host.http.request(
+            "POST", "${urls.account}/oauth/token", mapOf("Authorization" to Credentials.basic(CLIENT, PUBLIC_KEY)),
+            (grant + ("token_type" to "eg1")).entries.joinToString("&") { "${it.key}=${it.value.enc()}" }, "application/x-www-form-urlencoded", maxTries = 3,
+        )
+    }
 
     override val id = "epic"
-    override val loggedIn get() = host.secrets.get("epic.token") != null
+    override val loggedIn get() = session.signedIn
     override val user get() = store.value.user
     override val sites = listOf("https://www.epicgames.com", "https://store.epicgames.com", "https://epicgames.com")
     private val locale get() = host.settings.language.let { if (it == "en") "en-US" else it }
@@ -62,68 +63,25 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
     override suspend fun signInWithCode(text: String) {
         val code = answerIn(text)?.str("authorizationCode") ?: text.trim().trim('"')
         require(CODE.matches(code)) { "bad_code" }
-        token(mapOf("grant_type" to "authorization_code", "code" to code))
-        val me = runCatching { get("${urls.account}/public/account/${host.secrets.get("epic.id")}") }.getOrNull()
-        store.update { it.copy(user = me.str("displayName") ?: it.user, country = me.str("country") ?: it.country) }
+        val name = session.start(code).str("displayName").orEmpty()
+        val me = runCatching { session.get("${urls.account}/public/account/${session.account}") }.getOrNull()
+        store.update { it.copy(user = me.str("displayName") ?: name, country = me.str("country") ?: it.country) }
     }
 
     override suspend fun signOut() {
-        access?.let { runCatching { host.http.request("DELETE", "${urls.account}/oauth/sessions/kill/$it", mapOf("Authorization" to "bearer $it"), maxTries = 1) } }
-        forget()
+        session.current?.let { runCatching { host.http.request("DELETE", "${urls.account}/oauth/sessions/kill/$it", mapOf("Authorization" to "bearer $it"), maxTries = 1) } }
+        session.forget()
         store.update { it.copy(user = "") }
-    }
-
-    private fun forget() {
-        access = null
-        host.secrets.set("epic.token", null)
-        host.secrets.set("epic.id", null)
-    }
-
-    private suspend fun token(form: Map<String, String>) {
-        val body = (form + ("token_type" to "eg1")).entries.joinToString("&") { "${it.key}=${it.value.enc()}" }
-        val answer = host.http.request(
-            "POST", "${urls.account}/oauth/token", mapOf("Authorization" to Credentials.basic(CLIENT, PUBLIC_KEY)), body, "application/x-www-form-urlencoded", maxTries = 3,
-        )
-        val data = runCatching { json.parseToJsonElement(answer.body) as JsonObject }.getOrNull()
-        val refresh = data.str("refresh_token")
-        if (!answer.ok || refresh == null) {
-            val code = data.str("errorCode").orEmpty().substringAfterLast('.')
-            // the answer is about the token, not about the network or a busy server
-            if (form["grant_type"] == "refresh_token" && answer.status in 400..403 && code.isNotEmpty()) { forget(); throw SignedOut("session expired: $code") }
-            throw IOException("sign-in: ${code.ifEmpty { "HTTP ${answer.status}" }}")
-        }
-        host.secrets.set("epic.token", refresh)
-        host.secrets.set("epic.id", data.str("account_id"))
-        data.str("displayName")?.let { name -> store.update { it.copy(user = name) } }
-        access = data.str("access_token")
-        accessUntil = System.currentTimeMillis() + (data.long("expires_in") ?: 3600) * 1000
-    }
-
-    private suspend fun access(): String = tokens.withLock {
-        if (access == null || System.currentTimeMillis() > accessUntil - 5 * 60_000) {
-            token(mapOf("grant_type" to "refresh_token", "refresh_token" to (host.secrets.get("epic.token") ?: throw SignedOut("not signed in"))))
-        }
-        access!!
-    }
-
-    private suspend fun get(url: String): JsonElement {
-        for (again in listOf(true, false)) {
-            val answer = host.http.request("GET", url, mapOf("Authorization" to "bearer ${access()}"), maxTries = 4)
-            if (answer.status == 401 && again) { access = null; continue }
-            if (!answer.ok) throw IOException("HTTP ${answer.status} from ${url.substringAfter("//").substringBefore('/')}")
-            return json.parseToJsonElement(answer.body)
-        }
-        throw IOException("not reached")
     }
 
     /** The API session makes the browser session: works after a sign-in with a code, or when cookies expired. */
     override suspend fun webSession(url: String): String {
-        val code = get("${urls.account}/oauth/exchange").str("code") ?: throw IOException("no exchange code")
+        val code = session.get("${urls.account}/oauth/exchange").str("code") ?: throw IOException("no exchange code")
         return "$WEB/id/exchange?exchangeCode=${code.enc()}&redirectUrl=${url.enc()}"
     }
 
     override suspend fun check(): String {
-        get("${urls.account}/oauth/verify")
+        session.get("${urls.account}/oauth/verify")
         return "valid, country ${store.value.country}"
     }
 
@@ -145,7 +103,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
         val records = ArrayList<JsonElement>()
         var cursor: String? = null
         do {
-            val page = get("${urls.library}/items?includeMetadata=true" + (cursor?.let { "&cursor=${it.enc()}" } ?: ""))
+            val page = session.get("${urls.library}/items?includeMetadata=true" + (cursor?.let { "&cursor=${it.enc()}" } ?: ""))
             records.addAll(page.arr("records"))
             cursor = page.obj("responseMetadata").str("nextCursor")?.ifEmpty { null }
         } while (cursor != null && records.size < 20_000)
@@ -153,7 +111,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
         val games = records.filter { it.str("namespace") != "ue" && it.str("sandboxType") != "PRIVATE" && it.str("catalogItemId") != null }
         readCatalog(games)
         val minutes = runCatching {
-            (get("${urls.library}/playtime/account/${host.secrets.get("epic.id")}/all") as? List<*>).orEmpty()
+            (session.get("${urls.library}/playtime/account/${session.account}/all") as? List<*>).orEmpty()
                 .associate { (it as JsonElement).str("artifactId") to (it.long("totalTime") ?: 0) / 60 }
         }.getOrDefault(emptyMap())
         val items = store.value.items
@@ -171,7 +129,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
             val found = part.map { (namespace, group) ->
                 async {
                     val ids = group.mapNotNull { it.str("catalogItemId") }.distinct()
-                    val answer = runCatching { get("${urls.catalog}/namespace/$namespace/bulk/items?${ids.joinToString("&") { "id=$it" }}&country=${store.value.country}&locale=$locale") }.getOrNull()
+                    val answer = runCatching { session.get("${urls.catalog}/namespace/$namespace/bulk/items?${ids.joinToString("&") { "id=$it" }}&country=${store.value.country}&locale=$locale") }.getOrNull()
                     ids.mapNotNull { id -> answer.obj(id)?.let { "$namespace:$id" to item(it) } }
                 }
             }.awaitAll().flatten()

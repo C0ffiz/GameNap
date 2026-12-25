@@ -76,6 +76,32 @@ private class FakeEpic : Dispatcher() {
     }
 }
 
+private class FakeGog : Dispatcher() {
+    @Volatile var giveaway = true
+    val tokenQueries = CopyOnWriteArrayList<String>()
+    val server = MockWebServer().apply { dispatcher = this@FakeGog; start() }
+    private val url = server.url("/").toString().trimEnd('/')
+    val endpoints = GogEndpoints("$url/auth", "$url/embed", "$url/home")
+
+    override fun dispatch(request: RecordedRequest): MockResponse = when (request.url.encodedPath) {
+        "/home" -> {
+            val sections = listOf(obj("sectionId" to "s1", "sectionType" to "BIG_SPOT")) + if (giveaway) listOf(obj("sectionId" to "s2", "sectionType" to "GIVEAWAY_SECTION")) else emptyList()
+            val game = obj("id" to 777, "slug" to "circle_empires", "title" to "Circle Empires", "coverHorizontal" to "//images.gog-statics.com/x.jpg")
+            MockResponse(body = "<html><script id=\"gogcom-store-state\" type=\"application/json\">" + obj(
+                "https://sections.gog.com/v1/pages/2f?locale=en" to obj("body" to obj("sections" to sections)),
+                "https://sections.gog.com/v1/pages/2f/sections/s2?locale=en" to obj("body" to obj("properties" to obj("endDate" to at(40), "product" to game))),
+            ) + "</script></html>")
+        }
+        "/auth/token" -> { tokenQueries += request.url.encodedQuery!!; MockResponse(body = """{"access_token":"g","refresh_token":"r2","expires_in":3600,"user_id":"9"}""") }
+        "/embed/userData.json" -> MockResponse(body = """{"isLoggedIn":true,"username":"gogger","country":"BR"}""")
+        "/embed/account/getFilteredProducts" -> {
+            val page = request.url.queryParameter("page")
+            MockResponse(body = obj("totalPages" to 2, "products" to listOf(obj("id" to "10$page".toInt(), "title" to "Game $page", "image" to "//images-1.gog.com/$page"))).toString())
+        }
+        else -> MockResponse(code = 404)
+    }
+}
+
 /** A page that answers with a script of steps; the last one repeats. */
 private class FakePage(vararg val steps: String) : Page {
     val opened = CopyOnWriteArrayList<String>()
@@ -96,11 +122,12 @@ private class FakePages(val page: () -> Page) : Pages {
 
 class StoresTest {
     private val epic = FakeEpic()
+    private val gog = FakeGog()
     private val offer = Offer("ns-a:a", "Game a", "", "", "https://store.epicgames.com/en-US/p/game-a", 0, Long.MAX_VALUE)
     private val login = """{"authorizationCode":"0123456789abcdef0123456789abcdef","exchangeCode":null}"""
 
     private fun app(pages: Pages?, platform: (Pages?) -> FakePlatform = { p -> object : FakePlatform(MemorySecrets()) { override val pages = p } }) =
-        platform(pages).let { it to MinerApp(tempDir(), it, "test", epicEndpoints = epic.endpoints, claimSecond = 5) }
+        platform(pages).let { it to MinerApp(tempDir(), it, "test", epicEndpoints = epic.endpoints, gogEndpoints = gog.endpoints, claimSecond = 5) }
 
     private fun MinerApp.offerState(id: String) = snapshot("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "ns-$id:$id" }.str("state")
     private fun MinerApp.signIn() = runBlocking { assertTrue(storeSignIn("epic", "https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code", "raw $login")) }
@@ -171,6 +198,30 @@ class StoresTest {
         assertEquals("claimed", app.stores.state("epic").claims["ns-a:a"]!!.state)
     }
 
+    @Test fun `GOG signs in from the address, claims the giveaway and lists every page of the library`() {
+        val pages = FakePages { FakePage("wait", "press:claim", "done") }
+        val (platform, app) = app(pages)
+        app.start()
+        fun offer() = app.snapshot("stores").arr("shops").first { it.str("id") == "gog" }.arr("offers").firstOrNull()
+        runBlocking {
+            assertFalse(app.storeSignIn("gog", "https://login.gog.com/auth?code=abc", ""))
+            assertTrue(app.storeSignIn("gog", "https://embed.gog.com/on_login_success?origin=client&code=" + "aB3_-".repeat(9), ""))
+        }
+        waitFor("claim") { offer().str("state") == "claimed" }
+        assertEquals("Circle Empires", offer().str("title"))
+        assertEquals("https://images.gog-statics.com/x.jpg", offer().str("image"))
+        assertEquals("gog" to "game", platform.events.single().let { it.service to it.kind })
+        assertEquals(listOf("Game 1", "Game 2"), app.stores.state("gog").library.map { it.title })
+        assertEquals("https://images-1.gog.com/1_392.jpg", app.stores.state("gog").library[0].image)
+        assertEquals("gogger", app.stores.shops[1].user)
+        assertTrue(gog.tokenQueries[0], "redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient" in gog.tokenQueries[0])
+        assertEquals("one shop's sign-out leaves the other", false, app.stores.shops[0].loggedIn)
+        gog.giveaway = false
+        runBlocking { app.stores.check(force = true) }
+        assertNull(offer())
+        assertTrue("a changed page is an error, not an empty list", runCatching { GogShop.parseOffers("<html></html>", now) }.isFailure)
+    }
+
     @Test fun `with automatic claims off it only tells`() {
         val pages = FakePages { throw AssertionError("must not open pages") }
         val (platform, app) = app(pages)
@@ -188,14 +239,14 @@ class StoresTest {
         waitFor("library") { app.stores.state("epic").library.isNotEmpty() }
         assertEquals("the new refresh token is kept", epic.refresh, app.secrets.get("epic.token"))
         epic.sessionAlive = false
-        val again = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, claimSecond = 5)
+        val again = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, gogEndpoints = gog.endpoints, claimSecond = 5)
         again.start()
         waitFor("signed out") { again.secrets.get("epic.token") == null && platform.events.any { it.kind == "signed_out" } }
     }
 
     private fun claim(page: FakePage, interactive: Boolean = false) = runBlocking {
         val platform = FakePlatform(MemorySecrets("epic.token" to "refresh-1", "epic.id" to "acc"))
-        val shop = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, claimSecond = 5).stores.shops[0]
+        val shop = MinerApp(tempDir(), platform, "test", epicEndpoints = epic.endpoints, gogEndpoints = gog.endpoints, claimSecond = 5).stores.shops[0]
         Claimer(shop, page, second = 1).claim(offer, interactive)
     }
 

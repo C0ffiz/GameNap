@@ -2,14 +2,14 @@
 :root {
   --bg: #0b0912; --surface: #15121f; --raised: #1f1a2d; --line: #2b2540; --text: #f3f0fa; --muted: #a49dba; --faint: #857d9d;
   --accent: #a67cff; --on-accent: #150a2b; --gold: #ffc65c; --good: #5fdc9a; --bad: #ff7a85;
-  --twitch: #a67cff; --steam: #6cc4f5; --dst: #f08a55; --stores: #45d0c8;
+  --twitch: #a67cff; --steam: #6cc4f5; --dst: #f08a55; --stores: #45d0c8; --shop: #34333c;
   --r: 20px; --gap: 12px; color-scheme: dark;
   font: 15px/1.45 system-ui, Roboto, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%;
 }
 [data-theme=light] {
   --bg: #f4f1fa; --surface: #ffffff; --raised: #ece7f6; --line: #ddd5ec; --text: #1b1429; --muted: #5e5575; --faint: #716889;
   --accent: #6b35d9; --on-accent: #ffffff; --gold: #9a6400; --good: #11794a; --bad: #c22f3f;
-  --twitch: #6b35d9; --steam: #0b6fa8; --dst: #b34d17; --stores: #0a7a74; color-scheme: light;
+  --twitch: #6b35d9; --steam: #0b6fa8; --dst: #b34d17; --stores: #0a7a74; --shop: #dcdbe2; color-scheme: light;
 }
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; background: var(--bg); color: var(--text); overscroll-behavior: none; }
@@ -53,6 +53,7 @@ h2 { font-size: 17px; line-height: 1.25; font-weight: 650; }
 .now { border-color: color-mix(in srgb, var(--c) 45%, var(--line)); background: linear-gradient(160deg, color-mix(in srgb, var(--c) 20%, var(--surface)), var(--surface) 62%); }
 .now .big { font-size: 34px; font-weight: 700; letter-spacing: -.03em; line-height: 1; }
 .svc { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: var(--c); background: color-mix(in srgb, var(--c) 16%, transparent); flex: none; }
+.shop { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; flex: none; color: var(--text); background: var(--shop); } .logo { width: 26px; height: 26px; fill: currentColor; stroke: none; }
 .bar { height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; } .bar i { display: block; height: 100%; min-width: 4px; border-radius: 4px; background: var(--c, var(--accent)); }
 .bar.done i { background: var(--good); }
 .slots { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
@@ -93,6 +94,12 @@ img { display: block; background: var(--raised); object-fit: cover; flex: none; 
 #sheet { position: fixed; inset: 0; background: rgb(5 3 10 / .6); display: flex; align-items: flex-end; justify-content: center; z-index: 5; }
 #sheet > div { background: var(--surface); border-radius: 24px 24px 0 0; width: 100%; max-width: 560px; max-height: 88%; display: flex; flex-direction: column; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); gap: 12px; }
 #sheet .scroll { overflow-y: auto; flex: 1; min-height: 120px; }
+/* update window: the icon's black to grey in both themes, so its button can be white */
+#modal { position: fixed; inset: 0; background: rgb(5 3 10 / .6); display: grid; place-items: center; padding: 24px; z-index: 7; }
+#modal > div { position: relative; width: 100%; max-width: 320px; max-height: 80%; overflow-y: auto; border-radius: 22px; border: 1px solid #45444d; background: linear-gradient(165deg, #3b3a43, #17161b 70%); color: #fff; padding: 20px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 18px 50px rgb(0 0 0 / .5); }
+#modal .muted { color: #b9b7c2; } #modal .bad { color: #ff9aa2; } #modal .close { position: absolute; top: 10px; right: 10px; margin: 0; color: #d6d4de; } #modal h2 { padding-right: 40px; }
+#modal ul { padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+#modal .btn { background: #fff; color: #17161b; position: relative; overflow: hidden; } #modal .btn:disabled { opacity: 1; } #modal .btn i { position: absolute; inset: 0 auto 0 0; background: rgb(23 22 27 / .16); } #modal .btn span { position: relative; }
 #toast { position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 20px); background: var(--text); color: var(--bg); padding: 11px 18px; border-radius: 14px; font-weight: 600; font-size: 14px; opacity: 0; pointer-events: none; transition: .2s; max-width: 88vw; z-index: 6; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 

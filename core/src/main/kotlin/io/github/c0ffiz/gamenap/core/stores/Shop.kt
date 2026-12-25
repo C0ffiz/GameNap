@@ -62,7 +62,7 @@ interface Shop {
     /**
      * Script that says what an offer's page shows and, with [act], presses the next button of a FREE order.
      * Answers: `wait`, `press:X` (pressed X), `see:X` (would press X), `hold:X` (not free, may still load),
-     * `done`, `owned`, `signed_out`, `unavailable`, `user:X` (only the user can go on: captcha, terms…).
+     * `done`, `owned`, `gone` (the giveaway is over), `signed_out`, `unavailable`, `user:X` (only the user can go on: captcha, terms…).
      */
     fun claimScript(act: Boolean): String
 

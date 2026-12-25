@@ -7,6 +7,8 @@ import io.github.c0ffiz.gamenap.core.steam.SteamEngine
 import io.github.c0ffiz.gamenap.core.stores.ClaimEnd
 import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
 import io.github.c0ffiz.gamenap.core.stores.EpicShop
+import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
+import io.github.c0ffiz.gamenap.core.stores.GogShop
 import io.github.c0ffiz.gamenap.core.stores.Page
 import io.github.c0ffiz.gamenap.core.stores.Pages
 import io.github.c0ffiz.gamenap.core.stores.StoresEngine
@@ -36,6 +38,9 @@ interface Platform {
     /** Browser pages for claiming free games; null on a computer. */
     val pages: Pages? get() = null
 
+    /** Opens the system's installer on a downloaded update of this app; null if it can't be updated that way. */
+    val installUpdate: ((File) -> Unit)? get() = null
+
     /** Something is being farmed or stopped being: keep the process alive (foreground service) or let it go. */
     fun activityChanged(active: Boolean) {}
 }
@@ -52,8 +57,10 @@ class MinerApp(
     echoLog: Boolean = false,
     twitchEndpoints: TwitchEndpoints = TwitchEndpoints(),
     epicEndpoints: EpicEndpoints = EpicEndpoints(),
+    gogEndpoints: GogEndpoints = GogEndpoints(),
     /** Length of a second when claiming in a store's page; tests shorten it. */
     claimSecond: Long = 1_000,
+    updatesUrl: String = Updates.LATEST,
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build(),
 ) : Host {
     /** Every engine runs on this one-at-a-time dispatcher: no locks anywhere. */
@@ -70,7 +77,9 @@ class MinerApp(
     val twitch = TwitchEngine(this, scope, twitchEndpoints)
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
     val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
-    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints)), platform.pages, claimSecond)
+    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints), GogShop(this, dataDir, gogEndpoints)), platform.pages, claimSecond)
+
+    val updates = Updates(this, scope, dataDir, version, platform.installUpdate, updatesUrl)
 
     /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
     @Volatile var listener: ((topic: String, data: String) -> Unit)? = null
@@ -118,6 +127,7 @@ class MinerApp(
 
     fun visibilityChanged(visible: Boolean) = scope.launch {
         steam.visible = visible
+        if (visible) launch { guarded(log, "app", "Looking for updates") { updates.check() } }
         // gifts earned by playing on the PC don't come through us
         if (visible && settings.dst.enabled) guarded(log, "dst", "Klei account") { dst.refreshKlei(maxAge = 10 * 60_000) }
     }
@@ -213,6 +223,7 @@ class MinerApp(
         "stores" -> stores.snapshot()
         "storeLibrary" -> stores.librarySnapshot()
         "history" -> json.encodeToJsonElement(History.serializer(), history.value)
+        "update" -> updates.snapshot()
         "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
         "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
         else -> JsonNull
@@ -266,6 +277,9 @@ class MinerApp(
             "steam.clearQueue" -> { steam.clearQueue(args.int("app")); reconcile(); JsonNull }
             "dst.kleiPage" -> JsonPrimitive(dst.kleiPage(args.str("text").orEmpty()))
             "dst.poke" -> { dst.poke(); JsonNull }
+            "update.check" -> { val found = updates.check(force = true); updates.reopen(); JsonPrimitive(found) }
+            "update.download" -> { updates.download(); JsonNull }
+            "update.close" -> { updates.close(); JsonNull }
             "stores.loginUrl" -> JsonPrimitive(stores.loginUrl(args.str("shop")!!))
             "stores.code" -> { stores.signInWithCode(args.str("shop")!!, args.str("code").orEmpty()); JsonNull }
             "stores.logout" -> { stores.signOut(args.str("shop")!!); JsonNull }
@@ -292,6 +306,6 @@ class MinerApp(
     }
 
     companion object {
-        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "history", "log")
+        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "update", "history", "log")
     }
 }

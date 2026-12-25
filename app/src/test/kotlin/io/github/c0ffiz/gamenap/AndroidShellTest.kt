@@ -5,6 +5,7 @@ import android.content.Intent
 import android.webkit.WebView
 import io.github.c0ffiz.gamenap.core.Event
 import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
+import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
 import kotlinx.coroutines.launch
 import org.junit.Assert.*
@@ -20,6 +21,8 @@ import java.io.File
 
 /** Twitch and Epic are a closed local port: the engine keeps retrying, which counts as running. */
 class OfflineApplication : MinerApplication() {
+    override val gogEndpoints = "http://127.0.0.1:9".let { GogEndpoints(it, it, it) }
+    override val updatesUrl = "http://127.0.0.1:9"
     override val epicEndpoints = "http://127.0.0.1:9".let { EpicEndpoints(it, it, it, it) }
     override val twitchEndpoints = "http://127.0.0.1:9".let { TwitchEndpoints(it, it, it, it, it) }
 }
@@ -126,6 +129,17 @@ class AndroidShellTest {
         assertNotNull(service)
         StorePages(app).wakeAt(null)
         assertTrue(jobs.allPendingJobs.isEmpty())
+    }
+
+    @Test fun `an update is handed to the system's installer, which asks the user`() {
+        val apk = File(app.cacheDir, "x.apk").apply { writeBytes(ByteArray(1000)) }
+        AppUpdate.install(app, apk)
+        AppUpdate.install(app, apk) // a second try replaces the first
+        assertEquals(app.packageName, app.packageManager.packageInstaller.mySessions.last().appPackageName)
+        val question = Intent("confirm")
+        InstallReceiver().onReceive(app, Intent().putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION).putExtra(Intent.EXTRA_INTENT, question))
+        assertEquals("confirm", shadowOf(app).nextStartedActivity.action)
+        assertFalse("the debug app can't be replaced by a release", app.miner.snapshot("update").toString().contains("\"supported\":true"))
     }
 
     @Test fun `free game notifications open the stores tab`() {

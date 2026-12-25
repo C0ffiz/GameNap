@@ -15,9 +15,12 @@ import android.webkit.WebView
 import io.github.c0ffiz.gamenap.core.Event
 import io.github.c0ffiz.gamenap.core.MinerApp
 import io.github.c0ffiz.gamenap.core.Platform
+import io.github.c0ffiz.gamenap.core.Updates
 import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
+import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
 import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.io.File
 import java.security.Security
 import java.util.Locale
 
@@ -26,6 +29,8 @@ open class MinerApplication : Application() {
     /** Replaced in tests, which must not talk to the real Twitch. */
     protected open val twitchEndpoints = TwitchEndpoints()
     protected open val epicEndpoints = EpicEndpoints()
+    protected open val gogEndpoints = GogEndpoints()
+    protected open val updatesUrl = Updates.LATEST
 
     lateinit var miner: MinerApp
         private set
@@ -49,6 +54,8 @@ open class MinerApplication : Application() {
                 override val canReadKlei = true
                 override suspend fun kleiPageText() = KleiPage.read(this@MinerApplication)
                 override fun forgetKlei() { KleiPage.forget() }
+                // the debug app is another package: a release can't replace it
+                override val installUpdate: ((File) -> Unit)? = if (BuildConfig.DEBUG) null else { apk -> AppUpdate.install(this@MinerApplication, apk) }
                 override val pages = StorePages(this@MinerApplication)
                 override fun activityChanged(active: Boolean) {
                     main.post { MinerService.sync(this@MinerApplication, active) }
@@ -57,6 +64,8 @@ open class MinerApplication : Application() {
             version = BuildConfig.VERSION_NAME,
             twitchEndpoints = twitchEndpoints,
             epicEndpoints = epicEndpoints,
+            gogEndpoints = gogEndpoints,
+            updatesUrl = updatesUrl,
         )
         createChannels()
         watchNetwork()
