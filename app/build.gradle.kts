@@ -64,6 +64,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(libs.bouncycastle)
+    implementation(libs.webkit) // a browser profile per account
     implementation(libs.coroutines.android) // Dispatchers.Main
     coreLibraryDesugaring(libs.desugar)
     testImplementation(libs.junit)

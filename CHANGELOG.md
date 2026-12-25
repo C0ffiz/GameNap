@@ -3,6 +3,20 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.4.0
+
+- As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, all working at the same time
+- One screen for all of them, with a switch, settings and a nickname for each; no switching accounts
+- One library for everybody: a game shows who owns it
+- VALORANT: buy today's offers, the night market and accessories in the app, after you confirm
+
+**Português**
+
+- Quantas contas quiser de Twitch, Steam, VALORANT, Epic e GOG, todas trabalhando ao mesmo tempo
+- Uma tela para todas, com botão, ajustes e apelido para cada uma, sem trocar de conta
+- Uma biblioteca só: cada jogo mostra de quem é
+- VALORANT: compre as ofertas do dia, do Mercado Noturno e os acessórios no app, depois de confirmar
+
 ## 2.3.0
 
 - VALORANT: your shop, night market, bundles, rank, matches, battle pass and skins, without opening the game

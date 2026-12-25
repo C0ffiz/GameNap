@@ -74,7 +74,8 @@ internal class Seats<E>(
 
     /** A place for one more account: an empty one, or a new one. */
     fun free(busy: (E) -> Boolean = { false }): String {
-        engines.entries.firstOrNull { !signedIn(it.value) && !busy(it.value) }?.let { return it.key }
+        // one whose session ended still has its name: it waits for its owner to sign in again
+        engines.entries.firstOrNull { !signedIn(it.value) && nameOf(it.value).isEmpty() && !busy(it.value) }?.let { return it.key }
         val id = ((engines.keys.maxOf { it.toIntOrNull() ?: 1 }) + 1).toString()
         app.updateSettings { it.copy(accounts = it.accounts + AccountRef(service, id)) }
         open(id)

@@ -97,7 +97,7 @@ class StoresEngine(
     }
 
     /** The first account of a shop is shown signed out too, with what is free; the others are nothing without a sign-in. */
-    private fun shown() = shops.filter { it.loggedIn || seatId(it.id).isEmpty() }
+    private fun shown() = shops.filter { it.loggedIn || seatId(it.id).isEmpty() || it.user.isNotEmpty() }
     /** The same thing may happen in several accounts: say whose it is. */
     private fun tell(shop: Shop, event: Event, notify: Boolean = true, record: Boolean = true) {
         val name = if (shops.count { it.loggedIn && seatBase(it.id) == seatBase(shop.id) } > 1) nameOf(shop) else ""
@@ -296,7 +296,7 @@ class StoresEngine(
             val now = System.currentTimeMillis()
             obj(
                 "id" to shop.id, "loggedIn" to shop.loggedIn, "user" to shop.user, "name" to nameOf(shop), "auto" to auto(shop.id), "busy" to (busy == shop.id),
-                "problem" to problems[shop.id], "checkedAt" to s.offersAt, "nextCheck" to (nextVisit[shop.id] ?: 0), "games" to s.library.size,
+                "problem" to (problems[shop.id] ?: if (!shop.loggedIn && shop.user.isNotEmpty()) "signed_out" else null), "checkedAt" to s.offersAt, "nextCheck" to (nextVisit[shop.id] ?: 0), "games" to s.library.size,
                 "offers" to s.offers.filter { it.end > now }.map { o ->
                     val claim = s.claims[o.id]
                     val state = when {

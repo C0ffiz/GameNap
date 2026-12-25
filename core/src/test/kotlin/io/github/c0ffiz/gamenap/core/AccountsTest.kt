@@ -69,6 +69,9 @@ class AccountsTest {
         assertEquals(false, app.snapshot("dst").bool("running"))
         assertFalse(app.settings.dst.enabled)
         assertTrue("one is enough to keep the app awake", app.isActive())
+        app.ask("steam.password", "user" to "someone", "password" to "x") // a user name is not an account of ours
+        assertTrue(app.steam.signingIn)
+        app.ask("steam.cancel")
         app.ask("steam.logout", "account" to "2")
         waitFor("nothing left on") { !app.isActive() }
         assertEquals("x", platform.secrets.get("steam.token"))

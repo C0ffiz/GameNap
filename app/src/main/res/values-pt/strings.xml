@@ -22,4 +22,5 @@
     <string name="valorant_night">VALORANT: o Mercado Noturno abriu</string>
     <string name="valorant_signed_out">Entre de novo no VALORANT</string>
     <string name="riot_stay_signed_in">Marque “Manter login” para o app checar a sua loja sozinho.</string>
+    <string name="same_account">Esta conta já está no app.</string>
 </resources>

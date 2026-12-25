@@ -25,9 +25,11 @@ Formerly TwitchDropsMiner for Android.
 
 **Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing.
 
-**VALORANT**: your daily shop, night market, bundles, accessories and wallet; rank with its chart, matches with the full scoreboard, battle pass, missions and skins. Wish for a skin and get a notification the day it shows up. Reads only: no agent locking, no hidden names, nothing faked.
+**VALORANT**: your daily shop, night market, bundles, accessories and wallet; rank with its chart, matches with the full scoreboard, battle pass, missions and skins. Wish for a skin and get a notification the day it shows up. You can buy from the shop with your balance: nothing is ordered before you confirm the price. No agent locking, no hidden names, nothing faked.
 
 **Epic Games Store and GOG**: claims the free games for you and shows your library. The app opens the game's page out of sight, presses the buttons and confirms the order only when the store itself says it is free. If the store asks for a captcha, new terms or your age, you get a notification and finish on its own page. Needs no permanent service: it wakes up a few times a day.
+
+**Many accounts**: add as many as you want of each service. They all work at the same time, side by side on one screen, each with its own switch, settings and nickname. The library shows who owns each game.
 
 **Updates itself**: when a new version is published here, the app shows what changed, downloads it and opens Android's installer.
 

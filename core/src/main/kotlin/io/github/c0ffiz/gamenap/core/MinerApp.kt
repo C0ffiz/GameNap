@@ -375,7 +375,7 @@ class MinerApp(
                 twitch.settingsChanged(); JsonNull
             }
             "steam.qr" -> { steam.loginWithQr(); JsonNull }
-            "steam.password" -> { steam.loginWithPassword(args.str("account").orEmpty().trim(), args.str("password").orEmpty()); JsonNull }
+            "steam.password" -> { steam.loginWithPassword(args.str("user").orEmpty().trim(), args.str("password").orEmpty()); JsonNull }
             "steam.code" -> { steam.submitGuardCode(args.str("code").orEmpty()); JsonNull }
             "steam.useCode" -> { steam.useCodeInstead(); JsonNull }
             "steam.cancel" -> { steam.cancelLogin(); JsonNull }

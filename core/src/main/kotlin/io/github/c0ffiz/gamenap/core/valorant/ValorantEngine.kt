@@ -366,7 +366,7 @@ class ValorantEngine internal constructor(
         val pass = data.passes.firstOrNull { it.id == s.pass?.id }
         fun reward(level: PassLevel) = (data.skin(level.item)?.let { it.name to it.image } ?: data.things[level.item]?.let { it.name to it.image }).let { obj("name" to it?.first.orEmpty(), "image" to it?.second.orEmpty()) }
         return obj(
-            "loggedIn" to signedIn, "name" to s.name, "tag" to s.tag, "region" to riot.region, "problem" to problem, "busy" to busy.toList(), "level" to s.level,
+            "loggedIn" to signedIn, "name" to s.name, "tag" to s.tag, "region" to riot.region, "problem" to (problem ?: if (!signedIn && s.name.isNotEmpty()) "signed_out" else null), "busy" to busy.toList(), "level" to s.level,
             "card" to data.things[s.card]?.wide.orEmpty(), "face" to data.things[s.card]?.image.orEmpty(), "title" to data.things[s.title]?.name.orEmpty(),
             "wallet" to obj("vp" to (s.wallet[VP] ?: 0), "rp" to (s.wallet[RP] ?: 0), "kc" to (s.wallet[KC] ?: 0)),
             "icons" to obj("vp" to data.things[VP]?.image, "rp" to data.things[RP]?.image, "kc" to data.things[KC]?.image),

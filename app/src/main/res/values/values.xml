@@ -23,6 +23,7 @@
     <string name="valorant_night">VALORANT: the Night Market is open</string>
     <string name="valorant_signed_out">Sign in to VALORANT again</string>
     <string name="riot_stay_signed_in">Tick “Stay signed in” so the app can check your shop by itself.</string>
+    <string name="same_account">This account is already in the app.</string>
     <color name="surface">#0B0912</color>
     <style name="App" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/window</item>

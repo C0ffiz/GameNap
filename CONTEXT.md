@@ -639,3 +639,12 @@ each game in a drop-down with icon, name and an arrow (up = closed, down = open:
   market, career, pass, skins and videos all worked. It found a freeze older than this version (two `MainActivity` instances, see
   CLAUDE.md), the 32 px DST icon (now the client's own icon, 256 px) and a history of one match against twenty ranked updates.
 - The user asked for the open game and its content to share one background: each open game is a box in its color.
+
+### 2026-12-25 — 2.4.0: many accounts, buying in VALORANT
+
+Asked: more than one account of every platform, organized so each is controlled on its own without switching, with shared libraries
+and farming at the same time; the rest of Statics' features; buying with the game's currencies.
+- One engine per account instead of teaching engines about accounts: nothing changed inside them, and the first account keeps its files.
+- The screens open on "All": a card and a switch per account. Choosing one only filters what is shown. A single account sees no difference.
+- An account whose session ended keeps its place and asks to sign in; it isn't reused for a new one.
+- Purchases: day's offers, night market (its own `BonusOfferID`) and accessories. Whole bundles and their items wait for proof of what is charged.

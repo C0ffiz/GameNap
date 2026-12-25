@@ -21,7 +21,6 @@ import android.os.Message
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
-import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -30,7 +29,10 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import io.github.c0ffiz.gamenap.core.SameAccount
 import io.github.c0ffiz.gamenap.core.json
+import io.github.c0ffiz.gamenap.core.seatBase
 import io.github.c0ffiz.gamenap.core.stores.ClaimEnd
 import io.github.c0ffiz.gamenap.core.stores.Page
 import io.github.c0ffiz.gamenap.core.stores.Pages
@@ -72,18 +74,22 @@ private open class StoreClient : WebViewClient() {
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun storeWebView(context: Context) = WebView(context).apply {
+private fun storeWebView(context: Context, seat: String) = WebView(context).apply {
+    Profiles.use(this, seat)
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     settings.allowFileAccess = false
     settings.allowContentAccess = false
     settings.useWideViewPort = true
-    CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) // the shops' captchas live on other sites
+    Profiles.cookies(seat).setAcceptCookie(true)
+    Profiles.cookies(seat).setAcceptThirdPartyCookies(this, true) // the shops' captchas live on other sites
     webViewClient = StoreClient()
 }
 
-class StorePages(private val context: Context) : Pages {
+class StorePages(private val context: Context, private val seat: String = "") : Pages {
+    override fun of(seat: String) = StorePages(context, seat)
+    override val separate get() = Profiles.separate
+
     /**
      * Shops draw their checkout with animations, which stop in a WebView that is on no screen: give it
      * one of its own, a private virtual display whose picture goes nowhere.
@@ -96,18 +102,18 @@ class StorePages(private val context: Context) : Pages {
         }.getOrNull()
         var web: WebView? = null
         val window = runCatching {
-            Presentation(context, display!!.display).also { web = storeWebView(it.context); it.setContentView(web!!); it.show() }
+            Presentation(context, display!!.display).also { web = storeWebView(it.context, seat); it.setContentView(web!!); it.show() }
         }.getOrNull()
         if (window == null) { // no such display on this device: a page that is only laid out works for most shops too
             web?.destroy()
-            web = storeWebView(context).apply {
+            web = storeWebView(context, seat).apply {
                 measure(View.MeasureSpec.makeMeasureSpec(WIDTH, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(HEIGHT, View.MeasureSpec.EXACTLY))
                 layout(0, 0, WIDTH, HEIGHT)
             }
         }
         try {
             use(WebPage(web!!))
-            CookieManager.getInstance().flush()
+            Profiles.cookies(seat).flush()
         } finally {
             runCatching { window?.dismiss() }
             web?.destroy()
@@ -116,23 +122,14 @@ class StorePages(private val context: Context) : Pages {
         }
     }
 
-    override fun forget(sites: List<String>) {
-        Handler(Looper.getMainLooper()).post {
-            val cookies = CookieManager.getInstance()
-            for (site in sites) for (cookie in cookies.getCookie(site).orEmpty().split(';')) {
-                val name = cookie.substringBefore('=').trim().ifEmpty { continue }
-                val domain = site.substringAfter("//").split('.').takeLast(2).joinToString(".")
-                for (where in listOf("", "; Domain=.$domain", "; Domain=${site.substringAfter("//")}")) cookies.setCookie(site, "$name=; Path=/; Max-Age=0; Secure$where")
-            }
-            cookies.flush()
-        }
-    }
+    override fun forget(sites: List<String>) { Handler(Looper.getMainLooper()).post { Profiles.forget(seat, sites) } }
 
-    override fun cookies(site: String): String? = CookieManager.getInstance().getCookie(site)
+    override fun cookies(site: String): String? = Profiles.cookies(seat).getCookie(site)
 
     override fun keepCookies(site: String, headers: List<String>) {
-        for (cookie in headers) CookieManager.getInstance().setCookie(site, cookie)
-        CookieManager.getInstance().flush()
+        val cookies = Profiles.cookies(seat)
+        for (cookie in headers) cookies.setCookie(site, cookie)
+        cookies.flush()
     }
 
     override fun wakeAt(time: Long?) {
@@ -177,6 +174,9 @@ class StoreActivity : Activity() {
     private lateinit var hint: TextView
     private var popup: WebView? = null
 
+    /** `epic`, `epic@2`, `valorant`… */
+    private lateinit var shop: String
+
     /** Every address the page goes through: Riot's carries the answer only for a moment. */
     private val visited = Channel<String>(Channel.UNLIMITED)
     private val app get() = application as MinerApplication
@@ -184,9 +184,9 @@ class StoreActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val shop = intent.getStringExtra(SHOP)!!
+        shop = intent.getStringExtra(SHOP)!!
         val offer = intent.getStringExtra(OFFER)
-        web = storeWebView(this).also(::allowWindows).apply {
+        web = storeWebView(this, shop).also(::allowWindows).apply {
             // the sign-in went on: its second window did its part, and GOG doesn't close it
             webViewClient = object : StoreClient() {
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { visited.trySend(url); closePopup() }
@@ -205,7 +205,7 @@ class StoreActivity : Activity() {
             visibility = if (offer == null) View.GONE else View.VISIBLE
         }
         say(R.string.claim_working)
-        if (shop == "valorant") { say(R.string.riot_stay_signed_in); hint.visibility = View.VISIBLE }
+        if (seatBase(shop) == "valorant") { say(R.string.riot_stay_signed_in); hint.visibility = View.VISIBLE }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0B0912.toInt())
@@ -230,7 +230,7 @@ class StoreActivity : Activity() {
         page.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 closePopup()
-                val window = storeWebView(this@StoreActivity).also(::allowWindows)
+                val window = storeWebView(this@StoreActivity, shop).also(::allowWindows)
                 popup = window
                 pages.addView(window)
                 (resultMsg.obj as WebView.WebViewTransport).webView = window
@@ -260,10 +260,13 @@ class StoreActivity : Activity() {
             val text = if (passed != null) "" else page.run("document.body && document.body.innerText.length < 4000 ? document.body.innerText : ''")
             try {
                 if (!app.miner.signIn(shop, url, text)) continue
-                CookieManager.getInstance().flush()
+                Profiles.cookies(shop).flush()
                 return finish()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SameAccount) {
+                Toast.makeText(this, app.localized.getString(R.string.same_account), Toast.LENGTH_LONG).show()
+                return finish()
             } catch (e: Exception) { // the page explains itself; the code goes to the log for a report
                 app.miner.log.warn(shop, "sign-in: ${e.message}")
                 hint.text = app.localized.getString(R.string.sign_in_problem, e.message)
@@ -286,7 +289,7 @@ class StoreActivity : Activity() {
             app.miner.log.warn(shop, "claim: ${e.message}")
             ClaimEnd.FAILED
         }
-        CookieManager.getInstance().flush()
+        Profiles.cookies(shop).flush()
         say(when (end) {
             ClaimEnd.CLAIMED -> R.string.claim_done
             ClaimEnd.OWNED -> R.string.claim_owned

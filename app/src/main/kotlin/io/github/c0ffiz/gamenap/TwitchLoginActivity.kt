@@ -7,11 +7,11 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowInsets
-import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import io.github.c0ffiz.gamenap.core.seat
 import io.github.c0ffiz.gamenap.core.twitch.TwitchLogin
 
 /**
@@ -25,12 +25,15 @@ class TwitchLoginActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val account = intent.getStringExtra(ACCOUNT).orEmpty()
+        val seat = seat("twitch", account)
         web = WebView(this).apply {
+            Profiles.use(this, seat)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             // the page refuses user agents that identify an embedded WebView ("; wv")
             settings.userAgentString = settings.userAgentString.replace("; wv", "").replace(Regex("Version/\\S+ "), "")
-            CookieManager.getInstance().setAcceptCookie(true)
+            Profiles.cookies(seat).setAcceptCookie(true)
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = check(request.url.toString())
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) { check(url) }
@@ -45,15 +48,15 @@ class TwitchLoginActivity : Activity() {
             view.setPadding(i.left, i.top, i.right, i.bottom)
             WindowInsets.CONSUMED
         }
-        val load = { web.loadUrl(intent.getStringExtra(URL)!!) }
-        if (intent.getBooleanExtra(FRESH, false)) CookieManager.getInstance().removeAllCookies { if (!isDestroyed) load() } else load()
+        if (intent.getBooleanExtra(FRESH, false)) Profiles.forget(seat, SITES) // only Twitch's: the stores' sign-ins live here too
+        web.loadUrl(intent.getStringExtra(URL)!!)
     }
 
     private fun check(url: String?): Boolean {
         if (finished || TwitchLogin.extractToken(url) == null) return finished
         finished = true
         web.stopLoading()
-        setResult(RESULT_OK, Intent().putExtra(TOKEN_URL, url))
+        setResult(RESULT_OK, Intent().putExtra(TOKEN_URL, url).putExtra(ACCOUNT, intent.getStringExtra(ACCOUNT)))
         finish()
         return true
     }
@@ -72,6 +75,8 @@ class TwitchLoginActivity : Activity() {
     companion object {
         const val URL = "url"
         const val FRESH = "fresh"
+        const val ACCOUNT = "account"
+        private val SITES = listOf("https://www.twitch.tv", "https://id.twitch.tv", "https://passport.twitch.tv")
         const val TOKEN_URL = "token_url"
     }
 }

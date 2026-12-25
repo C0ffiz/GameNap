@@ -156,6 +156,25 @@ class AndroidShellTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun `another account signs in under its own name, and its notification opens it`() {
+        val twitch = Robolectric.buildActivity(TwitchLoginActivity::class.java, Intent().putExtra(TwitchLoginActivity.URL, "https://id.twitch.tv/oauth2/authorize").putExtra(TwitchLoginActivity.FRESH, true).putExtra(TwitchLoginActivity.ACCOUNT, "2")).setup()
+        val web = (twitch.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        android.webkit.CookieManager.getInstance().setCookie("https://store.epicgames.com", "EPIC=signed-in")
+        shadowOf(web).webViewClient.onPageStarted(web, "https://www.twitch.tv/#access_token=token", null)
+        assertEquals("2", shadowOf(twitch.get()).resultIntent.getStringExtra(TwitchLoginActivity.ACCOUNT))
+        assertEquals("a fresh Twitch sign-in leaves the stores alone", "EPIC=signed-in", android.webkit.CookieManager.getInstance().getCookie("https://store.epicgames.com"))
+        twitch.pause().stop().destroy()
+
+        Notifications.event(app, Event(0, "valorant", "wish", "Reaver Vandal", "1775 VP", account = "Mana", seat = "2"))
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.last()
+        assertEquals("Reaver Vandal · 1775 VP · Mana", shadowOf(shown).contentText.toString())
+        assertEquals("valorant@2", shadowOf(shown.contentIntent).savedIntent.getStringExtra(MainActivity.PAGE))
+        // this simulated WebView has no profiles, like an old phone's: a second store account would sign the first out
+        assertFalse(Profiles.separate)
+        app.miner.secrets.set("epic.token", "x")
+        assertEquals("old_webview", runCatching { kotlinx.coroutines.runBlocking { app.miner.call("account.add", io.github.c0ffiz.gamenap.core.obj("service" to "epic")) } }.exceptionOrNull()?.message)
+    }
+
     @Test fun `hidden store pages open and close on every version`() {
         var opened = false
         val job = app.miner.scope.launch { StorePages(app).hidden { it.open("https://store.epicgames.com/"); opened = true } }

@@ -54,8 +54,8 @@ open class MinerApplication : Application() {
                 }"
                 override fun notify(event: Event) = Notifications.event(this@MinerApplication, event)
                 override val canReadKlei = true
-                override suspend fun kleiPageText() = KleiPage.read(this@MinerApplication)
-                override fun forgetKlei() { KleiPage.forget() }
+                override suspend fun kleiPageText(seat: String) = KleiPage.read(this@MinerApplication, seat)
+                override fun forgetKlei(seat: String) { KleiPage.forget(seat) }
                 // the debug app is another package: a release can't replace it
                 override val installUpdate: ((File) -> Unit)? = if (BuildConfig.DEBUG) null else { apk -> AppUpdate.install(this@MinerApplication, apk) }
                 override val pages = StorePages(this@MinerApplication)

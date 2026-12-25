@@ -47,6 +47,11 @@ ask before uploading APKs anywhere, and never let it read or send tokens, names 
 - `tools/make_icon.mjs` — draws the icon (launcher, themed, status bar, splash, docs/icon.png). Edit it, not the images.
 - `legacy/` — the 1.x Python/Kivy app, for reference only. Not built.
 
+**Accounts** (`Accounts.kt`): each service has `Seats`, one engine per account with its own `AccountHost` (secrets, folder, settings). Engines don't
+know about each other. The first account has no number and keeps the original names; others are `@2`, `@3`… in topics (`steam@2`), secrets,
+shops (`epic@2`), folders (`accounts/steam-2`) and WebView profiles (`Profiles.kt`). UI commands carry `account` (never use that name for anything else).
+In `app.js`, `ALL` has every snapshot and `S` only the account in `scope`: draw or act as another with `within("steam@2", …)` or a `data-acc` attribute.
+
 Rules: every engine runs on `MinerApp.scope`'s single-threaded dispatcher (no locks; never block it, use
 `io {}`/suspend). After changing state call `host.touch(topic)`. A new field in a snapshot goes into
 `tools/ui_sample.mjs` too (AppTest compares them). The WebView has a native bridge: never insert unescaped
@@ -113,6 +118,7 @@ Stores
 - Epic's pages follow the account's language, even with `?lang=en-US`: `WORDS` has six languages.
 - Holiday gifts share one namespace (`d5241c76…`) and may have the text `[]` as slug: `key` stays empty for them.
 - Each refresh cancels the previous refresh token: only `EpicShop.access()` may refresh (mutex), and it is saved at once.
+- More accounts need WebView profiles (`Profiles.separate`): with one cookie jar the second sign-in replaces the first.
 - Google sign-in works inside the WebView. GOG opens it (and Steam, Discord, Xbox) with `window.open` and waits for a
   `postMessage` from that window: `StoreActivity.allowWindows` shows it over the page. One WebView alone = blank screen
   (Minigalaxy does the same since 2022; Heroic has used the same sign-in address since then: look there if it breaks).
@@ -121,7 +127,10 @@ Stores
 - The reference projects are GPL/AGPL: learn facts from them, don't copy code.
 
 Valorant
-- Read only, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
+- Orders (`ValorantEngine.buy`): only from the user's confirmation, at the price they saw, sent once (`Http.request(once = true)`: OkHttp repeats a
+  request by itself when a connection breaks; the test caught it paying three times). Never place one to test: it spends real money.
+  Bundle items aren't for sale here: their offer id is the same with and without the discount, so the price charged is unknown.
+- Otherwise read only, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
   matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
 - Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.
 - Renewal needs "Stay signed in" ticked, and the `Set-Cookie` of every renewal written back, or the next one fails.

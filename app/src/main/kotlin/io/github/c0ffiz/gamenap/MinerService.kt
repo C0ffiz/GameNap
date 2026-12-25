@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import io.github.c0ffiz.gamenap.core.Event
+import io.github.c0ffiz.gamenap.core.seat
 
 object Notifications {
     const val STATUS = "status"
@@ -46,8 +47,8 @@ object Notifications {
             "night" -> R.string.valorant_night
             else -> R.string.got_achievement
         }
-        val text = listOf(event.title, event.detail).filter { it.isNotEmpty() }.joinToString(" · ")
-        val page = if (event.service == "valorant") "valorant" else if (event.kind in setOf("game", "finish", "new_game", "signed_out")) "stores" else null
+        val text = listOf(event.title, event.detail, event.account).filter { it.isNotEmpty() }.joinToString(" · ")
+        val page = if (event.service == "valorant") seat("valorant", event.seat) else if (event.kind in setOf("game", "finish", "new_game", "signed_out")) "stores" else null
         val notification = builder(context, REWARDS, page).setContentTitle(context.localized.getString(title)).setContentText(text).setAutoCancel(true).build()
         runCatching { context.getSystemService(NotificationManager::class.java).notify(nextId++, notification) }
     }

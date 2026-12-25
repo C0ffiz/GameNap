@@ -121,14 +121,14 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         val page = data?.getStringExtra(KleiActivity.TEXT)
         if (requestCode == KLEI && resultCode == RESULT_OK && page != null) {
-            app.miner.scope.launch { app.miner.call("dst.kleiPage", obj("text" to page)) }
+            app.miner.scope.launch { app.miner.call("dst.kleiPage", obj("text" to page, "account" to data.getStringExtra(KleiActivity.ACCOUNT))) }
             return
         }
         val url = data?.getStringExtra(TwitchLoginActivity.TOKEN_URL)
         if (requestCode == LOGIN && resultCode == RESULT_OK && url != null) {
             app.miner.scope.launch {
-                runCatching { app.miner.call("twitch.token", obj("url" to url)) }
-                    .onFailure { e -> runOnUiThread { script("toast(${obj("m" to (e.message ?: "?"))}.m)") } }
+                runCatching { app.miner.call("twitch.token", obj("url" to url, "account" to data.getStringExtra(TwitchLoginActivity.ACCOUNT))) }
+                    .onFailure { e -> runOnUiThread { script("failed(${obj("m" to (e.message ?: "?"))}.m)") } }
             }
         }
     }
@@ -215,21 +215,22 @@ class MainActivity : Activity() {
         fun openUrl(url: String) = runOnUiThread { this@MainActivity.openUrl(url) }
 
         @JavascriptInterface
-        fun twitchLogin(url: String) = runOnUiThread {
+        fun twitchLogin(url: String, account: String) = runOnUiThread {
             @Suppress("DEPRECATION")
             startActivityForResult(
                 Intent(this@MainActivity, TwitchLoginActivity::class.java).putExtra(TwitchLoginActivity.URL, url)
                     // after an explicit sign-out: don't slip back into the same account
-                    .putExtra(TwitchLoginActivity.FRESH, app.miner.twitch.userName == null),
+                    .putExtra(TwitchLoginActivity.FRESH, account.isNotEmpty() || app.miner.twitch.userName == null)
+                    .putExtra(TwitchLoginActivity.ACCOUNT, account),
                 LOGIN,
             )
         }
 
         @Suppress("DEPRECATION")
         @JavascriptInterface
-        fun connectKlei() = runOnUiThread { startActivityForResult(Intent(this@MainActivity, KleiActivity::class.java), KLEI) }
+        fun connectKlei(account: String) = runOnUiThread { startActivityForResult(Intent(this@MainActivity, KleiActivity::class.java).putExtra(KleiActivity.ACCOUNT, account), KLEI) }
 
-        /** [offer] empty: the shop's sign-in. */
+        /** [shop]: with its account (`epic@2`); [offer] empty: the shop's sign-in. */
         @JavascriptInterface
         fun openStore(shop: String, offer: String) = runOnUiThread {
             startActivity(Intent(this@MainActivity, StoreActivity::class.java).putExtra(StoreActivity.SHOP, shop).putExtra(StoreActivity.OFFER, offer.ifEmpty { null }))

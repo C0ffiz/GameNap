@@ -20,7 +20,8 @@ const serveState = (state, port = 0) => new Promise(done => { const server = cre
     let body = ""; for await (const c of req) body += c;
     const method = path.slice(5), args = JSON.parse(body || "{}");
     calls.push([method, args]);
-    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "valorant.skins" ? sampleState.skins : method === "valorant.skin" ? sampleState.skin(args.id) : method === "valorant.match" ? sampleState.match(args.id) : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
+    if (method === "account.add" && args.service === "steam") state["steam@3"] = { ...state.steam, loggedIn: false, online: false, user: { name: "", avatar: "" }, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], custom: "", since: 0 } };
+    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "account.add" ? "3" : method === "valorant.buy" ? { paid: args.cost, left: 100 } : method === "valorant.skins" ? sampleState.skins : method === "valorant.skin" ? sampleState.skin(args.id) : method === "valorant.match" ? sampleState.match(args.id) : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
     res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ ok }));
   }
   try {
@@ -126,7 +127,7 @@ const jobs = [
     await go(guard, "steam"); await shot(guard, "steam-guard");
     const phone = await open({ change: signedOut, native: true });
     await go(phone, "steam"); await phone.fill("[name=account]", "someone"); await phone.fill("[name=password]", "secret"); await phone.locator("form .primary").click();
-    await called((m, a) => m === "steam.password" && a.account === "someone", "password sign-in reaches the engine");
+    await called((m, a) => m === "steam.password" && a.user === "someone" && !a.account, "password sign-in reaches the engine");
     const push = guard => phone.evaluate(g => App.push("steam", { ...S.steam, status: { code: "guard", arg: g.type }, guard: g }), guard);
     await push({ type: "confirm", canType: true }); await push({ type: "confirm", canType: true });
     check(await phone.evaluate(() => opened) === 1, "the Steam app opens once for the approval");
@@ -189,6 +190,39 @@ const jobs = [
     const out = await open({ native: true, change: s => { s.valorant = { ...s.valorant, loggedIn: false, shop: null, rank: null, matches: [], pass: null, owned: [], days: [] }; } });
     await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); App.open("valorant"); }); await out.waitForSelector("[data-act=valorantLogin]"); await shot(out, "valorant-login");
     await out.click(".inside [data-act=valorantLogin]"); check(await out.evaluate(() => stores.join()) === "valorant,", "sign in opens Riot's page");
+  },
+  async () => {
+    const page = await open({ change: s => { s.settings.language = "pt-BR"; sampleState.family(s); } }), acc = (service, id) => page.click(`#page .accounts [data-arg="${service}|${id}"]`);
+    await page.setViewportSize({ width: 390, height: 2300 }); await shot(page, "family-home");
+    check(await page.locator('[data-key="twitch"] .list > div').count() === 2, "home lists both Twitch accounts");
+    let from = calls.length;
+    await page.locator('[data-acc="twitch@2"] .switch input').first().click({ force: true }); await called((m, a) => m === "settings.set" && a.account === "2" && "enabled" in a.twitch, "a switch on the home screen is that account's own", from);
+    from = calls.length; await page.locator('[data-acc="twitch"] .switch input').first().click({ force: true }); await called((m, a) => m === "settings.set" && !a.account && a.twitch, "and the first account's needs no number", from);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await go(page, "twitch"); check(await page.locator("#page section.card").count() === 2, "Twitch opens on both accounts"); await shot(page, "family-twitch");
+    await acc("twitch", "2"); await page.click("[data-arg=campaigns]"); check(await page.locator("article").count() <= 2, "one account shows its own campaigns"); await shot(page, "family-twitch-one");
+    from = calls.length; await page.locator("[data-act=pauseCampaign]").first().click(); await called((m, a) => m === "twitch.pause" && a.account === "2", "its buttons act on it", from);
+    check(await page.evaluate(() => App.back()) && await page.locator("#page .accounts .chip.on").innerText() === "Todas", "back returns to all accounts");
+    await go(page, "steam"); await shot(page, "family-steam"); await acc("steam", "2"); await shot(page, "family-steam-one");
+    await go(page, "stores"); await page.setViewportSize({ width: 390, height: 1500 }); await shot(page, "family-stores");
+    from = calls.length; await page.click('[data-act=claim][data-arg^="epic|"]'); await page.click("[data-act=storesTab][data-arg=library]"); await shot(page, "family-library");
+    const all = await page.locator('[data-key="lib-epic"] .list > .row').count();
+    check(await page.locator('[data-key="lib-epic"] .owners').first().locator(".who").count() === 2, "a game of both accounts is one line with both owners");
+    await page.click('[data-act=owner][data-arg="epic@2"]'); check(await page.locator('[data-key="lib-epic"] .list > .row').count() === 2 && all > 2, "the library of one account");
+    await go(page, "games"); await page.click("[data-act=openGame][data-arg=valorant]"); await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 1500 }); await shot(page, "family-games");
+    await page.click('.mine[data-arg="valorant|2"]'); check(await page.locator(".vcard").innerText().then(x => x.includes("Mana")), "one VALORANT account"); await shot(page, "family-valorant-one");
+    from = calls.length; await page.locator("[data-act=wantBuy]").first().click(); check(await page.locator("#sheet [data-act=buy]").isDisabled(), "not enough balance: no button to press");
+    await page.click("#sheet [data-act=sheet]"); await acc("valorant", ""); await page.locator("[data-act=wantBuy]").first().click(); await page.waitForSelector("#sheet [data-act=buy]"); await shot(page, "buy");
+    check(!calls.slice(from).some(([m]) => m === "valorant.buy"), "nothing is bought before the last button");
+    await page.locator("[data-act=buy]").click(); await called((m, a) => m === "valorant.buy" && a.cost > 0 && a.item && a.currency && !a.account, "buys on the account shown, at the price shown", from);
+    await go(page, "settings"); await page.setViewportSize({ width: 390, height: 1900 }); await shot(page, "family-settings");
+    await page.click('[data-act=editAccount][data-arg="twitch@2"]'); await shot(page, "family-account"); await page.fill("#sheet input", "Mana"); await page.click("#sheet .btn.primary"); await called((m, a) => m === "account.name" && a.account === "2" && a.name === "Mana", "nicknames");
+    await page.click("[data-act=sheet][data-arg=add]"); await shot(page, "family-add"); await page.click('#sheet [data-act=addAccount][data-arg=steam]'); await page.waitForSelector("form[data-submit=password]"); check(await page.locator("#page h1").innerText() === "Adicionar conta", "a new Steam account signs in on its own form"); await shot(page, "family-steam-add");
+    from = calls.length; await page.fill("[name=account]", "a"); await page.fill("[name=password]", "b"); await page.click("form[data-submit=password] button"); await called((m, a) => m === "steam.password" && a.account === "3", "the password goes to the new account's place", from);
+    page.on("dialog", d => d.accept()); await go(page, "settings"); await page.click('[data-act=editAccount][data-arg="epic@2"]'); await page.click("#sheet [data-act=removeAccount]"); await called((m, a) => m === "account.remove" && a.service === "epic" && a.account === "2", "signs one account out");
+    const phone = await open({ native: true, change: sampleState.family }); await phone.evaluate(() => { window.went = []; window.Native.openStore = (...a) => went.push(a.join()); window.Native.twitchLogin = (...a) => went.push(a[1]); App.open("valorant@2"); });
+    await phone.waitForSelector(".vcard"); check(await phone.locator(".vcard").innerText().then(x => x.includes("Mana")), "a notification opens its own account");
+    await go(phone, "stores"); await phone.click('[data-act=addAccount][data-arg=gog], [data-act=addAccount][data-arg=epic]'); await phone.waitForFunction(() => went.length); check(/^(epic|gog)@3,$/.test(await phone.evaluate(() => went[0])), "a new store account signs in apart: " + await phone.evaluate(() => went[0]));
   },
   async () => {
     const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });
