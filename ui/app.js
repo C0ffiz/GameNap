@@ -417,9 +417,14 @@ function valorantLine() {
   const v = S.valorant;
   if (!v.loggedIn) return t("s_signed_out");
   if (v.problem) return t(v.problem === "signed_out" ? "shop_signed_out" : v.problem === "maintenance" ? "v_maintenance" : "shop_error");
-  const wished = wishedNow();
+  const wished = wishedNow(), blocked = v.penalties.find(p => p.blocks);
+  if (blocked) return html`<span class="bad">${penaltyName(blocked)}${blocked.ends > 0 && !blocked.permanent && html` · ${until(blocked.ends)}`}</span>`;
   return wished.length ? t("v_wish_in_shop", wished[0].name) : v.rank && v.rank.now.name ? html`${v.rank.now.name} · ${v.rank.rr} RR` : v.shop ? html`${t("v_new_shop")} ${until(v.shop.dailyEnds)}` : t("loading");
 }
+const penaltyName = p => t(p.kind === "ban" && p.permanent ? "p_ban_forever" : "p_" + p.kind);
+/** What keeps the account from playing: nothing else on the page matters as much. */
+const penaltyCard = p => html`<section class="card stack ${p.blocks ? "alarm" : ""}" data-key="p${p.id}"><div class="row">${icon(p.blocks ? "lock" : "alert")}<div class="grow"><b>${penaltyName(p)}</b><div class="muted small">${[p.why && t("p_why", p.why), p.games > 0 && t("p_games", p.games)].filter(Boolean).join(" · ") || t("p_no_reason")}</div></div>
+      ${p.ends > 0 && !p.permanent && html`<div style="text-align:right"><b class="num">${until(p.ends)}</b><div class="muted small num">${fmt.date(p.ends)}</div></div>`}</div></section>`;
 const vicon = c => { const v = S.valorant, id = { "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741": "vp", "e59aa87c-4cbf-517a-5983-6e81511be9b7": "rp", "85ca954a-41f2-ce94-9b45-8ca3dd39a00d": "kc" }[c] || c; return v.icons[id] && html`<img src="${v.icons[id]}" alt="${id.toUpperCase()}">`; };
 const tierStyle = id => { const tier = S.valorant.tiers[id]; return tier && /^#[0-9a-f]{6}$/i.test(tier.color) ? raw(`style="--t:${tier.color}"`) : ""; };
 function saleCard(x) {
@@ -451,6 +456,7 @@ function valorantPage() {
   const list = accounts("valorant");
   if (!list.length) return valorantLogin();
   return html`${list.map(a => accountFold(a, "valorant", { line: () => html`${a.name !== S.valorant.name && S.valorant.name}<span class="tagline">#${S.valorant.tag}</span> · ${valorantLine()}`, again: valorantLogin, body: () => html`${valorantCard(S.valorant)}
+    ${S.valorant.penalties.map(penaltyCard)}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
 }
@@ -484,7 +490,9 @@ function valCareer() {
       <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
       <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`)}</div>
       ${v.matches.length > ui.valMatches && html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, v.matches.length - ui.valMatches))}</button>`}
-      ${v.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}`;
+      ${v.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
+    <section class="stack"><h2>${t("p_title")}</h2>${v.penalties.length ? "" : html`<div class="card row">${icon("check")}<span class="grow">${t("p_none")}</span></div>`}
+      ${v.served.length > 0 && html`<div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? fmt.date(p.ends) : ""}</span></div>`)}</div>`}</section>`;
 }
 function valMatch() {
   const m = ui.match, back = html`<div class="row"><button class="icon-btn" data-act="closeMatch" aria-label="${t("v_matches")}">${icon("back")}</button><h2 class="grow clip">${m.map || t("loading")}</h2></div>`;

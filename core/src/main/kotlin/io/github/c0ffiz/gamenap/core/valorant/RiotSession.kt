@@ -128,13 +128,23 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
         var token = access
         var pass = entitlement
         if (more != null) {
-            token = turn.withLock { renewOverHttp(LOGIN + "%20" + more.replace(" ", "%20")) }?.get("access_token") ?: return "no token with more permissions"
+            token = wider(more) ?: return "no token with more permissions"
             val answer = host.http.request("POST", "${urls.entitlements}/api/token/v1", mapOf("Authorization" to "Bearer $token"), "{}", maxTries = 2)
             pass = runCatching { json.parseToJsonElement(answer.body).str("entitlements_token") }.getOrNull() ?: return "no entitlement with more permissions"
         }
         val headers = mapOf("Authorization" to "Bearer $token", "X-Riot-Entitlements-JWT" to pass, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
         val answer = host.http.request(method, urls.server(server.replace("{region}", region).replace("{shard}", shard).replace("{cluster}", CLUSTERS[shard] ?: "usw2")) + path.replace("{me}", puuid), headers, maxTries = 2)
         return "HTTP ${answer.status}, ${answer.body.length} characters"
+    }
+
+    private suspend fun wider(more: String) = turn.withLock { renewOverHttp(LOGIN + "%20" + more.replace(" ", "%20")) }?.get("access_token")
+
+    /** Whether Riot tells who is banned to a token that asks for it: only how many restrictions and of which type. */
+    suspend fun banned(more: String): String {
+        ready()
+        val answer = host.http.request("GET", "${urls.auth}/userinfo", mapOf("Authorization" to "Bearer ${wider(more) ?: return "no token with more permissions"}"), maxTries = 2)
+        val ban = runCatching { json.parseToJsonElement(answer.body).obj("ban") }.getOrNull() ?: return "HTTP ${answer.status}, says nothing about bans"
+        return ban.arr("restrictions").let { "${it.size} restrictions ${it.mapNotNull { r -> r.str("type") }}" }
     }
 
     companion object {

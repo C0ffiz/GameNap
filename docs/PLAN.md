@@ -39,9 +39,10 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
 
 ## 3. Punições (pedido de 25/12, vem antes da carreira)
 
-- [ ] Por conta, no VALORANT e no Início: se está impedida de jogar (fila, ranqueada, chat ou voz) ou banida, com motivo, quando acaba e contagem
+- [x] Por conta, no VALORANT e no Início: se está impedida de jogar (fila, ranqueada, chat ou voz) ou banida, com motivo, quando acaba e contagem
       regressiva; aviso quando uma punição nova aparece e quando termina. Histórico guardado só no celular.
-- [ ] Uma conta punida ou banida continua no app com esse estado à vista, sem virar "erro de login".
+- [ ] Conta banida: ver no autoteste ("Valorant reach: ban") se o login informa o banimento quando pede a permissão `ban`; se sim, pedir essa
+      permissão no login normal e mostrar por aí também, porque os endereços do jogo podem recusar uma conta banida.
 - [ ] Ideia futura, **não fazer agora**: saber de erros e punições de outros usuários para desligar uma função para todos. Precisa de servidor,
       aviso claro e consentimento. O usuário pediu para, por enquanto, olhar só as contas do próprio app, **sem capturar registros de ninguém**.
 

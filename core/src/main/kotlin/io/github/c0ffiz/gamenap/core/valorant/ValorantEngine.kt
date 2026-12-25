@@ -57,6 +57,7 @@ data class ValorantState(
     val days: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
+    val penalties: List<Penalty> = emptyList(), /** Over, newest first. */ val served: List<Penalty> = emptyList(),
     /** End of the shop and of the night market already announced. */
     val toldDaily: Long = 0, val toldNight: Long = 0, val toldAccessories: Long = 0,
 )
@@ -143,6 +144,7 @@ class ValorantEngine internal constructor(
         if (allowed && System.currentTimeMillis() >= nextCheck) {
             nextCheck = System.currentTimeMillis() + 30 * MINUTE // if it fails; readShop knows better
             part("shop") { readShop() }
+            part("penalties") { readPenalties() }
         }
         nextAt(nextCheck)
     }
@@ -157,6 +159,7 @@ class ValorantEngine internal constructor(
         if (due("career", 3 * MINUTE)) scope.launch { part("career") { readCareer() } }
         if (due("pass", 10 * MINUTE)) scope.launch { part("pass") { readPass() } }
         if (due("skins", HOUR)) scope.launch { part("skins") { readOwned() } }
+        if (due("penalties", 5 * MINUTE)) scope.launch { part("penalties") { readPenalties() } }
         if ((gear || "gear" in readAt) && due("gear", 5 * MINUTE)) scope.launch { part("gear") { readItems() } }
     }
 
@@ -341,6 +344,21 @@ class ValorantEngine internal constructor(
         return scoreboard(match, riot.puuid, names, data)
     }
 
+    /** Whether the account may play. A new penalty and the end of one are told at once. */
+    private suspend fun readPenalties() {
+        val answer = riot.call("GET", Penalties.PATH)
+        val now = System.currentTimeMillis()
+        val current = Penalties.parse(answer, now)
+        val before = state.penalties
+        val new = current.filter { p -> before.none { it.id == p.id } }
+        val over = before.filter { p -> current.none { it.id == p.id } }
+        if (new.isNotEmpty()) log.info("valorant", "penalties: ${new.joinToString { "${it.kind} ${it.why}" }} [${Penalties.shape(answer)}]")
+        change { it.copy(penalties = current, served = (over + it.served).take(30)) }
+        for (p in new) host.event(Event(now, "valorant", "penalty", readable(p.why).ifEmpty { "VALORANT" }, if (p.ends > 0 && !p.permanent(now)) DAY_AND_HOUR.format(Instant.ofEpochMilli(p.ends).atZone(java.time.ZoneId.systemDefault())) else ""))
+        for (p in over.filter { it.kind != "warning" }) host.event(Event(now, "valorant", "penalty_over", readable(p.why).ifEmpty { "VALORANT" }, ""))
+        current.filter { it.ends > now }.minOfOrNull { it.ends }?.let { nextCheck = minOf(nextCheck, it + MINUTE) }
+    }
+
     private suspend fun readPass() {
         val now = System.currentTimeMillis()
         val pass = catalog.data.passes.firstOrNull { now in it.start until it.end }
@@ -505,6 +523,8 @@ class ValorantEngine internal constructor(
         })
     }
 
+    private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to p.kind, "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "blocks" to p.blocks, "since" to p.since)
+
     private fun showLoadout(loadout: JsonObject, data: CatalogData): JsonObject {
         fun thing(id: String?) = data.things[id].let { obj("id" to id.orEmpty(), "name" to it?.name.orEmpty(), "image" to it?.image.orEmpty(), "kind" to it?.kind.orEmpty()) }
         val guns = loadout.arr("Guns").associateBy { it.str("ID") }
@@ -603,6 +623,7 @@ class ValorantEngine internal constructor(
                 )
             },
             "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "penalties" to s.penalties.filter { it.active(now) }.map { show(it, now) }, "served" to s.served.map { show(it, now) },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
             "days" to s.days.entries.reversed().take(60).map { (day, ids) -> obj("day" to day, "skins" to ids.mapNotNull { data.skins[it] }.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }) },
         )
@@ -618,8 +639,9 @@ class ValorantEngine internal constructor(
         for ((name, server, path) in listOf(
             Triple("settings", "player-preferences-usw2.pp.sgp.pvp.net", "/playerPref/v3/getPreference/Ares.PlayerSettings"),
             Triple("mail", "{cluster}.pp.sgp.pvp.net", "/mailbox/v1/{me}/product/valorant"), Triple("party", "glz-{region}-1.{shard}.a.pvp.net", "/parties/v1/players/{me}"),
-            Triple("chat", "riot-geo.pas.si.riotgames.com", "/pas/v1/service/chat"), Triple("penalties", "pd.{shard}.a.pvp.net", "/restrictions/v3/penalties"),
-        )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + if (name == "settings") "; with more permissions: ${riot.probe(server, path, "link ban lol_region lol summoner offline_access")}" else "" }
+            Triple("chat", "riot-geo.pas.si.riotgames.com", "/pas/v1/service/chat"), Triple("penalties", "pd.{shard}.a.pvp.net", Penalties.PATH),
+        )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + if (name == "settings") "; with more permissions: ${riot.probe(server, path, MORE)}" else "" }
+        d.check("Valorant reach: ban") { if (!signedIn) throw Skip("not signed in"); riot.banned(MORE) }
         d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }
     }
 
@@ -627,6 +649,11 @@ class ValorantEngine internal constructor(
         const val VP = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"
         const val RP = "e59aa87c-4cbf-517a-5983-6e81511be9b7"
         const val KC = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"
+        private const val MORE = "link ban lol_region lol summoner offline_access"
+        private val DAY_AND_HOUR = java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
+
+        /** `QUEUE_DODGE` or `QueueDodge` → "Queue dodge". */
+        internal fun readable(name: String) = name.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ").replace('_', ' ').trim().lowercase().replaceFirstChar(Char::uppercase)
         private const val MINUTE = 60_000L
         private const val HOUR = 60 * MINUTE
 

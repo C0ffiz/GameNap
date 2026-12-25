@@ -110,6 +110,7 @@ h2 { font-size: 17px; line-height: 1.25; font-weight: 650; }
 .rounds { display: flex; gap: 3px; } .rounds i { flex: 1; height: 8px; border-radius: 3px; background: var(--bad); } .rounds i.on { background: var(--good); }
 .score { display: grid; grid-template-columns: 30px 1fr 34px 62px 36px; gap: 8px; align-items: center; font-size: 13px; } .score img { width: 28px; height: 28px; border-radius: 8px; } .score .me { color: var(--gold); font-weight: 700; } .score .r { text-align: right; min-width: 34px; }
 .skin .charm { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; object-fit: contain; background: none; }
+.alarm { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--surface)); } .alarm .i { color: var(--bad); }
 .wheel { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; } .wheel button { aspect-ratio: 1; padding: 8px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); min-width: 0; } .wheel img { width: 100%; height: 100%; object-fit: contain; background: none; }
 .frame .fit { object-fit: contain; background: none; padding: 4px; }
 .minis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .minis.names { grid-template-columns: 1fr 1fr; }

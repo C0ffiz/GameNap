@@ -18,8 +18,10 @@
     <string name="claim_not_free">A loja está cobrando por este pedido, então o GameNap parou.</string>
     <string name="sign_in_problem">A loja não concluiu o login: %s</string>
     <string name="valorant_shop">VALORANT: loja de hoje</string>
-    <string name="valorant_wish">VALORANT: uma skin desejada está na sua loja</string>
+    <string name="valorant_wish">VALORANT: um item desejado está na sua loja</string>
     <string name="valorant_night">VALORANT: o Mercado Noturno abriu</string>
+    <string name="valorant_penalty">VALORANT: a conta recebeu uma punição</string>
+    <string name="valorant_penalty_over">VALORANT: a punição acabou</string>
     <string name="valorant_signed_out">Entre de novo no VALORANT</string>
     <string name="riot_stay_signed_in">Marque “Manter login” para o app checar a sua loja sozinho.</string>
     <string name="same_account">Esta conta já está no app.</string>

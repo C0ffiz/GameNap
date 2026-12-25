@@ -60,6 +60,8 @@ private class FakeRiot : Dispatcher() {
         "ActiveExpressions" to listOf(obj("TypeID" to Arsenal.SPRAY, "AssetID" to "spr-1"), obj("TypeID" to Arsenal.SPRAY, "AssetID" to "spr-1")),
         "Identity" to obj("PlayerCardID" to "card-1", "PlayerTitleID" to "title-0", "AccountLevel" to 0, "HideAccountLevel" to true), "Incognito" to true, "AgentStuff" to obj("new" to 1),
     )
+    @Volatile var penalties: List<JsonObject> = emptyList()
+    fun penalty(id: String, effect: String, hours: Int?, games: Int = 0) = obj("ID" to id, "Expiry" to (hours?.let(::at) ?: "0001-01-01T00:00:00Z"), "GamesRemaining" to games, "InfractionID" to "why-$id", "WarningEffect" to null, effect to obj("Reason" to "secret"))
     val worn = CopyOnWriteArrayList<JsonObject>()
     /** What Riot does with a new loadout: ok, ignored (200, but nothing changes), refused. */
     @Volatile var wearing = "ok"
@@ -107,6 +109,7 @@ private class FakeRiot : Dispatcher() {
                 MockResponse.Builder().code(303).addHeader("Location", "https://playvalorant.com/opt_in#access_token=token-$tokens&id_token=id&expires_in=3600").addHeader("Set-Cookie", "$cookies; Path=/; Secure").build()
             }
             path == "/api/token/v1" -> MockResponse(body = """{"entitlements_token":"ent"}""")
+            path == "/userinfo" && authorization == "Bearer wide" -> MockResponse(body = """{"sub":"$ME","ban":{"restrictions":[{"type":"TIME_BAN","reason":"secret"}]}}""")
             path == "/userinfo" -> MockResponse(body = """{"sub":"$ME","acct":{"game_name":"Coelho","tag_line":"BR1"}}""")
             path == "/geo/pas/v1/product/valorant" -> MockResponse(body = """{"affinities":{"live":"br","pbe":"pbe"}}""")
             path == "/catalog/version" -> MockResponse(body = """{"data":{"riotClientVersion":"release-13.11"}}""")
@@ -138,6 +141,7 @@ private class FakeRiot : Dispatcher() {
                 "FeaturedBundle" to obj("Bundles" to listOf(obj("DataAssetID" to "bun", "DurationRemainingInSeconds" to 5000, "TotalBaseCost" to obj(ValorantEngine.VP to 9000), "TotalDiscountedCost" to obj(ValorantEngine.VP to 7100), "Items" to listOf(obj("Item" to obj("ItemID" to "k-l1"), "BasePrice" to 4950, "DiscountedPrice" to 3300, "CurrencyID" to ValorantEngine.VP))))),
                 "BonusStore" to if (night) obj("BonusStoreRemainingDurationInSeconds" to 600000, "BonusStoreOffers" to listOf(obj("BonusOfferID" to "night-k", "Offer" to offer("k-l1", 4950), "DiscountPercent" to 30, "DiscountCosts" to obj(ValorantEngine.VP to 3465)))) else null,
             ).toString())
+            path == "/na/restrictions/v3/penalties" -> MockResponse(body = obj("Subject" to ME, "Penalties" to penalties, "Infractions" to penalties.map { obj("ID" to it.str("InfractionID"), "Name" to "QUEUE_DODGE") }, "Version" to 1).toString())
             path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
             path == "/na/store/v1/order/" -> order(request.body!!.utf8())
             path == "/na/store/v1/order/bad" -> MockResponse(body = """{"OrderID":"bad","Status":"FAILED"}""")
@@ -267,10 +271,37 @@ class ValorantTest {
         assertEquals("the last day still has a pace", 0, ValorantEngine.pace(pass, PassState("p", 6, 0, emptyList()), now + 30 * day).int("left"))
     }
 
+    @Test fun `tells about a penalty, how long it lasts and when it is over`() {
+        signIn()
+        assertEquals(0, v.arr("penalties").size)
+        val before = platform.events.size
+        riot.penalties = listOf(riot.penalty("w", "WarningEffect", null), riot.penalty("q", "QueueRestrictionEffect", 30))
+        app.valorant.refresh(force = true)
+        waitFor("penalties") { v.arr("penalties").size == 2 && platform.events.size == before + 2 }
+        assertEquals("what stops the account comes first", listOf("queue" to true, "warning" to false), v.arr("penalties").map { it.str("kind") to it.bool("blocks") })
+        assertEquals("Queue dodge", v.arr("penalties").first().str("why"))
+        assertEquals((now + 30 * 3_600_000L) / 1000, v.arr("penalties").first().long("ends")!! / 1000)
+        assertTrue("next look right after the end", browser.wake!! <= now + 30 * 3_600_000L + 61_000)
+        assertTrue("only the names of the fields go to the log", app.log.snapshot().any { "QueueRestrictionEffect(Reason)" in it.text } && app.log.snapshot().none { "secret" in it.text })
+        app.valorant.refresh(force = true)
+        waitFor("read again") { v.arr("busy").isEmpty() }
+        assertEquals("told once", before + 2, platform.events.size)
+        riot.penalties = emptyList()
+        app.valorant.refresh(force = true)
+        waitFor("over") { platform.events.any { it.kind == "penalty_over" } }
+        assertEquals("a warning that expires is not news", 1, platform.events.count { it.kind == "penalty_over" })
+        assertEquals(setOf("q", "w"), v.arr("served").map { it.str("id") }.toSet())
+        riot.penalties = listOf(riot.penalty("b", "GameBanEffect", 24 * 365 * 100))
+        app.valorant.refresh(force = true)
+        waitFor("banned") { v.arr("penalties").singleOrNull()?.bool("permanent") == true }
+        assertTrue("still there, not a sign-in problem", v.bool("loggedIn")!! && v.str("problem") == null)
+    }
+
     @Test fun `the self-test tells what the sign-in may do, without what it says`() {
         signIn()
         val lines = (runBlocking { app.call("diagnose", obj()) }).str("report")!!.lines().filter { "Valorant reach" in it }
-        assertEquals(5, lines.size)
+        assertEquals(6, lines.size)
+        assertTrue(lines.last(), lines.last().endsWith("Valorant reach: ban: 1 restrictions [TIME_BAN]"))
         assertTrue(lines.first(), lines.first().endsWith("Valorant reach: settings: HTTP 403, 6 characters; with more permissions: HTTP 200, 20 characters"))
         assertFalse(lines.any { "secret" in it })
     }

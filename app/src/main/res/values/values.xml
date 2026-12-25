@@ -19,8 +19,10 @@
     <string name="claim_not_free">The store is charging for this order, so GameNap stopped.</string>
     <string name="sign_in_problem">The store did not finish the sign-in: %s</string>
     <string name="valorant_shop">VALORANT: today\'s shop</string>
-    <string name="valorant_wish">VALORANT: a wished skin is in your shop</string>
+    <string name="valorant_wish">VALORANT: a wished item is in your shop</string>
     <string name="valorant_night">VALORANT: the Night Market is open</string>
+    <string name="valorant_penalty">VALORANT: this account got a penalty</string>
+    <string name="valorant_penalty_over">VALORANT: the penalty is over</string>
     <string name="valorant_signed_out">Sign in to VALORANT again</string>
     <string name="riot_stay_signed_in">Tick “Stay signed in” so the app can check your shop by itself.</string>
     <string name="same_account">This account is already in the app.</string>
