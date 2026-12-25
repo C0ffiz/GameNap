@@ -80,6 +80,9 @@ data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = t
 data class StoreSettings(val autoClaim: Boolean = true)
 
 @Serializable
+data class Crosshair(val name: String, val code: String)
+
+@Serializable
 data class Settings(
     /** en | pt-BR */
     val language: String = "en",
@@ -95,6 +98,8 @@ data class Settings(
     val stores: Map<String, StoreSettings> = emptyMap(),
     /** Accounts beyond the first of each service (whose own settings are in their folder), and nicknames. */
     val accounts: List<AccountRef> = emptyList(),
+    /** Crosshairs made in the app, as the codes the game imports. */
+    val crosshairs: List<Crosshair> = emptyList(),
     /** What the user left open or closed on the screens. */
     val open: Map<String, Boolean> = emptyMap(),
 )
