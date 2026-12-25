@@ -2,7 +2,7 @@
 
 Formerly TwitchDropsMiner-Android (package `io.github.c0ffiz.twitchdropsminer` up to 1.x; now `io.github.c0ffiz.gamenap`).
 
-Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts and claims the free games of Epic and GOG on a phone.
+Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts, claims the free games of Epic and GOG and reads VALORANT accounts (shop, rank, matches, pass, skins) on a phone.
 Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
 a computer and on the phone, so almost everything can be tested here without a device.
 
@@ -27,11 +27,13 @@ Send APKs with SendUserFile.
   - `steam/LinkKeeper.kt` decides when to connect, wait, linger or close; nothing else may. `steam/SteamEngine.kt` login, farming (`Plan.choose` is the pure decision), achievements;
     `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
   - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
+  - `valorant/` `RiotSession` (one-hour tokens, renewed with the WebView's cookies), `ValorantCatalog` (names and pictures from
+    valorant-api.com, one JSON per game version and language), `ValorantEngine` (what the screens show; visits once a day, after the shop changes).
   - `stores/` shops that give games away. `StoresEngine` visits every signed-in `Shop` (6 h, or when the next offer
     starts), `Claimer` drives one claim on a `Page`, `EpicShop`/`GogShop` are the shops, `Session` their OAuth tokens;
     `resources/*-claim.js` run in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp`, in
     `SHOPS` (ui/app.js) and `LOGOS` (ui/lib.js), plus a `shop_what_X` text.
-    **New game** (like DST) = its own package + a page in `GAMES` (ui/app.js).
+    **New game** (like DST, VALORANT) = its own package + an entry in `GAMES`, `gamesPage` and `gameBadge` (ui/app.js): one drop-down per game.
   - `Updates.kt` looks for a newer GitHub release while on screen, downloads and verifies its APK; `AppUpdate.kt` (app/)
     hands it to Android's installer. The window's text is the release's, which CI takes from `CHANGELOG.md`.
 - `ui/` — no framework, no build step. `lib.js` (`html` escapes every value, `patch` updates the DOM in place,
@@ -62,6 +64,8 @@ A test that fails only on GitHub: repeat it here with little CPU (`taskset -c 0`
   (Cloudflare refuses the sandbox; don't work around it): ask for the self-test report, which says what the page showed.
 - GOG: front page, sign-in page, signed-out answers and `gog-claim.js` work from here; Google's own page doesn't.
 - `api.github.com` refuses the repository's new name from cloud sessions: use the old one to look at releases.
+- VALORANT: catalogue and signed-out answers work from here (`curl -X POST localhost:8787/api/valorant.skins` on the dev server);
+  shop, rank and matches need the user's sign-in on the phone.
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
 ## Pitfalls
@@ -113,6 +117,15 @@ Stores
 - GOG claims with one GET (`/giveaway/claim`, `{}` = done) from a signed-in gog.com page; the API's tokens can't do it.
   An invalid API session gets a 302 to the sign-in page (HTML, status 200 after redirects), not a 401.
 - The reference projects are GPL/AGPL: learn facts from them, don't copy code.
+
+Valorant
+- Read only, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
+  matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
+- Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.
+- Renewal needs "Stay signed in" ticked, and the `Set-Cookie` of every renewal written back, or the next one fails.
+- A stale token is 400 `BAD_CLAIMS`, not 401. Several requests may see it at once: only the first drops the token.
+- br/latam accounts live on shard `na`. The shop changes at 00:00 UTC; the visit waits 2–12 minutes more.
+- Prices outside the shop are estimates by tier (`≈`). Ranks before Ascendant (June 2022) are 3 tiers higher today.
 
 Android / build
 - Language: English by default, chosen in the app (`Settings.language`), not the phone's. Notifications use `localized`.

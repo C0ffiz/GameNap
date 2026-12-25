@@ -625,3 +625,13 @@ each game, and a small window that announces a new version, downloads it and ope
 GOG's "sign in with Google" was a blank page on the phone (2.1.1 test): its script opens a second window and waits for a
 message from it. `StoreActivity` now really opens it. The extra "My account uses Google" button is gone: it came from the
 wrong assumption that Google refuses in-app sign-ins, which Epic's page disproved.
+
+### 2026-12-25 — 2.3.0: VALORANT, one drop-down per game
+
+Asked: VALORANT in the Games tab with "all the options" of Statics (closed source; only its Discord changelog was read), and
+each game in a drop-down with icon, name and an arrow (up = closed, down = open: the user's choice, not a mistake).
+- First version = everything that only reads. Left out for good: instalock, dodging, faked rank/level, hidden names. Statics itself
+  turned instalock off after Riot started banning. Candidates for later: loadout editor, live match and party, friends, lineups,
+  widgets, more than one account.
+- Session by the website's implicit grant and cookies, not the game client's password endpoint (captcha since 2023).
+- Test builds go to the user's PC through the temporary branch `claude/test-apk` (APK only) and a helper session with adb.

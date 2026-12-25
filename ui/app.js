@@ -14,7 +14,7 @@ const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "acc
 const color = page => COLORS[page] ? raw(`style="--c:var(--${COLORS[page]})"`) : "";
 /** A service's icon in its square: the drawing in its colour, or a store's logo on grey. */
 const storeBadge = id => html`<span class="shop">${logo(id)}</span>`;
-const gameBadge = id => id === "dst" ? html`<span class="shop"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/322330/a80aa6cff8eebc1cbc18c367d9ab063e1553b0ee.jpg" alt=""></span>` : html`<span class="shop" ${color(id)}><span style="color:var(--c);display:grid">${logo(id)}</span></span>`;
+const gameBadge = id => id === "dst" ? html`<span class="shop"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/322330/5176d189ff929acc8d29a2e5f0466e18798db436.ico" alt=""></span>` : html`<span class="shop" ${color(id)}><span style="color:var(--c);display:grid">${logo(id)}</span></span>`;
 const badge = id => GAMES[id] && id !== "dst" ? gameBadge(id) : SHOPS[id] ? storeBadge(id) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
 
 // ---------------------------------------------------------------- pieces
@@ -346,7 +346,7 @@ function valorantPage() {
     ${v.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${view()}`;
 }
-const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="muted small num">${icon("clock", "sm")} ${until(ends)}</span></div>`;
+const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
 function valShop() {
   const v = S.valorant, shop = v.shop, s = S.settings.valorant;
   if (!shop) return empty("bag", t(v.busy.includes("shop") ? "loading" : "shop_error"));

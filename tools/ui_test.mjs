@@ -170,6 +170,7 @@ const jobs = [
     check(closed.includes("M6 15l6-6 6 6"), "a closed game shows an arrow up"); check(await page.locator(".game .inside").count() === 0, "games start closed");
     await open1().click(); check((await arrow()).includes("M6 9l6 6 6-6"), "an open game shows an arrow down");
     await called(m => m === "valorant.refresh", "opening the game reads what is old"); await shot(page, "valorant-shop");
+    await page.evaluate(() => { document.getElementById("page").scrollTop = 430; }); await shot(page, "valorant-scrolled"); await page.evaluate(() => { document.getElementById("page").scrollTop = 0; });
     await page.locator("[data-act=wish]").nth(1).click(); await called((m, a) => m === "valorant.wish" && a.id === "s5" && a.on, "the heart wishes a skin");
     await page.locator("[data-act=skin]").first().click(); await page.waitForSelector("#sheet .looks"); await shot(page, "valorant-skin"); await page.click("#sheet [data-act=sheet]");
     await page.click("[data-act=bundle]"); check(await page.locator(".skin").count() === 10, "a bundle shows its items");

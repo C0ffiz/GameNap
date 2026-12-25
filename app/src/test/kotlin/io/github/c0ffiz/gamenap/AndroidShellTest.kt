@@ -7,6 +7,7 @@ import io.github.c0ffiz.gamenap.core.Event
 import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
 import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
+import io.github.c0ffiz.gamenap.core.valorant.RiotEndpoints
 import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Before
@@ -22,6 +23,7 @@ import java.io.File
 /** Twitch and Epic are a closed local port: the engine keeps retrying, which counts as running. */
 class OfflineApplication : MinerApplication() {
     override val gogEndpoints = "http://127.0.0.1:9".let { GogEndpoints(it, it, it) }
+    override val riotEndpoints = "http://127.0.0.1:9".let { RiotEndpoints(it, it, it, it) { _ -> it } }
     override val updatesUrl = "http://127.0.0.1:9"
     override val epicEndpoints = "http://127.0.0.1:9".let { EpicEndpoints(it, it, it, it) }
     override val twitchEndpoints = "http://127.0.0.1:9".let { TwitchEndpoints(it, it, it, it, it) }
@@ -128,6 +130,20 @@ class AndroidShellTest {
         open(); controller.get().onBackPressed()
         assertEquals("back closes the window, not the sign-in", 1, pages.childCount)
         assertFalse(controller.get().isFinishing)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun `Riot's answer is caught while the page passes through it`() {
+        val controller = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "valorant")).setup()
+        val root = controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
+        val web = (root.getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        val hint = root.getChildAt(1) as android.widget.TextView
+        waitFor("page") { shadowOf(web).lastLoadedUrl.orEmpty().startsWith("http://127.0.0.1:9/authorize?redirect_uri=https%3A%2F%2Fplayvalorant.com%2Fopt_in&client_id=play-valorant-web-prod") }
+        assertTrue("asks to stay signed in", hint.text.contains("Stay signed in"))
+        val client = shadowOf(web).webViewClient
+        client.onPageStarted(web, "https://playvalorant.com/opt_in#access_token=a&id_token=b&expires_in=3600", null)
+        client.onPageStarted(web, "https://playvalorant.com/en-us/", null) // the site goes on at once
+        waitFor("the answer was used") { app.miner.log.snapshot().any { it.tag == "valorant" && "sign-in" in it.text } } // it goes to Riot, which is a closed port here
         controller.pause().stop().destroy()
     }
 

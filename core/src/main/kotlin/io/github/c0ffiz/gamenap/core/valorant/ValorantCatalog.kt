@@ -74,7 +74,7 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
             data = (saved ?: data).takeIf { it.skins.isNotEmpty() } ?: throw e
             return@withLock data
         }
-        io { file.writeText(json.encodeToString(CatalogData.serializer(), fresh)) }
+        io { dataDir.mkdirs(); file.writeText(json.encodeToString(CatalogData.serializer(), fresh)) }
         host.log.info("valorant", "catalogue: ${fresh.skins.size} skins, version ${fresh.version}")
         data = fresh
         fresh
