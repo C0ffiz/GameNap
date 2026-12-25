@@ -6,6 +6,8 @@ Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DS
 Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
 a computer and on the phone, so almost everything can be tested here without a device.
 
+What comes next, in order, with the facts already collected: `docs/PLAN.md` (keep its boxes up to date).
+
 ## Fast loop
 
 ```bash
