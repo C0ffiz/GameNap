@@ -1,0 +1,132 @@
+package io.github.c0ffiz.gamenap.core.valorant
+
+import io.github.c0ffiz.gamenap.core.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import java.io.File
+import java.io.IOException
+import java.time.Instant
+
+@Serializable data class Tier(val name: String, val color: String, val icon: String, val rank: Int)
+@Serializable data class Look(val id: String, val name: String, val image: String, val video: String = "", val swatch: String = "", val kind: String = "")
+@Serializable data class Skin(val id: String, val name: String, val image: String, val weapon: String, val melee: Boolean, val tier: String, val levels: List<Look>, val chromas: List<Look>)
+
+/** Anything else an account can own: buddy, spray, card, title, flex, currency. */
+@Serializable data class Thing(val name: String, val image: String, val kind: String, val wide: String = "")
+@Serializable data class Rank(val name: String, val icon: String, val color: String)
+@Serializable data class Place(val name: String, val image: String)
+@Serializable data class PassLevel(val xp: Int, val type: String, val item: String)
+@Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>)
+@Serializable data class Mission(val title: String, val goal: Int, val xp: Int, val weekly: Boolean)
+@Serializable data class Season(val name: String, val start: Long, val end: Long)
+
+/** Names, pictures and prices from valorant-api.com, cut down to what is shown (5 MB of answers become about one). */
+@Serializable
+data class CatalogData(
+    val version: String = "", val language: String = "",
+    val tiers: Map<String, Tier> = emptyMap(), val skins: Map<String, Skin> = emptyMap(),
+    /** Skin by each of its levels: shops and inventories name the level. */
+    val levels: Map<String, String> = emptyMap(),
+    val things: Map<String, Thing> = emptyMap(), val bundles: Map<String, Place> = emptyMap(), val maps: Map<String, Place> = emptyMap(),
+    val agents: Map<String, Place> = emptyMap(), val ranks: Map<Int, Rank> = emptyMap(), val passes: List<Pass> = emptyList(),
+    val missions: Map<String, Mission> = emptyMap(), val seasons: Map<String, Season> = emptyMap(),
+) {
+    fun skin(id: String?) = skins[id] ?: skins[levels[id]]
+}
+
+internal class ValorantCatalog(private val host: Host, private val dataDir: File, private val url: String) {
+    private val turn = Mutex()
+    var data = CatalogData(); private set
+    private var version = ""
+    private var versionAt = 0L
+
+    private val language get() = if (host.settings.language.startsWith("pt")) "pt-BR" else "en-US"
+
+    private suspend fun fetch(path: String): JsonElement {
+        val answer = host.http.request("GET", "$url/$path", maxTries = 4)
+        if (!answer.ok) throw IOException("valorant-api.com: HTTP ${answer.status}")
+        return io { json.parseToJsonElement(answer.body) }
+    }
+
+    /** The game's current version, which Riot wants to hear. */
+    suspend fun clientVersion(): String {
+        if (version.isEmpty() || System.currentTimeMillis() - versionAt > 6 * 3_600_000L) {
+            version = fetch("version").obj("data").str("riotClientVersion") ?: throw IOException("no game version")
+            versionAt = System.currentTimeMillis()
+        }
+        return version
+    }
+
+    /** Read from the disk, or again from the site after a game update or a change of language. */
+    suspend fun ready(): CatalogData = turn.withLock {
+        val file = File(dataDir, "valorant-$language.json")
+        val current = runCatching { clientVersion() }.getOrDefault(data.version)
+        fun fits(c: CatalogData) = c.language == language && c.skins.isNotEmpty() && (c.version == current || current.isEmpty())
+        if (fits(data)) return@withLock data
+        val saved = io { runCatching { json.decodeFromString(CatalogData.serializer(), file.readText()) }.getOrNull() }
+        if (saved != null && fits(saved)) { data = saved; return@withLock saved }
+        val fresh = try {
+            read(current)
+        } catch (e: IOException) {
+            // an old catalogue only lacks the newest items
+            data = (saved ?: data).takeIf { it.skins.isNotEmpty() } ?: throw e
+            return@withLock data
+        }
+        io { file.writeText(json.encodeToString(CatalogData.serializer(), fresh)) }
+        host.log.info("valorant", "catalogue: ${fresh.skins.size} skins, version ${fresh.version}")
+        data = fresh
+        fresh
+    }
+
+    private suspend fun read(version: String): CatalogData {
+        val l = language
+        // one at a time: the weapons alone are 4 MB of text
+        suspend fun list(path: String) = fetch("$path${if ('?' in path) "&" else "?"}language=$l").arr("data")
+        val tiers = list("contenttiers").associate { t ->
+            t.str("uuid")!! to Tier(t.str("devName").orEmpty(), "#" + t.str("highlightColor").orEmpty().take(6), t.str("displayIcon").orEmpty(), t.int("rank") ?: 0)
+        }
+        val skins = LinkedHashMap<String, Skin>()
+        val levels = HashMap<String, String>()
+        for (w in list("weapons")) for (s in w.arr("skins")) {
+            val id = s.str("uuid")!!
+            for (level in s.arr("levels")) levels[level.str("uuid")!!] = id
+            // the standard look and "random favorite" are not things to want
+            if (id == w.str("defaultSkinUuid") || "RandomFavorite" in s.str("assetPath").orEmpty() || s.str("contentTierUuid") == null && "Standard" in s.str("assetPath").orEmpty()) continue
+            val chromas = s.arr("chromas").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), it.str("fullRender") ?: it.str("displayIcon").orEmpty(), it.str("streamedVideo").orEmpty(), it.str("swatch").orEmpty()) }
+            skins[id] = Skin(
+                id, s.str("displayName").orEmpty(), chromas.firstOrNull()?.image?.ifEmpty { null } ?: s.str("displayIcon") ?: s.arr("levels").firstOrNull().str("displayIcon").orEmpty(),
+                w.str("displayName").orEmpty(), w.str("category").orEmpty().endsWith("Melee"), s.str("contentTierUuid").orEmpty(),
+                s.arr("levels").map { Look(it.str("uuid")!!, it.str("displayName").orEmpty(), "", it.str("streamedVideo").orEmpty(), kind = it.str("levelItem").orEmpty().substringAfterLast(':')) }, chromas,
+            )
+        }
+        val things = HashMap<String, Thing>()
+        for (b in list("buddies")) for (x in b.arr("levels")) things[x.str("uuid")!!] = Thing(b.str("displayName").orEmpty(), x.str("displayIcon") ?: b.str("displayIcon").orEmpty(), "buddy")
+        for (x in list("sprays")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("fullTransparentIcon") ?: x.str("displayIcon").orEmpty(), "spray")
+        for (x in list("playercards")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("smallArt") ?: x.str("displayIcon").orEmpty(), "card", x.str("wideArt").orEmpty())
+        for (x in list("playertitles")) things[x.str("uuid")!!] = Thing(x.str("titleText") ?: x.str("displayName").orEmpty(), "", "title")
+        for (x in list("flex")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("displayIcon").orEmpty(), "flex")
+        for (x in list("currencies")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("displayIcon").orEmpty(), "currency")
+        val seasons = list("seasons").associate { s ->
+            s.str("uuid")!! to Season(s.str("title") ?: s.str("displayName").orEmpty(), time(s.str("startTime")), time(s.str("endTime")))
+        }
+        return CatalogData(
+            version, l, tiers, skins, levels, things,
+            bundles = list("bundles").associate { it.str("uuid")!! to Place(it.str("displayName").orEmpty(), it.str("displayIcon") ?: it.str("displayIcon2").orEmpty()) },
+            maps = list("maps").associate { it.str("mapUrl")!! to Place(it.str("displayName").orEmpty(), it.str("listViewIcon") ?: it.str("splash").orEmpty()) },
+            agents = list("agents?isPlayableCharacter=true").associate { it.str("uuid")!!.lowercase() to Place(it.str("displayName").orEmpty(), it.str("displayIcon").orEmpty()) },
+            ranks = list("competitivetiers").lastOrNull().arr("tiers").associate { (it.int("tier") ?: 0) to Rank(it.str("tierName").orEmpty(), it.str("largeIcon") ?: it.str("smallIcon").orEmpty(), "#" + it.str("color").orEmpty().take(6)) },
+            passes = list("contracts").filter { it.obj("content").str("relationType") == "Season" }.mapNotNull { c ->
+                val season = seasons[c.obj("content").str("relationUuid")] ?: return@mapNotNull null
+                Pass(c.str("uuid")!!, c.str("displayName").orEmpty(), season.start, season.end, c.obj("content").arr("chapters").flatMap { it.arr("levels") }.map { x ->
+                    PassLevel(x.int("xp") ?: 0, x.obj("reward").str("type").orEmpty(), x.obj("reward").str("uuid").orEmpty())
+                })
+            },
+            missions = list("missions").associate { it.str("uuid")!! to Mission(it.str("title").orEmpty(), it.int("progressToComplete") ?: 1, it.int("xpGrant") ?: 0, it.str("type").orEmpty().endsWith("Weekly")) },
+            seasons = seasons,
+        )
+    }
+
+    private fun time(iso: String?) = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
+}

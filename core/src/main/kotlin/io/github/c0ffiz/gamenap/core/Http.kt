@@ -32,7 +32,7 @@ class Backoff(private val maxSeconds: Double = 180.0) {
     fun reset() { steps = 0 }
 }
 
-class HttpResponse(val status: Int, val body: String, val url: String, val setCookies: List<String> = emptyList()) {
+class HttpResponse(val status: Int, val body: String, val url: String, val setCookies: List<String> = emptyList(), val location: String? = null) {
     val ok get() = status in 200..299
 }
 
@@ -50,8 +50,13 @@ class Http(val client: OkHttpClient, private val log: Log) {
         contentType: String = "application/json",
         maxTries: Int = Int.MAX_VALUE,
         okhttp: OkHttpClient = client,
+        /** False: the answer is the redirect itself ([HttpResponse.location]). */
+        followRedirects: Boolean = true,
+        /** Put before [url]. */
+        base: String = "",
     ): HttpResponse {
-        val request = Request.Builder().url(url).apply {
+        val caller = if (followRedirects) okhttp else okhttp.newBuilder().followRedirects(false).build()
+        val request = Request.Builder().url(base + url).apply {
             headers.forEach { (k, v) -> header(k, v) }
             method(method, body?.toByteArray()?.toRequestBody(contentType.toMediaType()))
         }.build()
@@ -59,7 +64,7 @@ class Http(val client: OkHttpClient, private val log: Log) {
         val backoff = Backoff()
         while (true) {
             val problem = try {
-                val answer = okhttp.newCall(request).await()
+                val answer = caller.newCall(request).await()
                 if (answer.status < 500 || backoff.steps + 1 >= maxTries) return answer
                 "HTTP ${answer.status}"
             } catch (e: IOException) {
@@ -84,7 +89,7 @@ private suspend fun Call.await(): HttpResponse = suspendCancellableCoroutine { c
         }
 
         override fun onResponse(call: Call, response: Response) {
-            val result = runCatching { response.use { HttpResponse(it.code, it.body.string(), it.request.url.toString(), it.headers("Set-Cookie")) } }
+            val result = runCatching { response.use { HttpResponse(it.code, it.body.string(), it.request.url.toString(), it.headers("Set-Cookie"), it.header("Location")) } }
             result.fold(
                 { cont.resume(it) },
                 { cont.resumeWithException(it as? IOException ?: IOException(it)) },

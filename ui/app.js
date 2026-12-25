@@ -2,19 +2,20 @@
 // Screens. `S` holds the latest engine snapshots, `ui` what only the screen knows.
 // Every change ends in render(), which patches the page in place.
 
-const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], update: {}, history: null, log: [] };
-const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", library: "" };
+const S = window.S = { app: {}, settings: null, twitch: null, campaigns: [], channels: [], steam: null, library: [], dst: null, stores: null, storeLibrary: [], valorant: null, update: {}, history: null, log: [] };
+const ui = { page: "home", twitch: "now", steam: "cards", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), sheet: null, sheetQuery: "", account: "", stores: "free", library: "", open: { }, val: "shop", valWeapon: "", valOnly: "", match: null };
 
 const PAGES = { home: "home", twitch: "twitch", steam: "steam", stores: "stores", games: "games", settings: "gear" };
 const TITLES = { twitch: "Twitch", steam: "Steam" }; // the rest is translated
 // Shops that give games away (core: stores/Shop.kt) and games with a page of their own: a new one goes here.
 const SHOPS = { epic: "Epic Games", gog: "GOG" };
-const GAMES = { dst: "Don't Starve Together" };
-const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "dst", dst: "dst", ...Object.fromEntries(Object.keys(SHOPS).map(id => [id, "stores"])) };
+const GAMES = { valorant: "VALORANT", dst: "Don't Starve Together" };
+const COLORS = { twitch: "twitch", steam: "steam", stores: "stores", games: "accent", dst: "dst", valorant: "valorant", ...Object.fromEntries(Object.keys(SHOPS).map(id => [id, "stores"])) };
 const color = page => COLORS[page] ? raw(`style="--c:var(--${COLORS[page]})"`) : "";
 /** A service's icon in its square: the drawing in its colour, or a store's logo on grey. */
 const storeBadge = id => html`<span class="shop">${logo(id)}</span>`;
-const badge = id => SHOPS[id] ? storeBadge(id) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
+const gameBadge = id => id === "dst" ? html`<span class="shop"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/322330/a80aa6cff8eebc1cbc18c367d9ab063e1553b0ee.jpg" alt=""></span>` : html`<span class="shop" ${color(id)}><span style="color:var(--c);display:grid">${logo(id)}</span></span>`;
+const badge = id => GAMES[id] && id !== "dst" ? gameBadge(id) : SHOPS[id] ? storeBadge(id) : html`<span class="svc" ${color(id)}>${icon(id)}</span>`;
 
 // ---------------------------------------------------------------- pieces
 
@@ -50,7 +51,8 @@ function homePage() {
     steam.loggedIn ? toggle(s.steam.cards || s.steam.hours, "steamOn", "Steam") : html`<button class="btn slim" data-act="go" data-arg="steam">${t("sign_in")}</button>`,
     p.kind !== "none" && html`<div class="row">${app && img(app.image, "cover")}<div class="grow"><b class="clip">${app ? app.name : p.custom}</b><div class="muted small clip num">${p.kind === "cards" ? t("cards_left", steam.cards.total) : t("games_running", p.apps.length + (p.custom ? 1 : 0))}</div></div></div>`)}
       ${serviceCard("dst", "Don't Starve Together", dst.running ? status("d_", dst.status) : t("d_stopped"), toggle(s.dst.enabled, "dstOn", "Don't Starve Together"),
-    dst.running && html`${bar(dst.timed / dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${dst.timed}/${dst.limit}</span><span>${t("resets")} ${until(dst.resetAt)}</span></div>`, "games")}
+    dst.running && html`${bar(dst.timed / dst.limit)}<div class="row small muted num"><span class="grow">${t("week")}: ${dst.timed}/${dst.limit}</span><span>${t("resets")} ${until(dst.resetAt)}</span></div>`, "dst")}
+      ${S.valorant.loggedIn && serviceCard("valorant", "VALORANT", valorantLine(), "", valorantHome(), "valorant")}
       ${S.stores.shops.some(s => s.loggedIn) ? S.stores.shops.filter(s => s.loggedIn).map(shopCard)
     : serviceCard("stores", t("free_games_title"), t("shop_pitch"), html`<button class="btn slim" data-act="go" data-arg="stores">${t("sign_in")}</button>`)}
     </div>
@@ -60,6 +62,10 @@ function homePage() {
     <section class="stack"><h2>${t("activity")}</h2>
       ${h.events.length ? html`<div class="card flush list">${h.events.slice(0, 15).map(e => html`<div class="row">${e.image ? img(e.image, "thumb") : badge(e.service)}<div class="grow"><b class="clip2">${e.title}</b><div class="muted small clip">${t("kind_" + e.kind)}${e.detail && ` · ${e.detail}`}</div></div><span class="muted small">${fmt.ago(e.time)}</span></div>`)}</div>`
     : empty("trophy", t("no_activity"))}</section>`;
+}
+function valorantHome() {
+  const shop = S.valorant.shop;
+  return shop && shop.daily.length > 0 && html`<div class="row" style="gap:8px">${shop.daily.map(x => html`<span class="grow" style="flex:1;min-width:0"><img src="${x.image}" alt="${x.name}" style="width:100%;height:40px;object-fit:contain;background:none">${x.wished && html`<span class="tag gold">${icon("heart", "sm")}</span>`}</span>`)}</div>`;
 }
 function shopCard(shop) {
   const waiting = shop.offers.filter(o => needsYou(o)), claiming = shop.offers.find(o => o.state === "claiming");
@@ -301,15 +307,120 @@ document.getElementById("page").addEventListener("scroll", growList, { passive: 
 
 // ---------------------------------------------------------------- games
 
-/** One page per game; the picker shows up with the second one. */
+/** One line per game; it opens to everything about it. */
 function gamesPage() {
-  const ids = Object.keys(GAMES), id = ui.game || ids[0];
-  return html`${ids.length > 1 && seg("game", id, ids.map(g => [g, GAMES[g]]))}${{ dst: dstPage }[id]()}`;
+  const line = { valorant: valorantLine, dst: () => S.dst.running ? status("d_", S.dst.status) : t("d_stopped") };
+  const body = { valorant: valorantPage, dst: dstPage };
+  return html`${pageHead(t("games"))}${networkNote()}${Object.keys(GAMES).map(id => html`<section class="game ${ui.open[id] ? "open" : ""}" ${color(id)} data-key="game-${id}">
+    <button class="row" data-act="openGame" data-arg="${id}" aria-expanded="${!!ui.open[id]}">${gameBadge(id)}<span class="grow"><h2 class="clip">${GAMES[id]}</h2><span class="muted small clip">${line[id]()}</span></span>${icon(ui.open[id] ? "down" : "up")}</button>
+    ${ui.open[id] && html`<div class="inside stack">${body[id]()}</div>`}</section>`)}`;
+}
+
+// ---------------------------------------------------------------- Valorant
+
+function valorantLine() {
+  const v = S.valorant;
+  if (!v.loggedIn) return t("s_signed_out");
+  if (v.problem) return t(v.problem === "signed_out" ? "shop_signed_out" : v.problem === "maintenance" ? "v_maintenance" : "shop_error");
+  const wished = v.shop ? [...v.shop.daily, ...v.shop.night].filter(x => x.wished) : [];
+  return wished.length ? t("v_wish_in_shop", wished[0].name) : v.rank && v.rank.now.name ? html`${v.rank.now.name} · ${v.rank.rr} RR` : v.shop ? html`${t("v_new_shop")} ${until(v.shop.dailyEnds)}` : t("loading");
+}
+const vicon = c => { const v = S.valorant, id = { "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741": "vp", "e59aa87c-4cbf-517a-5983-6e81511be9b7": "rp", "85ca954a-41f2-ce94-9b45-8ca3dd39a00d": "kc" }[c] || c; return v.icons[id] && html`<img src="${v.icons[id]}" alt="${id.toUpperCase()}">`; };
+const tierStyle = id => { const tier = S.valorant.tiers[id]; return tier && /^#[0-9a-f]{6}$/i.test(tier.color) ? raw(`style="--t:${tier.color}"`) : ""; };
+function saleCard(x) {
+  const isSkin = x.kind === "skin", wished = isSkin && S.valorant.wishlist.includes(x.id);
+  return html`<div class="skin" ${tierStyle(x.tier)} data-key="v${x.id}">${x.owned && html`<span class="own">${icon("check", "sm")}</span>`}
+    ${x.image ? html`<img src="${x.image}" alt="" loading="lazy">` : html`<span class="noimg"></span>`}
+    ${isSkin ? html`<button class="clip2 small" data-act="skin" data-arg="${x.id}"><b>${x.name}</b></button><button class="icon-btn heart ${wished ? "on" : ""}" data-act="wish" data-arg="${x.id}" aria-pressed="${wished}" aria-label="${t("v_wish")}: ${x.name}">${icon("heart", "sm")}</button>` : html`<b class="clip2 small">${x.name}</b>`}
+    <span class="vp num small muted">${vicon(x.currency || "vp")}${x.was > x.cost && html`<span class="old">${fmt.number(x.was)}</span>`}<span class="${x.was > x.cost ? "off" : ""}">${x.cost ? fmt.number(x.cost) : x.price ? `≈ ${fmt.number(x.price)}` : "–"}</span></span></div>`;
+}
+function valorantPage() {
+  const v = S.valorant;
+  if (!v.loggedIn) return html`<section class="card stack now"><div class="row">${gameBadge("valorant")}<div class="grow">${t("v_pitch")}</div></div>
+      ${v.problem === "signed_out" && html`<div class="bad small">${t("shop_signed_out")}</div>`}
+      <button class="btn primary wide" data-act="valorantLogin">${t("v_login")}</button></section><div class="note">${icon("alert", "sm")}<div>${t("v_risk")}</div></div>`;
+  const view = { shop: valShop, career: valCareer, pass: valPass, skins: valSkins }[ui.val];
+  return html`<section class="vcard">${v.card && html`<img src="${v.card}" alt="">`}<div class="stack"><div class="row"><div class="grow"><h2 class="clip">${v.name}<span class="muted">#${v.tag}</span></h2><div class="muted small clip">${[v.title, v.level ? t("v_level", v.level) : ""].filter(Boolean).join(" · ")}</div></div>
+      ${v.rank && v.rank.now.icon && html`<img class="rank" src="${v.rank.now.icon}" alt="${v.rank.now.name}">`}</div>
+      <div class="money num small"><span>${vicon("vp")}${fmt.number(v.wallet.vp)}</span><span>${vicon("rp")}${fmt.number(v.wallet.rp)}</span><span>${vicon("kc")}${fmt.number(v.wallet.kc)}</span></div></div></section>
+    ${v.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
+    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${view()}`;
+}
+const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="muted small num">${icon("clock", "sm")} ${until(ends)}</span></div>`;
+function valShop() {
+  const v = S.valorant, shop = v.shop, s = S.settings.valorant;
+  if (!shop) return empty("bag", t(v.busy.includes("shop") ? "loading" : "shop_error"));
+  return html`<section class="stack">${timed(t("v_daily"), shop.dailyEnds)}${shop.daily.length ? html`<div class="skins">${shop.daily.map(saleCard)}</div>` : empty("refresh", t("loading"))}</section>
+    ${shop.night.length > 0 && html`<section class="stack">${timed(t("v_night"), shop.nightEnds)}<div class="skins">${shop.night.map(saleCard)}</div></section>`}
+    ${shop.bundles.map(b => html`<section class="card stack" data-key="b${b.id}">${timed(b.name, b.ends)}${b.image && html`<img class="bundle" src="${b.image}" alt="" loading="lazy">`}
+      <div class="vp num">${vicon("vp")}${b.was > b.cost && html`<span class="old muted">${fmt.number(b.was)}</span>`}<b>${fmt.number(b.cost)}</b></div>
+      ${ui.bundle === b.id ? html`<div class="skins">${b.items.map(saleCard)}</div>` : html`<button class="btn slim" data-act="bundle" data-arg="${b.id}">${t("v_items", b.items.length)}</button>`}</section>`)}
+    ${shop.accessories.length > 0 && html`<section class="stack">${timed(t("v_accessories"), shop.accessoriesEnd)}<div class="skins">${shop.accessories.map(saleCard)}</div></section>`}
+    <section class="card flush list">${[["wishlist", "v_tell_wish"], ["daily", "v_tell_daily"], ["night", "v_tell_night"]].map(([k, label]) => setting(t(label), "", toggle(s[k], "set", t(label), "valorant." + k)))}</section>
+    ${v.days.length > 1 && html`<section class="stack"><h2>${t("v_history")}</h2><div class="card flush list">${v.days.slice(1, ui.valDays || 8).map(d => html`<div class="stack tight" data-key="d${d.day}"><div class="muted small">${new Date(d.day + "T12:00").toLocaleDateString(lang(), { weekday: "short", day: "2-digit", month: "short" })}</div><div class="small">${d.skins.map(x => x.name).join(" · ")}</div></div>`)}</div>
+      ${v.days.length > (ui.valDays || 8) && html`<button class="btn wide" data-act="valDays">${t("show_more", Math.min(30, v.days.length - (ui.valDays || 8)))}</button>`}</section>`}`;
+}
+const queue = q => TEXT["q_" + (q || "custom")] ? t("q_" + (q || "custom")) : q;
+function valCareer() {
+  const v = S.valorant, r = v.rank;
+  if (ui.match) return valMatch();
+  const p = r ? r.points : [], low = Math.min(...p), high = Math.max(...p), span = Math.max(20, high - low);
+  const played = v.matches.filter(m => m.teams), won = played.filter(m => m.won).length, kd = played.reduce((a, m) => a + m.kills, 0) / Math.max(1, played.reduce((a, m) => a + m.deaths, 0));
+  return html`${r ? html`<section class="card stack"><div class="row">${r.now.icon ? html`<img class="art" style="background:none;object-fit:contain" src="${r.now.icon}" alt="">` : ""}<div class="grow"><h2>${r.now.name || t("v_unranked")}</h2><div class="muted small num">${r.rr} RR${r.games > 0 && ` · ${t("v_wins", `${r.wins}/${r.games}`)}`}</div></div>
+      ${r.peak.name && html`<div style="text-align:right"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small">${r.peakSeason}</div></div>`}</div>
+      ${p.length > 1 && html`<svg class="chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="RR"><polyline points="${p.map((y, i) => `${(i * 100 / (p.length - 1)).toFixed(1)},${(38 - (y - low) * 36 / span).toFixed(1)}`).join(" ")}"/></svg><div class="muted small">${t("v_chart", p.length)}</div>`}</section>` : empty("trophy", t(v.busy.includes("career") ? "loading" : "shop_error"))}
+    ${played.length > 0 && html`<section class="card stats num">${[[Math.round(won * 100 / played.length) + "%", "v_winrate"], [kd.toFixed(2), "v_kd"], [Math.round(played.reduce((a, m) => a + m.headshots, 0) / played.length) + "%", "v_hs"]].map(([x, k]) => html`<div><b>${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>`}
+    ${v.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${v.matches.slice(0, ui.valMatches || 15).map(m => html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${fmt.ago(m.start)}</span></span>
+      <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr >= 0 ? "good" : "bad"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`)}</div>
+      ${v.matches.length > (ui.valMatches || 15) && html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, v.matches.length - (ui.valMatches || 15)))}</button>`}</section>`}`;
+}
+function valMatch() {
+  const m = ui.match, back = html`<div class="row"><button class="icon-btn" data-act="closeMatch" aria-label="${t("v_matches")}">${icon("back")}</button><h2 class="grow clip">${m.map || t("loading")}</h2></div>`;
+  if (m.error) return html`${back}${empty("alert", m.error)}`;
+  if (!m.teams) return html`${back}${empty("refresh", t("loading"))}`;
+  return html`${back}<section class="card stack"><div class="muted small">${queue(m.queue)} · ${fmt.date(m.start)} · ${fmt.minutes(m.minutes)}</div>${m.rounds.length > 0 && html`<div class="rounds">${m.rounds.map(x => html`<i class="${x ? "on" : ""}"></i>`)}</div>`}</section>
+    ${m.teams.map(team => html`<section class="card stack"><div class="row"><h2 class="grow">${t(m.teams.length === 1 ? "v_players" : team.mine ? "v_us" : "v_them")}</h2>${m.teams.length > 1 && html`<b class="num ${team.won ? "good" : "bad"}">${team.rounds}</b>`}</div>
+      <div class="score muted small"><span></span><span></span><span class="r">ACS</span><span class="r">K/D/A</span><span class="r">HS</span></div>
+      ${team.players.map(p => html`<div class="score num"><img src="${p.agentImage}" alt="${p.agent}"><span class="clip ${p.me ? "me" : ""}">${p.name || p.agent}</span><b class="r">${p.score}</b><span class="r">${p.kills}/${p.deaths}/${p.assists}</span><span class="r muted">${p.headshots}%</span></div>`)}</section>`)}
+    <div class="muted small">${t("v_hidden")}</div>`;
+}
+function valPass() {
+  const p = S.valorant.pass;
+  if (!p) return empty("star", t(S.valorant.busy.includes("pass") ? "loading" : "shop_error"));
+  return html`${p.name && html`<section class="card now stack"><div class="row"><div class="grow"><h2 class="clip">${p.name}</h2><div class="muted small">${t("ends", fmt.date(p.ends))}</div></div><b class="num" style="font-size:22px">${p.level}/${p.levels}</b></div>${bar(p.levels ? p.level / p.levels : 0)}
+      ${p.need > 0 && html`<div class="muted small num">${t("v_next_level", `${fmt.number(p.xp)}/${fmt.number(p.need)}`)}</div>`}
+      ${p.next.length > 0 && html`<div class="list">${p.next.map((x, i) => html`<div class="row">${x.image ? html`<img class="thumb" style="object-fit:contain" src="${x.image}" alt="" loading="lazy">` : html`<span class="frame thumb"></span>`}<span class="grow clip2 small">${x.name}</span><span class="muted small num">${p.level + i + 1}</span></div>`)}</div>`}</section>`}
+    ${p.missions.length > 0 ? html`<section class="stack"><h2>${t("v_missions")}</h2><div class="card flush list">${p.missions.map(m => html`<div class="stack tight"><div class="row"><span class="grow">${m.title}</span><span class="tick ${m.complete ? "on" : ""}">${icon("check", "sm")}</span></div>${bar(m.goal ? Math.min(1, m.done / m.goal) : 0, m.complete ? "done" : "")}<div class="row muted small num"><span class="grow">${fmt.number(m.done)}/${fmt.number(m.goal)}</span><span>${fmt.number(m.xp)} XP</span></div></div>`)}</div></section>` : empty("check", t("v_no_missions"))}`;
+}
+/** All skins of the game: asked once per language, they are over a thousand. */
+let allSkins = null, skinsFor = "";
+function valSkins() {
+  const v = S.valorant, key = lang() + v.owned.length;
+  if (skinsFor !== key) { skinsFor = key; engine.call("valorant.skins").then(x => { allSkins = x; render(); }).catch(e => { skinsFor = ""; toast(e.message); }); }
+  const owned = new Set(v.owned), wished = new Set(v.wishlist), q = ui.query.trim().toLowerCase();
+  const weapons = allSkins ? [...new Set(allSkins.map(x => x.weapon))].sort((a, b) => a.localeCompare(b)) : [];
+  const list = (allSkins || []).filter(x => (ui.valOnly !== "owned" || owned.has(x.id)) && (ui.valOnly !== "wished" || wished.has(x.id)) && (!ui.valWeapon || x.weapon === ui.valWeapon) && (!q || x.name.toLowerCase().includes(q)));
+  return html`<section class="card stats num">${[[fmt.number(owned.size), "v_owned"], [fmt.number(wished.size), "v_wished"], [html`≈ ${fmt.number(v.value)}`, "v_value"]].map(([x, k]) => html`<div><b style="font-size:18px">${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>
+    <div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("v_search")}" value="${ui.query}" data-input="query" data-keep></div>
+    <div class="chips line">${[["", t("all")], ["owned", t("v_owned")], ["wished", t("v_wished")]].map(([id, name]) => html`<button class="chip ${ui.valOnly === id ? "on" : ""}" aria-pressed="${ui.valOnly === id}" data-act="valOnly" data-arg="${id}">${name}</button>`)}</div>
+    <div class="chips line">${weapons.map(w => html`<button class="chip ${ui.valWeapon === w ? "on" : ""}" aria-pressed="${ui.valWeapon === w}" data-act="valWeapon" data-arg="${w}">${w}</button>`)}</div>
+    ${!allSkins ? empty("refresh", t("loading")) : list.length ? html`<div class="skins">${list.slice(0, ui.shown).map(x => saleCard({ ...x, kind: "skin", owned: owned.has(x.id), cost: 0, was: 0 }))}</div>` : empty("search", t("no_match"))}
+    ${list.length > ui.shown && html`<div data-more></div>`}`;
+}
+function skinSheet() {
+  const x = ui.skin, look = x.chromas && x.chromas[ui.look || 0], level = x.levels && x.levels[ui.level || 0], tier = S.valorant.tiers[x.tier], wished = S.valorant.wishlist.includes(x.id);
+  const video = ui.look ? look.video : level && level.video;
+  return html`<div role="dialog" aria-label="${x.name}"><div class="row"><div class="grow"><h2 class="clip2">${x.name}</h2><div class="muted small">${[x.weapon, tier && tier.name, x.price ? `≈ ${fmt.number(x.price)} VP` : ""].filter(Boolean).join(" · ")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
+    <div class="scroll stack">${video ? html`<video src="${video}" controls playsinline preload="metadata"></video>` : html`<img src="${look && look.image || x.image}" alt="" style="width:100%;height:150px;object-fit:contain;background:none">`}
+      ${x.chromas && x.chromas.length > 1 && html`<div class="looks">${x.chromas.map((c, i) => html`<button class="${(ui.look || 0) === i ? "on" : ""}" data-act="look" data-arg="${i}" aria-label="${c.name}"><img src="${c.swatch || c.image}" alt="" style="object-fit:${c.swatch ? "cover" : "contain"}"></button>`)}</div>`}
+      ${x.levels && x.levels.length > 1 && html`<div class="chips">${x.levels.map((l, i) => html`<button class="chip ${!ui.look && (ui.level || 0) === i ? "on" : ""}" data-act="skinLevel" data-arg="${i}">${i + 1}${l.kind && ` · ${TEXT["l_" + l.kind] ? t("l_" + l.kind) : l.kind}`}</button>`)}</div>`}
+      ${x.seen && html`<div class="muted small">${x.seen.length ? t("v_seen", `${x.seen.length}× · ${new Date(x.seen[0] + "T12:00").toLocaleDateString(lang())}`) : t("v_never_seen")}</div>`}</div>
+    <button class="btn wide ${wished ? "" : "primary"}" data-act="wish" data-arg="${x.id}">${icon("heart", "sm" + (wished ? " fill" : ""))}${t(wished ? "v_unwish" : "v_wish")}</button></div>`;
 }
 
 function dstPage() {
   const d = S.dst, s = S.settings.dst;
-  return html`${pageHead("Don't Starve Together", toggle(s.enabled, "dstOn", "Don't Starve Together"))}${networkNote()}
+  return html`<section class="card">${setting(html`<b>${t("dst_collect")}</b>`, "", toggle(s.enabled, "dstOn", "Don't Starve Together"))}</section>
     <section class="card now stack"><div class="row"><span class="svc">${icon("dst")}</span><div class="grow"><h2>${status("d_", d.status)}</h2><div class="muted small">${t("week")}: ${d.timed}/${d.limit} · ${t("resets")} ${until(d.resetAt)}</div></div></div>
       <div class="slots" role="img" aria-label="${d.timed}/${d.limit}">${Array.from({ length: d.limit }, (_, i) => html`<i class="${i < d.timed ? "on" : ""}">${icon(i < d.timed ? "check" : "dst", "sm")}</i>`)}</div>
       ${d.status.code === "retrying" && html`<div class="muted small">${d.status.arg}</div>`}
@@ -334,6 +445,7 @@ function settingsPage() {
     <section class="stack"><h2>${t("accounts")}</h2><div class="card flush list">
       <div class="row"><span class="svc" ${color("twitch")}>${icon("twitch")}</span><div class="grow"><b class="clip">${S.twitch.loggedIn ? S.twitch.user : "Twitch"}</b><div class="muted small">${S.twitch.loggedIn ? "Twitch" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${S.twitch.loggedIn ? "logoutTwitch" : "twitchLogin"}">${t(S.twitch.loggedIn ? "sign_out" : "sign_in")}</button></div>
       <div class="row"><span class="svc" ${color("steam")}>${icon("steam")}</span><div class="grow"><b class="clip">${st.loggedIn ? st.user.name : "Steam"}</b><div class="muted small">${st.loggedIn ? "Steam · DST" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${st.loggedIn ? "logoutSteam" : "go"}" data-arg="steam">${t(st.loggedIn ? "sign_out" : "sign_in")}</button></div>
+      <div class="row">${gameBadge("valorant")}<div class="grow"><b class="clip">${S.valorant.loggedIn ? S.valorant.name : "Riot Games"}</b><div class="muted small">${S.valorant.loggedIn ? "VALORANT" : t("s_signed_out")}</div></div><button class="btn slim" data-act="${S.valorant.loggedIn ? "logoutValorant" : "valorantLogin"}">${t(S.valorant.loggedIn ? "sign_out" : "sign_in")}</button></div>
       ${S.stores.shops.map(shop => html`<div class="row">${badge(shop.id)}<div class="grow"><b class="clip">${shop.loggedIn && shop.user || SHOPS[shop.id]}</b><div class="muted small">${shop.loggedIn ? SHOPS[shop.id] : t("s_signed_out")}</div></div><button class="btn slim" data-act="${shop.loggedIn ? "shopLogout" : "go"}" data-arg="${shop.loggedIn ? shop.id : "stores"}">${t(shop.loggedIn ? "sign_out" : "sign_in")}</button></div>`)}</div></section>
     <section class="stack"><h2>${t("general")}</h2><div class="card flush list">
       ${pick(t("language"), "language", lang(), [["en", "English"], ["pt-BR", "Português"]])}
@@ -357,6 +469,7 @@ function settingsPage() {
 function sheetView() {
   if (ui.sheet === "logs") return html`<div role="dialog" aria-label="${t("logs")}"><div class="row"><h2 class="grow">${t("logs")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("done")}">${icon("close")}</button></div>
     <div class="scroll log">${S.log.slice(-200).reverse().map(([time, level, tag, text]) => html`<div class="${level}">${time} ${tag}: ${text}</div>`)}</div><div class="pair"><button class="btn primary" data-act="copyLog">${t("copy")}</button><button class="btn" data-act="call" data-arg="log.clear">${t("clear")}</button></div></div>`;
+  if (ui.sheet === "skin") return skinSheet();
   if (ui.sheet === "selftest") return html`<div role="dialog" aria-label="${t("selftest")}"><div class="row"><div class="grow"><h2>${t("selftest")}</h2><div class="muted small">${t("selftest_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("done")}">${icon("close")}</button></div>
     <div class="scroll">${ui.test ? html`<div class="list">${ui.test.checks.map(c => html`<div class="row top"><span class="${c.ok ? "good" : c.ok === false ? "bad" : "muted"}">${icon(c.ok ? "check" : c.ok === false ? "close" : "pause", "sm")}</span><div class="grow"><b>${c.name}</b><div class="muted small" style="overflow-wrap:anywhere">${c.detail}</div></div></div>`)}</div>` : html`<div class="empty">${icon("refresh")}<div>${t("testing")}…</div></div>`}</div>
     <button class="btn primary wide" data-act="copyReport" ${raw(ui.test ? "" : "disabled")}>${t("copy_report")}</button></div>`;
@@ -393,11 +506,27 @@ const steamSet = patch => set({ steam: patch });
 
 const ACTIONS = {
   go(page) {
-    ui.page = page; ui.ach = null; ui.query = ""; ui.shown = 30; render(); document.getElementById("page").scrollTop = 0;
+    if (GAMES[page]) { ui.open[page] = true; const id = page; page = "games"; setTimeout(() => { const e = document.querySelector(`[data-key="game-${id}"]`); if (e) e.scrollIntoView({ block: "start" }); }, 60); if (id === "valorant") engine.call("valorant.refresh").catch(() => {}); }
+    ui.page = page; ui.match = null; ui.ach = null; ui.query = ""; ui.shown = 30; render(); document.getElementById("page").scrollTop = 0;
     // what is free shows before signing in too
     if (page === "stores" && S.stores.shops.some(s => !s.busy && Date.now() - s.checkedAt > 3600e3)) return engine.call("stores.refresh");
   },
-  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, library(id) { ui.library = id; ui.shown = 30; }, game(id) { ui.game = id; },
+  storesTab(v) { ui.stores = v; ui.query = ""; ui.shown = 30; }, library(id) { ui.library = id; ui.shown = 30; }, 
+  openGame(id) { ui.open[id] = !ui.open[id]; ui.query = ""; ui.shown = 30; ui.match = null; if (id === "valorant" && ui.open[id]) return engine.call("valorant.refresh"); },
+  async valorantLogin() {
+    if (engine.native) return engine.native.openStore("valorant", "");
+    ACTIONS.open(await engine.call("stores.loginUrl", { shop: "valorant" }));
+    const url = prompt("https://playvalorant.com/opt_in#access_token=…"); if (url) await engine.call("valorant.token", { url });
+  },
+  logoutValorant: () => engine.call("valorant.logout"),
+  valTab(v) { ui.val = v; ui.query = ""; ui.shown = 30; ui.match = null; return engine.call("valorant.refresh"); },
+  valOnly(v) { ui.valOnly = v; ui.shown = 30; }, valWeapon(w) { ui.valWeapon = ui.valWeapon === w ? "" : w; ui.shown = 30; },
+  valDays() { ui.valDays = (ui.valDays || 8) + 30; }, valMatches() { ui.valMatches = (ui.valMatches || 15) + 15; }, bundle(id) { ui.bundle = id; },
+  wish(id) { const on = !S.valorant.wishlist.includes(id); S.valorant.wishlist = flip(S.valorant.wishlist, id); return engine.call("valorant.wish", { id, on }); },
+  async match(id) { const mine = ui.match = { id }; render(); document.getElementById("page").scrollTop = 0; try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
+  closeMatch() { ui.match = null; },
+  async skin(id) { const known = (allSkins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; ui.sheet = "skin"; render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
+  look(i) { ui.look = +i; }, skinLevel(i) { ui.look = 0; ui.level = +i; },
   autoClaim: (on, shop) => set({ stores: { [shop]: { autoClaim: on } } }),
   async shopLogin(shop) {
     if (engine.native) return engine.native.openStore(shop, "");
@@ -466,9 +595,9 @@ const ACTIONS = {
   password: form => { ui.account = form.account.value; ui.approve = true; return engine.call("steam.password", { account: form.account.value, password: form.password.value }); },
 };
 /** Android back button: true if the app handled it. */
-window.openPage = page => { if (VIEWS[page]) { ui.page = page; if (S.settings) run("go", page); } };
+window.openPage = page => { if (VIEWS[page] || GAMES[page]) { ui.page = GAMES[page] ? "games" : page; if (S.settings) run("go", page); } };
 window.goBack = () => {
-  if (S.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
+  if (S.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (ui.ach) ACTIONS.closeAch(); else if (ui.match) ACTIONS.closeMatch(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };
 
@@ -491,7 +620,7 @@ document.addEventListener("error", e => { if (e.target.tagName === "IMG") e.targ
 const VIEWS = { home: homePage, twitch: twitchPage, steam: steamPage, stores: storesPage, games: gamesPage, settings: settingsPage };
 let lastPage;
 function render() {
-  if (!S.settings || !S.steam || !S.twitch || !S.dst || !S.stores || !S.history) return;
+  if (!S.settings || !S.steam || !S.twitch || !S.dst || !S.stores || !S.valorant || !S.history) return;
   const root = document.documentElement;
   root.dataset.theme = S.settings.theme; root.lang = lang();
   const live = { twitch: S.twitch.running && S.twitch.channel, steam: S.steam.playing.kind !== "none", games: S.dst.status.code === "running" };

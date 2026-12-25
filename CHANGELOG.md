@@ -3,6 +3,18 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.3.0
+
+- VALORANT: your shop, night market, bundles, rank, matches, battle pass and skins, without opening the game
+- Wish for a skin and be told when it shows up in your shop
+- Games: one line per game that opens to all its options
+
+**Português**
+
+- VALORANT: loja, mercado noturno, pacotes, patente, partidas, passe e skins, sem abrir o jogo
+- Marque as skins que você quer e receba um aviso quando aparecerem na loja
+- Jogos: uma linha por jogo, que abre com todas as opções dele
+
 ## 2.2.0
 
 - The app tells you when there is a new version and installs it for you

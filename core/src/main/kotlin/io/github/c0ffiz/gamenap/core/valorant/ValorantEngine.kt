@@ -1,0 +1,469 @@
+package io.github.c0ffiz.gamenap.core.valorant
+
+import io.github.c0ffiz.gamenap.core.*
+import io.github.c0ffiz.gamenap.core.stores.Pages
+import io.github.c0ffiz.gamenap.core.stores.SignedOut
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlin.random.Random
+
+/** Something for sale; [was]: price before a discount. */
+@Serializable data class Sale(val item: String, val cost: Int, val currency: String, val was: Int = 0)
+@Serializable data class Bundle(val id: String, val cost: Int, val was: Int, val ends: Long, val items: List<Sale>)
+@Serializable data class ValorantShop(
+    val at: Long, val daily: List<Sale>, val dailyEnds: Long, val accessories: List<Sale>, val accessoriesEnd: Long,
+    val night: List<Sale>, val nightEnds: Long, val bundles: List<Bundle>,
+)
+@Serializable data class RankState(val tier: Int, val rr: Int, val peak: Int, val peakSeason: String, val wins: Int, val games: Int, /** Rank × 100 + RR after each game, oldest first. */ val points: List<Int> = emptyList())
+@Serializable data class Played(
+    val id: String, val queue: String, val map: String, val agent: String, val won: Boolean, val us: Int, val them: Int, val teams: Boolean,
+    val kills: Int, val deaths: Int, val assists: Int, val score: Int, val headshots: Int, val start: Long, val rr: Int? = null,
+)
+@Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
+@Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>)
+
+@Serializable
+data class ValorantState(
+    val name: String = "", val tag: String = "", val level: Int = 0, val card: String = "", val title: String = "",
+    val wallet: Map<String, Int> = emptyMap(), val shop: ValorantShop? = null, val rank: RankState? = null, val matches: List<Played> = emptyList(),
+    val pass: PassState? = null, val owned: Set<String> = emptySet(), val wishlist: Set<String> = emptySet(),
+    /** Skins of each day's shop that was read, by ISO date. */
+    val days: Map<String, List<String>> = emptyMap(),
+    /** End of the shop and of the night market already announced. */
+    val toldDaily: Long = 0, val toldNight: Long = 0,
+)
+
+/**
+ * Valorant without the game: shop, rank, matches, battle pass and skins of the signed-in account. Only
+ * reads; whatever Riot punishes third-party apps for (locking agents, leaving games, showing hidden names,
+ * faking ranks) stays out on purpose.
+ */
+class ValorantEngine(
+    private val host: Host, private val scope: CoroutineScope, private val dataDir: File, private val pages: Pages?,
+    private val urls: RiotEndpoints = RiotEndpoints(),
+    /** Tells when the shop should be read again; null: never. */
+    private val nextAt: (Long?) -> Unit = {},
+) {
+    private val log get() = host.log
+    private val store = Store(File(dataDir, "valorant.json"), ValorantState.serializer(), ValorantState())
+    private val catalog = ValorantCatalog(host, dataDir, urls.catalog)
+    private val riot = RiotSession(host, pages, urls, catalog::clientVersion)
+    private val turn = Mutex()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var loop: Job? = null
+    private var nextCheck = 0L
+    private var problem: String? = null
+    private val busy = LinkedHashSet<String>()
+    private val readAt = HashMap<String, Long>()
+    private val details = LinkedHashMap<String, JsonElement>()
+
+    val signedIn get() = riot.signedIn
+    val state get() = store.value
+    val loginUrl = urls.auth + RiotSession.LOGIN
+    val sites = listOf("https://auth.riotgames.com", "https://authenticate.riotgames.com", "https://account.riotgames.com", "https://playvalorant.com")
+
+    /** False while "Wi-Fi only" forbids the network. */
+    var allowed = true
+
+    private fun change(block: (ValorantState) -> ValorantState) { store.update(block); host.touch("valorant") }
+
+    // ---------------------------------------------------------------- account
+
+    /** For the sign-in screen; true when done. */
+    suspend fun signIn(url: String): Boolean {
+        val (name, tag) = riot.start(url) ?: return false
+        log.info("valorant", "signed in, region ${riot.region}")
+        problem = null
+        change { ValorantState(name = name, tag = tag, wishlist = it.wishlist) }
+        readAt.clear(); nextCheck = 0
+        refresh()
+        update()
+        return true
+    }
+
+    fun signOut() {
+        riot.forget()
+        pages?.forget(sites)
+        change { ValorantState(wishlist = it.wishlist) }
+        readAt.clear(); details.clear(); problem = null
+        nextAt(null)
+    }
+
+    // ---------------------------------------------------------------- schedule
+
+    private val alerts get() = host.settings.valorant.let { it.daily || it.wishlist || it.night }
+
+    fun update() {
+        if (loop == null) loop = scope.launch {
+            while (true) {
+                check()
+                withTimeoutOrNull((nextCheck - System.currentTimeMillis()).coerceIn(60_000, 6 * HOUR)) { wake.receive() }
+            }
+        } else wake.trySend(Unit)
+    }
+
+    /** Reads the shop when it has changed (every day at midnight UTC) and announces it. */
+    suspend fun check() = turn.withLock {
+        if (!signedIn || !alerts) { nextCheck = System.currentTimeMillis() + 6 * HOUR; return@withLock nextAt(null) }
+        if (allowed && System.currentTimeMillis() >= nextCheck) {
+            nextCheck = System.currentTimeMillis() + 30 * MINUTE // if it fails; readShop knows better
+            part("shop") { readShop() }
+        }
+        nextAt(nextCheck)
+    }
+
+    /** The page is open: read whatever is old. */
+    fun refresh(force: Boolean = false) {
+        if (!signedIn) return
+        fun due(what: String, every: Long) = what !in busy && (force || System.currentTimeMillis() - (readAt[what] ?: 0) > every)
+        val shopOver = (state.shop?.dailyEnds ?: 0) < System.currentTimeMillis()
+        if (due("shop", if (shopOver) MINUTE else 15 * MINUTE)) scope.launch { part("shop") { readShop() } }
+        if (due("profile", 15 * MINUTE)) scope.launch { part("profile") { readProfile() } }
+        if (due("career", 3 * MINUTE)) scope.launch { part("career") { readCareer() } }
+        if (due("pass", 10 * MINUTE)) scope.launch { part("pass") { readPass() } }
+        if (due("skins", HOUR)) scope.launch { part("skins") { readOwned() } }
+    }
+
+    /** Null if this answer is missing: the page shows the rest. A session that is over still counts. */
+    private suspend fun <T> maybe(block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: SignedOut) {
+        throw e
+    } catch (e: Exception) {
+        log.debug("valorant", "${e.message}")
+        null
+    }
+
+    private suspend fun part(what: String, block: suspend () -> Unit): Boolean {
+        if (!busy.add(what)) return false
+        host.touch("valorant")
+        try {
+            catalog.ready()
+            block()
+            readAt[what] = System.currentTimeMillis()
+            problem = null
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.warn("valorant", "$what: ${e.message ?: e.javaClass.simpleName}")
+            if (e is SignedOut && problem != "signed_out") host.event(Event(System.currentTimeMillis(), "valorant", "signed_out", "VALORANT"), record = false)
+            problem = if (e is SignedOut) "signed_out" else if (e.message == "maintenance") "maintenance" else "error"
+            return false
+        } finally {
+            busy.remove(what)
+            host.touch("valorant")
+        }
+    }
+
+    // ---------------------------------------------------------------- shop
+
+    private suspend fun readShop() {
+        val shop = parseShop(riot.call("POST", "/store/v3/storefront/{me}", "{}"), System.currentTimeMillis())
+        val wallet = riot.call("GET", "/store/v1/wallet/{me}").obj("Balances").orEmpty().mapValues { (_, n) -> n.toString().toIntOrNull() ?: 0 }
+        val data = catalog.data
+        // the day a shop belongs to is the one it ends after
+        val day = Instant.ofEpochMilli(shop.dailyEnds - 12 * HOUR).atZone(ZoneOffset.UTC).toLocalDate().toString()
+        change { s ->
+            val days = (s.days + (day to shop.daily.mapNotNull { data.skin(it.item)?.id })).toSortedMap()
+            while (days.size > 400) days.remove(days.firstKey())
+            s.copy(shop = shop, wallet = wallet, days = days)
+        }
+        if (shop.dailyEnds > shop.at) nextCheck = shop.dailyEnds + Random.nextLong(2 * MINUTE, 12 * MINUTE) // not with everybody else at midnight
+        if (alerts) nextAt(nextCheck)
+        announce(shop, data)
+    }
+
+    private fun announce(shop: ValorantShop, data: CatalogData) {
+        val wants = host.settings.valorant
+        val now = System.currentTimeMillis()
+        fun tell(kind: String, sales: List<Sale>) {
+            val skins = sales.mapNotNull { data.skin(it.item)?.let { skin -> skin to it } }
+            if (skins.isEmpty()) return
+            val best = skins.maxBy { (skin, sale) -> (data.tiers[skin.tier]?.rank ?: -1) * 100_000 + sale.cost }.first
+            host.event(Event(now, "valorant", kind, skins.joinToString(", ") { it.first.name }, if (kind == "wish") "${skins.first().second.cost} VP" else "", best.image), record = false)
+        }
+        if (shop.dailyEnds != state.toldDaily) {
+            change { it.copy(toldDaily = shop.dailyEnds) }
+            val wished = shop.daily.filter { data.skin(it.item)?.id in state.wishlist }
+            if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.daily) tell("shop", shop.daily)
+        }
+        if (shop.night.isNotEmpty() && kotlin.math.abs(shop.nightEnds - state.toldNight) > HOUR) { // the end moves by seconds
+            change { it.copy(toldNight = shop.nightEnds) }
+            val wished = shop.night.filter { data.skin(it.item)?.id in state.wishlist }
+            if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.night) tell("night", shop.night)
+        }
+    }
+
+    fun wish(id: String, on: Boolean) = change { it.copy(wishlist = if (on) it.wishlist + id else it.wishlist - id) }
+
+    // ---------------------------------------------------------------- profile, career, pass, skins
+
+    private suspend fun readProfile() {
+        val identity = listOf("v3", "v2").firstNotNullOfOrNull { v -> maybe { riot.call("GET", "/personalization/$v/players/{me}/playerloadout") } }.obj("Identity")
+        val level = maybe { riot.call("GET", "/account-xp/v1/players/{me}").obj("Progress").int("Level") }
+        change { it.copy(level = level ?: identity.int("AccountLevel") ?: it.level, card = identity.str("PlayerCardID") ?: it.card, title = identity.str("PlayerTitleID") ?: it.title) }
+    }
+
+    private suspend fun readCareer() {
+        val mmr = riot.call("GET", "/mmr/v1/players/{me}")
+        val updates = maybe { riot.call("GET", "/mmr/v1/players/{me}/competitiveupdates?startIndex=0&endIndex=20&queue=competitive") }.arr("Matches")
+        change { it.copy(rank = parseRank(mmr, updates, catalog.data)) }
+        val gained = updates.associate { it.str("MatchID") to it.int("RankedRatingEarned") }
+        val history = riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").mapNotNull { it.str("MatchID") }
+        val known = state.matches.map { it.id }.toSet()
+        for (part in history.filter { it !in known }.chunked(4)) coroutineScope { // shown as they arrive
+            val found = part.map { id -> async { maybe { parseMatch(riot.call("GET", "/match-details/v1/matches/$id"), riot.puuid) } } }.awaitAll().filterNotNull()
+            change { s -> s.copy(matches = (s.matches + found).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
+        }
+        change { s -> s.copy(matches = s.matches.map { m -> gained[m.id]?.let { m.copy(rr = it) } ?: m }) }
+    }
+
+    /** Both teams of one match, as it was after the game: Riot leaves out the names of players who hide theirs, and so do we. */
+    suspend fun match(id: String): JsonElement {
+        val data = catalog.ready()
+        val match = details[id] ?: riot.call("GET", "/match-details/v1/matches/$id").also { details[id] = it; if (details.size > 8) details.remove(details.keys.first()) }
+        val names = maybe { riot.call("PUT", "/name-service/v2/players", toJson(match.arr("players").map { it.str("subject") }).toString()) as? List<*> }.orEmpty()
+            .associate { (it as JsonElement).str("Subject") to it.str("GameName").orEmpty() }
+        return scoreboard(match, riot.puuid, names, data)
+    }
+
+    private suspend fun readPass() {
+        val now = System.currentTimeMillis()
+        val pass = catalog.data.passes.firstOrNull { now in it.start until it.end }
+        val answer = riot.call("GET", "/contracts/v1/contracts/{me}")
+        val mine = answer.arr("Contracts").firstOrNull { it.str("ContractDefinitionID") == pass?.id }
+        change { s ->
+            s.copy(pass = PassState(pass?.id.orEmpty(), mine.int("ProgressionLevelReached") ?: 0, mine.int("ProgressionTowardsNextLevel") ?: 0, answer.arr("Missions").map { m ->
+                MissionState(m.str("ID").orEmpty(), m.obj("Objectives").orEmpty().values.sumOf { it.toString().toIntOrNull() ?: 0 }, m.bool("Complete") == true, time(m.str("ExpirationTime")))
+            }))
+        }
+    }
+
+    private suspend fun readOwned() {
+        val owned = riot.call("GET", "/store/v1/entitlements/{me}/$SKIN").arr("Entitlements").mapNotNull { catalog.data.skin(it.str("ItemID"))?.id }.toSet()
+        change { it.copy(owned = owned) }
+    }
+
+    // ---------------------------------------------------------------- UI
+
+    /** Every skin of the game, small: the list has over a thousand. */
+    suspend fun skins(): JsonElement {
+        val data = catalog.ready()
+        return toJson(data.skins.values.filter { it.tier.isNotEmpty() || it.id in state.owned }.sortedByDescending { data.tiers[it.tier]?.rank ?: -1 }.map {
+            obj("id" to it.id, "name" to it.name, "image" to it.image, "weapon" to it.weapon, "tier" to it.tier, "price" to standardPrice(it, data))
+        })
+    }
+
+    suspend fun skin(id: String): JsonElement {
+        val data = catalog.ready()
+        val skin = data.skin(id) ?: throw IllegalArgumentException("unknown skin")
+        fun looks(list: List<Look>) = list.map { obj("name" to it.name, "image" to it.image, "video" to it.video, "swatch" to it.swatch, "kind" to it.kind) }
+        return obj(
+            "id" to skin.id, "name" to skin.name, "image" to skin.image, "weapon" to skin.weapon, "tier" to skin.tier, "price" to standardPrice(skin, data),
+            "levels" to looks(skin.levels), "chromas" to looks(skin.chromas), "seen" to state.days.filterValues { skin.id in it }.keys.toList().asReversed(),
+        )
+    }
+
+    private fun show(sale: Sale, data: CatalogData): JsonObject {
+        val skin = data.skin(sale.item)
+        val thing = data.things[sale.item]
+        return obj(
+            "id" to (skin?.id ?: sale.item), "name" to (skin?.name ?: thing?.name ?: "?"), "image" to (skin?.image ?: thing?.image.orEmpty()), "kind" to (if (skin != null) "skin" else thing?.kind ?: "?"),
+            "tier" to skin?.tier.orEmpty(), "cost" to sale.cost, "was" to sale.was, "currency" to sale.currency,
+            "owned" to (skin != null && skin.id in state.owned), "wished" to (skin != null && skin.id in state.wishlist),
+        )
+    }
+
+    fun snapshot(): JsonObject {
+        val s = state
+        val data = catalog.data
+        val now = System.currentTimeMillis()
+        val pass = data.passes.firstOrNull { it.id == s.pass?.id }
+        fun reward(level: PassLevel) = (data.skin(level.item)?.let { it.name to it.image } ?: data.things[level.item]?.let { it.name to it.image }).let { obj("name" to it?.first.orEmpty(), "image" to it?.second.orEmpty()) }
+        return obj(
+            "loggedIn" to signedIn, "name" to s.name, "tag" to s.tag, "region" to riot.region, "problem" to problem, "busy" to busy.toList(), "level" to s.level,
+            "card" to data.things[s.card]?.wide.orEmpty(), "title" to data.things[s.title]?.name.orEmpty(),
+            "wallet" to obj("vp" to (s.wallet[VP] ?: 0), "rp" to (s.wallet[RP] ?: 0), "kc" to (s.wallet[KC] ?: 0)),
+            "icons" to obj("vp" to data.things[VP]?.image, "rp" to data.things[RP]?.image, "kc" to data.things[KC]?.image),
+            "tiers" to data.tiers.mapValues { (_, t) -> obj("name" to t.name, "color" to t.color, "icon" to t.icon, "rank" to t.rank) },
+            "shop" to s.shop?.let { shop ->
+                obj(
+                    "at" to shop.at, "daily" to (if (shop.dailyEnds > now) shop.daily.map { show(it, data) } else emptyList()), "dailyEnds" to shop.dailyEnds,
+                    "accessories" to (if (shop.accessoriesEnd > now) shop.accessories.map { show(it, data) } else emptyList()), "accessoriesEnd" to shop.accessoriesEnd,
+                    "night" to (if (shop.nightEnds > now) shop.night.map { show(it, data) } else emptyList()), "nightEnds" to shop.nightEnds,
+                    "bundles" to shop.bundles.filter { it.ends > now }.map { b ->
+                        obj("id" to b.id, "name" to data.bundles[b.id]?.name.orEmpty(), "image" to data.bundles[b.id]?.image.orEmpty(), "cost" to b.cost, "was" to b.was, "ends" to b.ends, "items" to b.items.map { show(it, data) })
+                    },
+                )
+            },
+            "rank" to s.rank?.let { r ->
+                fun rank(tier: Int) = data.ranks[tier].let { obj("name" to it?.name.orEmpty(), "icon" to it?.icon.orEmpty(), "color" to it?.color.orEmpty()) }
+                obj("now" to rank(r.tier), "tier" to r.tier, "rr" to r.rr, "peak" to rank(r.peak), "peakSeason" to r.peakSeason, "wins" to r.wins, "games" to r.games, "points" to r.points)
+            },
+            "matches" to s.matches.take(60).map { m ->
+                obj(
+                    "id" to m.id, "queue" to m.queue, "map" to data.maps[m.map]?.name.orEmpty(), "mapImage" to data.maps[m.map]?.image.orEmpty(), "agent" to data.agents[m.agent]?.name.orEmpty(), "agentImage" to data.agents[m.agent]?.image.orEmpty(),
+                    "won" to m.won, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr,
+                )
+            },
+            "pass" to s.pass?.takeIf { pass != null || it.missions.isNotEmpty() }?.let { p ->
+                obj(
+                    "name" to pass?.name.orEmpty(), "ends" to (pass?.end ?: 0), "level" to p.level, "levels" to (pass?.levels?.size ?: 0), "xp" to p.xp, "need" to (pass?.levels?.getOrNull(p.level)?.xp ?: 0),
+                    "next" to (pass?.levels?.drop(p.level)?.take(5)?.map(::reward) ?: emptyList()),
+                    "missions" to p.missions.mapNotNull { m -> data.missions[m.id]?.let { obj("title" to it.title, "done" to (if (m.complete) it.goal else m.done), "goal" to it.goal, "xp" to it.xp, "weekly" to it.weekly, "complete" to m.complete, "ends" to m.ends) } },
+                )
+            },
+            "owned" to s.owned.toList(), "wishlist" to s.wishlist.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "days" to s.days.entries.reversed().take(60).map { (day, ids) -> obj("day" to day, "skins" to ids.mapNotNull { data.skins[it] }.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }) },
+        )
+    }
+
+    suspend fun diagnose(d: Diagnostics) {
+        d.check("Valorant catalogue") { catalog.ready().let { "${it.skins.size} skins, ${it.version}" } }
+        d.check("Valorant account") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/store/v1/wallet/{me}"); "valid, region ${riot.region}" }
+        d.check("Valorant shop") { if (!signedIn) throw Skip("not signed in"); parseShop(riot.call("POST", "/store/v3/storefront/{me}", "{}"), System.currentTimeMillis()).let { "${it.daily.size} today, ${it.accessories.size} accessories, ${it.bundles.size} bundles, night market ${if (it.night.isEmpty()) "closed" else "open"}" } }
+        d.check("Valorant career") { if (!signedIn) throw Skip("not signed in"); "rank ${riot.call("GET", "/mmr/v1/players/{me}").obj("LatestCompetitiveUpdate").int("TierAfterUpdate") ?: "none"}, ${riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").size} recent matches" }
+        d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }
+    }
+
+    companion object {
+        const val VP = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"
+        const val RP = "e59aa87c-4cbf-517a-5983-6e81511be9b7"
+        const val KC = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"
+        private const val SKIN = "e7c63390-eda7-46e0-bb7a-a6abdacd2433"
+        private const val MINUTE = 60_000L
+        private const val HOUR = 60 * MINUTE
+
+        private fun time(iso: String?) = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
+
+        /** Usual shop price by rarity; the real one is only known while the skin is in a shop. Knives cost twice as much. */
+        internal fun standardPrice(skin: Skin, data: CatalogData): Int {
+            val gun = when (data.tiers[skin.tier]?.name) { "Select" -> 875; "Deluxe" -> 1275; "Premium" -> 1775; "Exclusive" -> 2175; "Ultra" -> 2475; else -> 0 }
+            return if (skin.melee) gun * 2 else gun
+        }
+
+        internal fun parseShop(answer: JsonElement, now: Long): ValorantShop {
+            fun ends(seconds: Long?) = now + (seconds ?: 0) * 1000
+            fun price(cost: JsonObject?) = (cost?.entries?.firstOrNull { it.key == VP } ?: cost?.entries?.firstOrNull()).let { (it?.key ?: VP) to (it?.value?.toString()?.toIntOrNull() ?: 0) }
+            fun sale(offer: JsonElement?): Sale? {
+                val item = offer.arr("Rewards").firstOrNull().str("ItemID") ?: offer.str("OfferID") ?: return null
+                return price(offer.obj("Cost")).let { (currency, cost) -> Sale(item, cost, currency) }
+            }
+            val panel = answer.obj("SkinsPanelLayout")
+            val accessory = answer.obj("AccessoryStore")
+            val night = answer.obj("BonusStore")
+            val featured = answer.obj("FeaturedBundle")
+            return ValorantShop(
+                at = now, daily = panel.arr("SingleItemStoreOffers").mapNotNull(::sale), dailyEnds = ends(panel.long("SingleItemOffersRemainingDurationInSeconds")),
+                accessories = accessory.arr("AccessoryStoreOffers").mapNotNull { sale(it.obj("Offer")) }, accessoriesEnd = ends(accessory.long("AccessoryStoreRemainingDurationInSeconds")),
+                night = night.arr("BonusStoreOffers").mapNotNull { o ->
+                    sale(o.obj("Offer"))?.let { it.copy(cost = price(o.obj("DiscountCosts")).second, was = it.cost) }
+                }, nightEnds = ends(night.long("BonusStoreRemainingDurationInSeconds")),
+                bundles = (featured.arr("Bundles").ifEmpty { listOfNotNull(featured.obj("Bundle")) }).map { b ->
+                    val items = b.arr("Items").map { i -> Sale(i.obj("Item").str("ItemID").orEmpty(), i.int("DiscountedPrice") ?: 0, i.str("CurrencyID") ?: VP, i.int("BasePrice") ?: 0) }
+                    Bundle(
+                        b.str("DataAssetID").orEmpty(), b.obj("TotalDiscountedCost")?.let { price(it).second } ?: items.sumOf { it.cost }, b.obj("TotalBaseCost")?.let { price(it).second } ?: items.sumOf { it.was },
+                        ends(b.long("DurationRemainingInSeconds")), items,
+                    )
+                },
+            )
+        }
+
+        internal fun parseRank(mmr: JsonElement, updates: List<JsonElement>, data: CatalogData): RankState {
+            val last = mmr.obj("LatestCompetitiveUpdate")
+            val seasons = mmr.path("QueueSkills", "competitive").obj("SeasonalInfoBySeasonID").orEmpty()
+            var peak = 0
+            var peakSeason = ""
+            for ((id, info) in seasons) for (tier in info.obj("WinsByTier").orEmpty().keys) {
+                val season = data.seasons[id]
+                // Ascendant came in June 2022 below Immortal: older seasons number the ranks above it three lower
+                val shown = (tier.toIntOrNull() ?: 0).let { if (it >= 21 && season != null && season.start in 1..ASCENDANT) it + 3 else it }
+                if (shown > peak) { peak = shown; peakSeason = season?.name.orEmpty() }
+            }
+            val current = seasons[last.str("SeasonID")]
+            return RankState(
+                tier = last.int("TierAfterUpdate") ?: 0, rr = last.int("RankedRatingAfterUpdate") ?: 0, peak = maxOf(peak, last.int("TierAfterUpdate") ?: 0), peakSeason = peakSeason,
+                wins = current.int("NumberOfWins") ?: 0, games = current.int("NumberOfGames") ?: 0,
+                points = updates.asReversed().mapNotNull { u -> u.int("TierAfterUpdate")?.takeIf { it > 2 }?.let { it * 100 + (u.int("RankedRatingAfterUpdate") ?: 0) } },
+            )
+        }
+
+        private const val ASCENDANT = 1_655_800_000_000L // 2022-06-21
+
+        /** Per player: headshots, all hits and damage, which exist only round by round. */
+        private fun shots(match: JsonElement): Map<String, IntArray> {
+            val all = HashMap<String, IntArray>()
+            for (round in match.arr("roundResults")) for (p in round.arr("playerStats")) for (d in p.arr("damage")) {
+                val s = all.getOrPut(p.str("subject").orEmpty()) { IntArray(3) }
+                s[0] += d.int("headshots") ?: 0
+                s[1] += (d.int("headshots") ?: 0) + (d.int("bodyshots") ?: 0) + (d.int("legshots") ?: 0)
+                s[2] += d.int("damage") ?: 0
+            }
+            return all
+        }
+
+        private fun percent(part: Int, of: Int) = if (of == 0) 0 else (part * 100.0 / of + .5).toInt()
+
+        internal fun parseMatch(match: JsonElement, me: String): Played? {
+            val info = match.obj("matchInfo")
+            val player = match.arr("players").firstOrNull { it.str("subject") == me } ?: return null
+            val mine = match.arr("teams").firstOrNull { it.str("teamId") == player.str("teamId") }
+            val other = match.arr("teams").firstOrNull { it.str("teamId") != player.str("teamId") }
+            val stats = player.obj("stats")
+            val hits = shots(match)[me] ?: IntArray(3)
+            val rounds = match.arr("roundResults").size.coerceAtLeast(1)
+            // deathmatch puts every player in a team of their own
+            val teams = match.arr("teams").size == 2
+            return Played(
+                info.str("matchId") ?: return null, info.str("queueID").orEmpty(), info.str("mapId").orEmpty(), player.str("characterId").orEmpty().lowercase(), mine.bool("won") == true,
+                mine.int("roundsWon") ?: 0, other.int("roundsWon") ?: 0, teams, stats.int("kills") ?: 0, stats.int("deaths") ?: 0, stats.int("assists") ?: 0,
+                (stats.int("score") ?: 0) / rounds, percent(hits[0], hits[1]), info.long("gameStartMillis") ?: 0,
+            )
+        }
+
+        internal fun scoreboard(match: JsonElement, me: String, names: Map<String?, String>, data: CatalogData): JsonObject {
+            val info = match.obj("matchInfo")
+            val rounds = match.arr("roundResults").size.coerceAtLeast(1)
+            val shots = shots(match)
+            val mine = match.arr("players").firstOrNull { it.str("subject") == me }.str("teamId")
+            val twoTeams = match.arr("teams").size == 2
+            val groups = if (twoTeams) match.arr("players").groupBy { it.str("teamId") } else mapOf(mine to match.arr("players").toList())
+            return obj(
+                "id" to info.str("matchId"), "map" to data.maps[info.str("mapId")]?.name.orEmpty(), "mapImage" to data.maps[info.str("mapId")]?.image.orEmpty(), "queue" to info.str("queueID").orEmpty(),
+                "start" to (info.long("gameStartMillis") ?: 0), "minutes" to (info.long("gameLengthMillis") ?: 0) / 60_000,
+                "rounds" to if (twoTeams) match.arr("roundResults").map { it.str("winningTeam") == mine } else emptyList<Boolean>(),
+                "teams" to groups.entries.sortedByDescending { it.key == mine }.map { (id, players) ->
+                    val team = match.arr("teams").firstOrNull { it.str("teamId") == id }
+                    obj("mine" to (id == mine), "won" to (team.bool("won") == true), "rounds" to (team.int("roundsWon") ?: 0), "players" to players.map { p ->
+                        val who = p.str("subject").orEmpty()
+                        val s = p.obj("stats")
+                        val hits = shots[who] ?: IntArray(3)
+                        val agent = data.agents[p.str("characterId").orEmpty().lowercase()]
+                        obj(
+                            "name" to names[who].orEmpty(), "me" to (who == me), "agent" to agent?.name.orEmpty(), "agentImage" to agent?.image.orEmpty(), "rank" to data.ranks[p.int("competitiveTier") ?: 0]?.icon.orEmpty(),
+                            "kills" to (s.int("kills") ?: 0), "deaths" to (s.int("deaths") ?: 0), "assists" to (s.int("assists") ?: 0), "score" to (s.int("score") ?: 0) / rounds, "damage" to hits[2] / rounds, "headshots" to percent(hits[0], hits[1]),
+                        )
+                    }.sortedByDescending { it.int("score") })
+                },
+            )
+        }
+    }
+}

@@ -40,11 +40,14 @@ object Notifications {
             "game" -> R.string.got_game
             "finish" -> R.string.finish_claim
             "new_game" -> R.string.new_game
-            "signed_out" -> R.string.store_signed_out
+            "signed_out" -> if (event.service == "valorant") R.string.valorant_signed_out else R.string.store_signed_out
+            "shop" -> R.string.valorant_shop
+            "wish" -> R.string.valorant_wish
+            "night" -> R.string.valorant_night
             else -> R.string.got_achievement
         }
         val text = listOf(event.title, event.detail).filter { it.isNotEmpty() }.joinToString(" · ")
-        val page = if (event.kind in setOf("game", "finish", "new_game", "signed_out")) "stores" else null
+        val page = if (event.service == "valorant") "valorant" else if (event.kind in setOf("game", "finish", "new_game", "signed_out")) "stores" else null
         val notification = builder(context, REWARDS, page).setContentTitle(context.localized.getString(title)).setContentText(text).setAutoCancel(true).build()
         runCatching { context.getSystemService(NotificationManager::class.java).notify(nextId++, notification) }
     }

@@ -36,7 +36,13 @@ interface Pages {
     suspend fun hidden(use: suspend (Page) -> Unit)
     fun forget(sites: List<String>)
 
-    /** Ask the system to wake the app for [StoresEngine.check] at [time]; null: no more. */
+    /** The browser's cookies for a site, as a request header; null if there are none. */
+    fun cookies(site: String): String? = null
+
+    /** Stores what a site's `Set-Cookie` headers said. */
+    fun keepCookies(site: String, headers: List<String>) {}
+
+    /** Ask the system to wake the app for [MinerApp.visits] at [time]; null: no more. */
     fun wakeAt(time: Long?)
 }
 
@@ -51,6 +57,8 @@ class StoresEngine(
     val shops: List<Shop>,
     private val pages: Pages?,
     private val second: Long = 1_000,
+    /** Tells when the next visit is due; null: none. */
+    private val nextAt: (Long?) -> Unit = {},
 ) {
     private val log get() = host.log
     private val store = Store(File(dataDir, "stores.json"), StoresState.serializer(), StoresState())
@@ -95,7 +103,7 @@ class StoresEngine(
                 if (force || System.currentTimeMillis() >= (nextVisit[shop.id] ?: 0)) visit(shop, force)
             }
         }
-        pages?.wakeAt(nextVisit.values.minOrNull())
+        nextAt(nextVisit.values.minOrNull())
     }
 
     private suspend fun visit(shop: Shop, force: Boolean) {
@@ -215,7 +223,7 @@ class StoresEngine(
         problems.remove(shopId)
         change(shopId) { ShopState(offers = it.offers, offersAt = it.offersAt) }
         host.touch("storeLibrary")
-        pages?.wakeAt(nextVisit.values.minOrNull())
+        nextAt(nextVisit.values.minOrNull())
     }
 
     fun loginUrl(shopId: String) = shop(shopId).loginUrl

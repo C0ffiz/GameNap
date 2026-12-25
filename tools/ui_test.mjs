@@ -20,7 +20,7 @@ const serveState = (state, port = 0) => new Promise(done => { const server = cre
     let body = ""; for await (const c of req) body += c;
     const method = path.slice(5), args = JSON.parse(body || "{}");
     calls.push([method, args]);
-    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
+    const ok = method === "state" ? state : method === "settings.set" ? merge(state.settings, args) : method === "steam.achievements" ? sampleState.achievements : method === "valorant.skins" ? sampleState.skins : method === "valorant.skin" ? sampleState.skin(args.id) : method === "valorant.match" ? sampleState.match(args.id) : method === "diagnose" ? sampleState.diagnose : method === "steam.setAchievements" ? Object.keys(args.changes).length : null;
     res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ ok }));
   }
   try {
@@ -104,9 +104,9 @@ const jobs = [
   },
   async () => {
     const page = await open();
-    await go(page, "games"); await shot(page, "dst");
+    await go(page, "games"); await shot(page, "games"); await page.click("[data-act=openGame][data-arg=dst]"); await shot(page, "dst");
     const own = await open({ change: s => { s.dst = { ...s.dst, official: false, timed: 0, lastDaily: 0, gifts: [] }; } });
-    await go(own, "games"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
+    await go(own, "games"); await own.click("[data-act=openGame][data-arg=dst]"); check(await own.locator("[data-act=connectKlei]").isVisible(), "offers to connect Klei when counting alone"); await shot(own, "dst-own-count");
     await go(page, "settings"); await shot(page, "settings");
     await page.click("[data-act=selftest]"); await page.waitForSelector("#sheet .good"); await shot(page, "selftest"); await page.click("#sheet [data-act=sheet]");
     check((await page.innerText("#nav")).includes("Settings"), "English is the default");
@@ -118,7 +118,7 @@ const jobs = [
     const signedOut = s => { s.twitch = { ...s.twitch, loggedIn: false, running: false, channel: null, drops: [], queue: [], status: { code: "stopped", arg: "" } }; s.campaigns = []; s.channels = []; s.steam = { ...s.steam, loggedIn: false, online: false, status: { code: "signed_out", arg: "" }, playing: { kind: "none", apps: [], since: 0, custom: "" } }; s.library = []; s.dst = { ...s.dst, running: false, timed: 0, gifts: [], status: { code: "stopped", arg: "" } }; s.history = { events: [], drops: 0, cards: 0, gifts: 0, seconds: 0, secondsByDay: {} }; s.settings.dst.enabled = s.settings.steam.cards = false; };
     const page = await open({ change: signedOut });
     await shot(page, "first-run"); await go(page, "twitch"); await shot(page, "twitch-login"); await go(page, "steam"); await shot(page, "steam-login");
-    await go(page, "games"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
+    await go(page, "games"); await page.click("[data-act=openGame][data-arg=dst]"); await page.locator(".switch input").first().click(); await page.waitForSelector("[name=account]"); check(!calls.some(([m, a]) => m === "settings.set" && a.dst?.enabled), "DST without Steam leads to the Steam sign-in");
     await page.fill("[name=account]", "someone"); await page.evaluate(() => render()); check(await page.inputValue("[name=account]") === "someone", "typed text survives an engine update");
     const qr = await open({ change: s => { signedOut(s); s.steam.status = { code: "qr", arg: "" }; s.steam.qr = sampleState.qr; } });
     await go(qr, "steam"); await shot(qr, "steam-qr");
@@ -164,6 +164,27 @@ const jobs = [
     check(await out.evaluate(() => stores.join("|")) === "gog,", "sign in opens the store's own page");
   },
   async () => {
+    const page = await open({ change: s => { s.settings.language = "pt-BR"; } }), open1 = () => page.locator("[data-act=openGame][data-arg=valorant]");
+    await go(page, "games");
+    const arrow = () => open1().locator("svg").last().innerHTML(), closed = await arrow();
+    check(closed.includes("M6 15l6-6 6 6"), "a closed game shows an arrow up"); check(await page.locator(".game .inside").count() === 0, "games start closed");
+    await open1().click(); check((await arrow()).includes("M6 9l6 6 6-6"), "an open game shows an arrow down");
+    await called(m => m === "valorant.refresh", "opening the game reads what is old"); await shot(page, "valorant-shop");
+    await page.locator("[data-act=wish]").nth(1).click(); await called((m, a) => m === "valorant.wish" && a.id === "s5" && a.on, "the heart wishes a skin");
+    await page.locator("[data-act=skin]").first().click(); await page.waitForSelector("#sheet .looks"); await shot(page, "valorant-skin"); await page.click("#sheet [data-act=sheet]");
+    await page.click("[data-act=bundle]"); check(await page.locator(".skin").count() === 10, "a bundle shows its items");
+    await page.click("[data-act=valTab][data-arg=career]"); await shot(page, "valorant-career");
+    await page.locator("[data-act=match]").first().click(); await page.waitForSelector(".score"); await shot(page, "valorant-match"); check(await page.evaluate(() => App.back()) && await page.locator("[data-act=match]").count() === 5, "back leaves the match");
+    await page.click("[data-act=valTab][data-arg=pass]"); await shot(page, "valorant-pass");
+    await page.click("[data-act=valTab][data-arg=skins]"); await page.waitForSelector(".skins .skin"); await shot(page, "valorant-skins");
+    await page.click("[data-act=valOnly][data-arg=wished]"); check(await page.locator(".skins .skin").count() === 3, "wished skins only, the new one too");
+    await page.click("[data-act=valOnly][data-arg='']"); await page.click("[data-act=valWeapon][data-arg=Vandal]"); check(await page.locator(".skins .skin").count() === 2, "one weapon only");
+    await open1().click(); check(await page.locator(".game .inside").count() === 0, "it closes again");
+    const out = await open({ native: true, change: s => { s.valorant = { ...s.valorant, loggedIn: false, shop: null, rank: null, matches: [], pass: null, owned: [], days: [] }; } });
+    await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); App.open("valorant"); }); await out.waitForSelector("[data-act=valorantLogin]"); await shot(out, "valorant-login");
+    await out.click(".inside [data-act=valorantLogin]"); check(await out.evaluate(() => stores.join()) === "valorant,", "sign in opens Riot's page");
+  },
+  async () => {
     const update = phase => ({ supported: true, version: "2.3.0", show: true, notes: ["GOG: login, resgate automático dos jogos grátis e a sua biblioteca", "Correções na conexão com a Steam"], size: 11e6, phase, percent: 43, problem: "HTTP 503" });
     const page = await open({ change: s => { s.update = update("idle"); s.settings.language = "pt-BR"; } });
     await page.waitForSelector("#modal .btn"); await shot(page, "update");
@@ -177,7 +198,7 @@ const jobs = [
   },
   async () => {
     const wide = await open({ width: 1180, height: 760 }); await shot(wide, "wide-home"); await go(wide, "steam"); await shot(wide, "wide-steam");
-    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "games"); await shot(small, "small-dst");
+    const small = await open({ width: 320, height: 600 }); await shot(small, "small-home"); await go(small, "steam"); await shot(small, "small-steam"); await go(small, "settings"); await shot(small, "small-settings"); await go(small, "games"); await small.click("[data-act=openGame][data-arg=valorant]"); await shot(small, "small-valorant"); await small.click("[data-act=openGame][data-arg=valorant]"); await small.click("[data-act=openGame][data-arg=dst]"); await shot(small, "small-dst");
   },
 ];
 await Promise.all(jobs.map(j => j().catch(e => failures.push(e.message.split("\n").slice(0, 3).join(" ")))));

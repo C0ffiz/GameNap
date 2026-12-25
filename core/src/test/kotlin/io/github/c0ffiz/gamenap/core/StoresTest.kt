@@ -131,7 +131,7 @@ class StoresTest {
         platform(pages).let { it to MinerApp(tempDir(), it, "test", epicEndpoints = epic.endpoints, gogEndpoints = gog.endpoints, claimSecond = 5) }
 
     private fun MinerApp.offerState(id: String) = snapshot("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "ns-$id:$id" }.str("state")
-    private fun MinerApp.signIn() = runBlocking { assertTrue(storeSignIn("epic", "https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code", "raw $login")) }
+    private fun MinerApp.signIn() = runBlocking { assertTrue(this@signIn.signIn("epic", "https://www.epicgames.com/id/api/redirect?clientId=x&responseType=code", "raw $login")) }
 
     @Test fun `reads what is free now and next, and nothing else`() = runBlocking {
         val (_, app) = app(null)
@@ -176,7 +176,7 @@ class StoresTest {
         assertTrue("prices of the account's country", epic.requests.any { "/promotions" in it && "country=BR" in it })
         waitFor("next visit") { (pages.wake ?: 0) > now + 3_600_000 }
         assertFalse("needs no permanent service", app.isActive())
-        runBlocking { app.checkStores() }
+        runBlocking { app.visits() }
         assertEquals("nothing is claimed twice", 1, pages.used)
 
         runBlocking { app.call("stores.logout", obj("shop" to "epic")) }
@@ -192,7 +192,7 @@ class StoresTest {
         waitFor("notified") { platform.events.size == 1 }
         assertEquals("finish", platform.events[0].kind)
         app.updateSettings { it.copy(theme = "light") }
-        runBlocking { app.checkStores() }
+        runBlocking { app.visits() }
         assertEquals(1, pages.used)
         val end = runBlocking { app.claimOnScreen(FakePage("press:get", "user:captcha", "user:captcha", "press:order", "done"), "epic", "ns-a:a") {} }
         assertEquals(ClaimEnd.CLAIMED, end)
@@ -205,8 +205,8 @@ class StoresTest {
         app.start()
         fun offer() = app.snapshot("stores").arr("shops").first { it.str("id") == "gog" }.arr("offers").firstOrNull()
         runBlocking {
-            assertFalse(app.storeSignIn("gog", "https://login.gog.com/auth?code=abc", ""))
-            assertTrue(app.storeSignIn("gog", "https://embed.gog.com/on_login_success?origin=client&code=" + "aB3_-".repeat(9), ""))
+            assertFalse(app.signIn("gog", "https://login.gog.com/auth?code=abc", ""))
+            assertTrue(app.signIn("gog", "https://embed.gog.com/on_login_success?origin=client&code=" + "aB3_-".repeat(9), ""))
         }
         waitFor("claim") { offer().str("state") == "claimed" }
         assertEquals("Circle Empires", offer().str("title"))
@@ -281,9 +281,9 @@ class StoresTest {
     @Test fun `explains a sign-in the shop didn't finish`() = runBlocking {
         val (_, app) = app(null)
         val redirect = "https://www.epicgames.com/id/api/redirect?clientId=x"
-        assertFalse("still on the form", app.storeSignIn("epic", "https://www.epicgames.com/id/login", login))
-        assertFalse(app.storeSignIn("epic", redirect, "loading"))
-        val terms = runCatching { app.storeSignIn("epic", redirect, """{"errorCode":"errors.com.epicgames.oauth.corrective_action_required","metadata":{"correctiveAction":"EULA_ACCEPTANCE"}}""") }
+        assertFalse("still on the form", app.signIn("epic", "https://www.epicgames.com/id/login", login))
+        assertFalse(app.signIn("epic", redirect, "loading"))
+        val terms = runCatching { app.signIn("epic", redirect, """{"errorCode":"errors.com.epicgames.oauth.corrective_action_required","metadata":{"correctiveAction":"EULA_ACCEPTANCE"}}""") }
         assertEquals("EULA_ACCEPTANCE", terms.exceptionOrNull()?.message)
         assertEquals("bad_code", runCatching { app.call("stores.code", obj("shop" to "epic", "code" to "hello")) }.exceptionOrNull()?.message)
         app.call("stores.code", obj("shop" to "epic", "code" to login))

@@ -72,6 +72,10 @@ data class SteamSettings(
 @Serializable
 data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = true)
 
+/** What to be told about: the shop of the day, a wished skin in it, the night market. */
+@Serializable
+data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true)
+
 @Serializable
 data class StoreSettings(val autoClaim: Boolean = true)
 
@@ -86,6 +90,7 @@ data class Settings(
     val twitch: TwitchSettings = TwitchSettings(),
     val steam: SteamSettings = SteamSettings(),
     val dst: DstSettings = DstSettings(),
+    val valorant: ValorantSettings = ValorantSettings(),
     /** By shop id; a missing one has the defaults. */
     val stores: Map<String, StoreSettings> = emptyMap(),
 )

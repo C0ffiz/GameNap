@@ -19,6 +19,7 @@ import io.github.c0ffiz.gamenap.core.Updates
 import io.github.c0ffiz.gamenap.core.stores.EpicEndpoints
 import io.github.c0ffiz.gamenap.core.stores.GogEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
+import io.github.c0ffiz.gamenap.core.valorant.RiotEndpoints
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.File
 import java.security.Security
@@ -30,6 +31,7 @@ open class MinerApplication : Application() {
     protected open val twitchEndpoints = TwitchEndpoints()
     protected open val epicEndpoints = EpicEndpoints()
     protected open val gogEndpoints = GogEndpoints()
+    protected open val riotEndpoints = RiotEndpoints()
     protected open val updatesUrl = Updates.LATEST
 
     lateinit var miner: MinerApp
@@ -65,6 +67,7 @@ open class MinerApplication : Application() {
             twitchEndpoints = twitchEndpoints,
             epicEndpoints = epicEndpoints,
             gogEndpoints = gogEndpoints,
+            riotEndpoints = riotEndpoints,
             updatesUrl = updatesUrl,
         )
         createChannels()

@@ -68,6 +68,6 @@ class AppTest {
             }
         }
         for ((topic, value) in expected) if (value !is JsonArray) compare(topic, value, app.snapshot(topic))
-        assertEquals(emptyList<String>(), missing.filterNot { it.startsWith("history.secondsByDay") })
+        assertEquals(emptyList<String>(), missing.filterNot { it.startsWith("history.secondsByDay") || it.startsWith("valorant.tiers") })
     }
 }

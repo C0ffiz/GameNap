@@ -37,6 +37,7 @@ import io.github.c0ffiz.gamenap.core.stores.Pages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -127,6 +128,13 @@ class StorePages(private val context: Context) : Pages {
         }
     }
 
+    override fun cookies(site: String): String? = CookieManager.getInstance().getCookie(site)
+
+    override fun keepCookies(site: String, headers: List<String>) {
+        for (cookie in headers) CookieManager.getInstance().setCookie(site, cookie)
+        CookieManager.getInstance().flush()
+    }
+
     override fun wakeAt(time: Long?) {
         val jobs = context.getSystemService(JobScheduler::class.java)
         if (time == null) return jobs.cancel(JOB)
@@ -153,7 +161,7 @@ class StoreVisitService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val miner = (application as MinerApplication).miner
         visit = miner.scope.launch {
-            runCatching { miner.checkStores() } // also schedules the next one
+            runCatching { miner.visits() } // also schedules the next one
             jobFinished(params, false)
         }
         return true
@@ -168,6 +176,9 @@ class StoreActivity : Activity() {
     private lateinit var pages: FrameLayout
     private lateinit var hint: TextView
     private var popup: WebView? = null
+
+    /** Every address the page goes through: Riot's carries the answer only for a moment. */
+    private val visited = Channel<String>(Channel.UNLIMITED)
     private val app get() = application as MinerApplication
     private var work: Job? = null
 
@@ -177,7 +188,13 @@ class StoreActivity : Activity() {
         val offer = intent.getStringExtra(OFFER)
         web = storeWebView(this).also(::allowWindows).apply {
             // the sign-in went on: its second window did its part, and GOG doesn't close it
-            webViewClient = object : StoreClient() { override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = closePopup() }
+            webViewClient = object : StoreClient() {
+                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { visited.trySend(url); closePopup() }
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (request.isForMainFrame) visited.trySend(request.url.toString())
+                    return super.shouldOverrideUrlLoading(view, request)
+                }
+            }
         }
         pages = FrameLayout(this).apply { addView(web) }
         val density = resources.displayMetrics.density
@@ -188,6 +205,7 @@ class StoreActivity : Activity() {
             visibility = if (offer == null) View.GONE else View.VISIBLE
         }
         say(R.string.claim_working)
+        if (shop == "valorant") { say(R.string.riot_stay_signed_in); hint.visibility = View.VISIBLE }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF0B0912.toInt())
@@ -235,12 +253,13 @@ class StoreActivity : Activity() {
 
     private suspend fun signIn(shop: String) {
         val page = WebPage(web)
-        page.open(app.miner.stores.loginUrl(shop))
+        page.open(app.miner.signInPage(shop))
         while (true) {
-            delay(700)
-            val text = page.run("document.body && document.body.innerText.length < 4000 ? document.body.innerText : ''")
+            val passed = withTimeoutOrNull(700) { visited.receive() }
+            val url = passed ?: web.url.orEmpty()
+            val text = if (passed != null) "" else page.run("document.body && document.body.innerText.length < 4000 ? document.body.innerText : ''")
             try {
-                if (!app.miner.storeSignIn(shop, web.url.orEmpty(), text)) continue
+                if (!app.miner.signIn(shop, url, text)) continue
                 CookieManager.getInstance().flush()
                 return finish()
             } catch (e: CancellationException) {
@@ -251,7 +270,7 @@ class StoreActivity : Activity() {
                 hint.visibility = View.VISIBLE
                 delay(5_000)
                 // codes work once: get a new one. Other problems (new terms to accept) are explained on this page
-                if (e is IOException) page.open(app.miner.stores.loginUrl(shop))
+                if (e is IOException) page.open(app.miner.signInPage(shop))
             }
         }
     }

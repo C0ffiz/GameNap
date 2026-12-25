@@ -15,6 +15,8 @@ import io.github.c0ffiz.gamenap.core.stores.StoresEngine
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEndpoints
 import io.github.c0ffiz.gamenap.core.twitch.TwitchEngine
 import io.github.c0ffiz.gamenap.core.twitch.TwitchLogin
+import io.github.c0ffiz.gamenap.core.valorant.RiotEndpoints
+import io.github.c0ffiz.gamenap.core.valorant.ValorantEngine
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
@@ -58,6 +60,7 @@ class MinerApp(
     twitchEndpoints: TwitchEndpoints = TwitchEndpoints(),
     epicEndpoints: EpicEndpoints = EpicEndpoints(),
     gogEndpoints: GogEndpoints = GogEndpoints(),
+    riotEndpoints: RiotEndpoints = RiotEndpoints(),
     /** Length of a second when claiming in a store's page; tests shorten it. */
     claimSecond: Long = 1_000,
     updatesUrl: String = Updates.LATEST,
@@ -77,7 +80,8 @@ class MinerApp(
     val twitch = TwitchEngine(this, scope, twitchEndpoints)
     val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
     val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
-    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints), GogShop(this, dataDir, gogEndpoints)), platform.pages, claimSecond)
+    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints), GogShop(this, dataDir, gogEndpoints)), platform.pages, claimSecond, nextAt = { wakeAt("stores", it) })
+    val valorant = ValorantEngine(this, scope, dataDir, platform.pages, riotEndpoints, nextAt = { wakeAt("valorant", it) })
 
     val updates = Updates(this, scope, dataDir, version, platform.installUpdate, updatesUrl)
 
@@ -146,6 +150,8 @@ class MinerApp(
         steam.update()
         stores.allowed = !(s.wifiOnly && metered) // a short visit now and then: not held back like farming
         stores.update()
+        valorant.allowed = stores.allowed
+        valorant.update()
         checkActive()
         TOPICS.forEach(::touch)
     }
@@ -205,9 +211,20 @@ class MinerApp(
 
     private suspend fun <T> onEngine(block: suspend () -> T): T = withContext(scope.coroutineContext.minusKey(Job)) { block() }
 
+    private val wakes = HashMap<String, Long>()
+
+    /** One alarm for everybody: the earliest visit. */
+    private fun wakeAt(who: String, time: Long?) {
+        if (time == null) wakes.remove(who) else wakes[who] = time
+        platform.pages?.wakeAt(wakes.values.minOrNull())
+    }
+
     /** For the system's wake-up: returns when the visits (and claims) that are due are done. */
-    suspend fun checkStores() = onEngine { stores.check() }
-    suspend fun storeSignIn(shop: String, url: String, pageText: String): Boolean = onEngine { stores.signIn(shop, url, pageText) }
+    suspend fun visits() = onEngine { stores.check(); valorant.check() }
+
+    /** Pages where the user signs in: a shop's, or "valorant". */
+    fun signInPage(site: String): String = if (site == "valorant") valorant.loginUrl else stores.loginUrl(site)
+    suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (site == "valorant") valorant.signIn(url) else stores.signIn(site, url, pageText) }
     suspend fun claimOnScreen(page: Page, shop: String, offer: String, onStep: (String) -> Unit): ClaimEnd = onEngine { stores.claimOnScreen(page, shop, offer, onStep) }
 
     // ---------------------------------------------------------------- UI
@@ -223,6 +240,7 @@ class MinerApp(
         "stores" -> stores.snapshot()
         "storeLibrary" -> stores.librarySnapshot()
         "history" -> json.encodeToJsonElement(History.serializer(), history.value)
+        "valorant" -> valorant.snapshot()
         "update" -> updates.snapshot()
         "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
         "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
@@ -280,7 +298,14 @@ class MinerApp(
             "update.check" -> { val found = updates.check(force = true); updates.reopen(); JsonPrimitive(found) }
             "update.download" -> { updates.download(); JsonNull }
             "update.close" -> { updates.close(); JsonNull }
-            "stores.loginUrl" -> JsonPrimitive(stores.loginUrl(args.str("shop")!!))
+            "valorant.refresh" -> { valorant.refresh(force = args.bool("force") == true); JsonNull }
+            "valorant.token" -> JsonPrimitive(valorant.signIn(args.str("url").orEmpty()))
+            "valorant.logout" -> { valorant.signOut(); JsonNull }
+            "valorant.wish" -> { valorant.wish(args.str("id")!!, args.bool("on") == true); JsonNull }
+            "valorant.skins" -> valorant.skins()
+            "valorant.skin" -> valorant.skin(args.str("id")!!)
+            "valorant.match" -> valorant.match(args.str("id")!!)
+            "stores.loginUrl" -> JsonPrimitive(signInPage(args.str("shop")!!))
             "stores.code" -> { stores.signInWithCode(args.str("shop")!!, args.str("code").orEmpty()); JsonNull }
             "stores.logout" -> { stores.signOut(args.str("shop")!!); JsonNull }
             "stores.refresh" -> { scope.launch { stores.check(force = true) }; JsonNull }
@@ -296,6 +321,7 @@ class MinerApp(
                     dst.state.klei!!.let { "${it.earned}/${it.limit}" }
                 }
                 stores.diagnose(d)
+                valorant.diagnose(d)
                 d.result()
             }
             "history.clear" -> { history.update { it.copy(events = emptyList()) }; touch("history"); JsonNull }
@@ -306,6 +332,6 @@ class MinerApp(
     }
 
     companion object {
-        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "update", "history", "log")
+        val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "valorant", "update", "history", "log")
     }
 }

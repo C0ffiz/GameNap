@@ -1,0 +1,134 @@
+package io.github.c0ffiz.gamenap.core.valorant
+
+import io.github.c0ffiz.gamenap.core.*
+import io.github.c0ffiz.gamenap.core.stores.Pages
+import io.github.c0ffiz.gamenap.core.stores.SignedOut
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonElement
+import java.io.IOException
+import java.net.URLDecoder
+
+class RiotEndpoints(
+    val auth: String = "https://auth.riotgames.com",
+    val entitlements: String = "https://entitlements.auth.riotgames.com",
+    val geo: String = "https://riot-geo.pas.si.riotgames.com",
+    val catalog: String = "https://valorant-api.com/v1",
+    val playerData: (shard: String) -> String = { "https://pd.$it.a.pvp.net" },
+)
+
+/**
+ * A Riot account, signed in on Riot's own page. The access token lasts an hour and stays in memory; a new one
+ * comes from the cookies that page left in the WebView ("stay signed in"). How it works was learned from
+ * ValoStax (MIT, github.com/sapph1rer/ValoStax) and valorant-api-docs (MIT).
+ */
+internal class RiotSession(private val host: Host, private val pages: Pages?, private val urls: RiotEndpoints, private val clientVersion: suspend () -> String) {
+    private val turn = Mutex()
+    private var access: String? = null
+    private var entitlement = ""
+    private var until = 0L
+
+    val signedIn get() = host.secrets.get("riot.id") != null
+    val puuid get() = host.secrets.get("riot.id").orEmpty()
+    val region get() = host.secrets.get("riot.region").orEmpty()
+    private val shard get() = if (region in setOf("br", "latam")) "na" else region
+
+    /** The address that ends on `…/opt_in#access_token=…`; [Triple] of name, tag and region once it did. */
+    suspend fun start(url: String): Triple<String, String, String>? {
+        val answer = fragment(url) ?: return null
+        turn.withLock { accept(answer) }
+        val me = authorized("GET", "${urls.auth}/userinfo")
+        val geo = authorized("PUT", "${urls.geo}/pas/v1/product/valorant", obj("id_token" to answer["id_token"]).toString())
+        val region = geo.obj("affinities").str("live") ?: throw IOException("no region for this account")
+        host.secrets.set("riot.region", region)
+        host.secrets.set("riot.id", me.str("sub") ?: throw IOException("no player id"))
+        val account = me.obj("acct")
+        return Triple(account.str("game_name").orEmpty(), account.str("tag_line").orEmpty(), region)
+    }
+
+    fun forget() {
+        access = null
+        host.secrets.set("riot.id", null)
+        host.secrets.set("riot.region", null)
+    }
+
+    private suspend fun accept(answer: Map<String, String>) {
+        access = answer.getValue("access_token")
+        until = System.currentTimeMillis() + (answer["expires_in"]?.toLongOrNull() ?: 3600) * 1000
+        entitlement = authorized("POST", "${urls.entitlements}/api/token/v1", "{}").str("entitlements_token") ?: throw IOException("no entitlement")
+    }
+
+    private suspend fun authorized(method: String, url: String, body: String? = null): JsonElement {
+        val answer = host.http.request(method, url, mapOf("Authorization" to "Bearer $access"), body, maxTries = 3)
+        if (!answer.ok) throw IOException("Riot sign-in: HTTP ${answer.status}")
+        return json.parseToJsonElement(answer.body)
+    }
+
+    private suspend fun ready() = turn.withLock {
+        if (!signedIn) throw SignedOut("not signed in")
+        if (access != null && System.currentTimeMillis() < until - 3 * 60_000) return@withLock
+        accept(renewOverHttp() ?: renewInPage())
+    }
+
+    /** What a browser does when it comes back to the page, without loading it. */
+    private suspend fun renewOverHttp(): Map<String, String>? {
+        val cookies = pages?.cookies(urls.auth) ?: return null
+        val answer = runCatching { host.http.request("GET", LOGIN, mapOf("Cookie" to cookies, "User-Agent" to BROWSER), maxTries = 2, followRedirects = false, base = urls.auth) }.getOrNull() ?: return null
+        val found = fragment(answer.location.orEmpty()) ?: return null
+        pages.keepCookies(urls.auth, answer.setCookies) // they are renewed too, or the session would end in a week
+        return found
+    }
+
+    private suspend fun renewInPage(): Map<String, String> {
+        val pages = pages ?: throw SignedOut("session expired")
+        var found: Map<String, String>? = null
+        var loginPage = 0
+        pages.hidden { page ->
+            page.open(urls.auth + LOGIN)
+            for (i in 1..150) {
+                val url = page.run("location.href")
+                found = fragment(url)
+                loginPage = if ("//authenticate." in url) loginPage + 1 else 0
+                if (found != null || loginPage > 15) break
+                delay(200)
+            }
+        }
+        found?.let { return it }
+        if (loginPage > 15) { forget(); throw SignedOut("session expired") }
+        throw IOException("Riot didn't renew the session")
+    }
+
+    /** One of Riot's player endpoints; [path] may use `{me}`. */
+    suspend fun call(method: String, path: String, body: String? = null): JsonElement {
+        for (again in listOf(true, false)) {
+            ready()
+            val used = access
+            val headers = mapOf(
+                "Authorization" to "Bearer $used", "X-Riot-Entitlements-JWT" to entitlement,
+                "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion(),
+            )
+            val answer = host.http.request(method, urls.playerData(shard) + path.replace("{me}", puuid), headers, body, maxTries = 3)
+            if (answer.ok) return json.parseToJsonElement(answer.body)
+            val code = runCatching { json.parseToJsonElement(answer.body).str("errorCode") }.getOrNull().orEmpty()
+            if (again && (answer.status == 401 || code == "BAD_CLAIMS")) { if (access == used) access = null; continue } // unless somebody renewed it meanwhile
+            throw IOException(if (code == "SCHEDULED_DOWNTIME") "maintenance" else "HTTP ${answer.status} $code from ${path.substringBefore('?').split('/').filter { it.isNotEmpty() && it != "{me}" }.take(3).joinToString("/")}")
+        }
+        throw IOException("not reached")
+    }
+
+    companion object {
+        const val LOGIN = "/authorize?redirect_uri=https%3A%2F%2Fplayvalorant.com%2Fopt_in&client_id=play-valorant-web-prod&response_type=token%20id_token&nonce=1&scope=account%20openid"
+        private const val BROWSER = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+
+        /** {"platformType":"PC",…}: Riot's store answers only to a platform it knows. */
+        private const val PLATFORM = "ew0KCSJwbGF0Zm9ybVR5cGUiOiAiUEMiLA0KCSJwbGF0Zm9ybU9TIjogIldpbmRvd3MiLA0KCSJwbGF0Zm9ybU9TVmVyc2lvbiI6ICIxMC4wLjE5MDQyLjEuMjU2LjY0Yml0IiwNCgkicGxhdGZvcm1DaGlwc2V0IjogIlVua25vd24iDQp9"
+
+        /** The tokens in the address Riot sends the browser back to; only from that address. */
+        fun fragment(url: String): Map<String, String>? {
+            if (!url.startsWith("https://playvalorant.com/")) return null
+            val values = url.substringAfter('#', "").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
+            return values.takeIf { !it["access_token"].isNullOrEmpty() }
+        }
+    }
+}
