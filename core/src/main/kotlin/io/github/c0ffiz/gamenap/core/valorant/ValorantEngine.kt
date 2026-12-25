@@ -10,6 +10,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,12 +19,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.UUID
 import kotlin.random.Random
 
 /** Something for sale; [was]: price before a discount. */
-@Serializable data class Sale(val item: String, val cost: Int, val currency: String, val was: Int = 0)
+@Serializable data class Sale(
+    val item: String, val cost: Int, val currency: String, val was: Int = 0,
+    /** What to order to pay exactly [cost]; empty if that isn't certain. */
+    val offer: String = "",
+)
 @Serializable data class Bundle(val id: String, val cost: Int, val was: Int, val ends: Long, val items: List<Sale>)
 @Serializable data class ValorantShop(
     val at: Long, val daily: List<Sale>, val dailyEnds: Long, val accessories: List<Sale>, val accessoriesEnd: Long,
@@ -55,17 +62,17 @@ data class ValorantState(
  * reads; whatever Riot punishes third-party apps for (locking agents, leaving games, showing hidden names,
  * faking ranks) stays out on purpose.
  */
-class ValorantEngine(
+class ValorantEngine internal constructor(
     private val host: Host, private val scope: CoroutineScope, private val dataDir: File, private val pages: Pages?,
-    private val urls: RiotEndpoints = RiotEndpoints(),
+    private val catalog: ValorantCatalog, private val urls: RiotEndpoints = RiotEndpoints(), private val second: Long = 1_000,
     /** Tells when the shop should be read again; null: never. */
     private val nextAt: (Long?) -> Unit = {},
 ) {
     private val log get() = host.log
     private val store = Store(File(dataDir, "valorant.json"), ValorantState.serializer(), ValorantState())
-    private val catalog = ValorantCatalog(host, dataDir, urls.catalog)
     private val riot = RiotSession(host, pages, urls, catalog::clientVersion)
     private val turn = Mutex()
+    private val buying = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var loop: Job? = null
     private var nextCheck = 0L
@@ -77,6 +84,7 @@ class ValorantEngine(
     private val gone = HashSet<String>()
 
     val signedIn get() = riot.signedIn
+    val puuid get() = riot.puuid
     val state get() = store.value
     val loginUrl = urls.auth + RiotSession.LOGIN
     val sites = listOf("https://auth.riotgames.com", "https://authenticate.riotgames.com", "https://account.riotgames.com", "https://playvalorant.com")
@@ -217,6 +225,54 @@ class ValorantEngine(
         }
     }
 
+    /**
+     * Spends the account's currency, only when the user says so: [cost] and [currency] are what the user saw and
+     * accepted. The shop is read again right before, and anything different stops the order.
+     */
+    suspend fun buy(id: String, cost: Int, currency: String): JsonElement = buying.withLock {
+        catalog.ready()
+        readShop()
+        val data = catalog.data
+        val shop = state.shop!!
+        val same = (shop.daily + shop.night + shop.accessories).filter { (data.skin(it.item)?.id ?: it.item) == id }
+        val sale = same.firstOrNull { it.cost == cost && it.currency == currency } ?: throw IllegalStateException(if (same.isEmpty()) "buy_gone" else "buy_price")
+        if (sale.offer.isEmpty()) throw IllegalStateException("buy_unsure")
+        val name = data.skin(sale.item)?.name ?: data.things[sale.item]?.name.orEmpty()
+        val skin = data.skin(sale.item) != null
+        if (skin) { readOwned(); if (id in state.owned) throw IllegalStateException("buy_owned") }
+        val before = state.wallet[currency] ?: 0
+        if (before < cost) throw IllegalStateException("buy_balance")
+        log.info("valorant", "ordering $name for $cost")
+        val status = try {
+            // once: if the answer gets lost, the balance tells what happened, and nothing is ordered twice
+            val order = riot.call("POST", "/store/v1/order/", obj("XID" to UUID.randomUUID().toString(), "OfferID" to sale.offer).toString(), once = true)
+            var status = order.str("Status").orEmpty()
+            val number = order.str("OrderID")
+            for (i in 1..20) if (status == "ACCEPTED" && number != null) {
+                delay(second)
+                status = maybe { riot.call("GET", "/store/v1/order/$number").str("Status") } ?: status
+            }
+            status
+        } catch (e: IOException) {
+            log.warn("valorant", "order: ${e.message}")
+            if (e.message.orEmpty().startsWith("HTTP 4")) "FAILED" else ""
+        }
+        for (i in 1..3) {
+            maybe { readShop() }
+            if (skin) maybe { readOwned() }
+            if (status == "FAILED" || (state.wallet[currency] ?: 0) != before) break
+            delay(2 * second)
+        }
+        val paid = before - (state.wallet[currency] ?: 0)
+        log.info("valorant", "order ${status.ifEmpty { "without an answer" }}, paid $paid")
+        if (paid <= 0 && !(skin && id in state.owned)) throw IllegalStateException(if (status == "FAILED") "buy_refused" else "buy_unknown")
+        host.event(Event(System.currentTimeMillis(), "valorant", "bought", name, "", data.skin(sale.item)?.image ?: data.things[sale.item]?.image.orEmpty()), notify = false)
+        obj("paid" to paid, "left" to (state.wallet[currency] ?: 0))
+    }
+
+    /** The account is gone from the app. */
+    fun close() { loop?.cancel(); loop = null; nextAt(null) }
+
     fun wish(id: String, on: Boolean) = change { it.copy(wishlist = if (on) it.wishlist + id else it.wishlist - id) }
 
     // ---------------------------------------------------------------- profile, career, pass, skins
@@ -299,7 +355,7 @@ class ValorantEngine(
         return obj(
             "id" to (skin?.id ?: sale.item), "name" to (skin?.name ?: thing?.name ?: "?"), "image" to (skin?.image ?: thing?.image.orEmpty()), "kind" to (if (skin != null) "skin" else thing?.kind ?: "?"),
             "tier" to skin?.tier.orEmpty(), "cost" to sale.cost, "was" to sale.was, "currency" to sale.currency,
-            "owned" to (skin != null && skin.id in state.owned), "wished" to (skin != null && skin.id in state.wishlist),
+            "canBuy" to sale.offer.isNotEmpty(), "owned" to (skin != null && skin.id in state.owned), "wished" to (skin != null && skin.id in state.wishlist),
         )
     }
 
@@ -311,7 +367,7 @@ class ValorantEngine(
         fun reward(level: PassLevel) = (data.skin(level.item)?.let { it.name to it.image } ?: data.things[level.item]?.let { it.name to it.image }).let { obj("name" to it?.first.orEmpty(), "image" to it?.second.orEmpty()) }
         return obj(
             "loggedIn" to signedIn, "name" to s.name, "tag" to s.tag, "region" to riot.region, "problem" to problem, "busy" to busy.toList(), "level" to s.level,
-            "card" to data.things[s.card]?.wide.orEmpty(), "title" to data.things[s.title]?.name.orEmpty(),
+            "card" to data.things[s.card]?.wide.orEmpty(), "face" to data.things[s.card]?.image.orEmpty(), "title" to data.things[s.title]?.name.orEmpty(),
             "wallet" to obj("vp" to (s.wallet[VP] ?: 0), "rp" to (s.wallet[RP] ?: 0), "kc" to (s.wallet[KC] ?: 0)),
             "icons" to obj("vp" to data.things[VP]?.image, "rp" to data.things[RP]?.image, "kc" to data.things[KC]?.image),
             "tiers" to data.tiers.mapValues { (_, t) -> obj("name" to t.name, "color" to t.color, "icon" to t.icon, "rank" to t.rank) },
@@ -376,7 +432,7 @@ class ValorantEngine(
             fun price(cost: JsonObject?) = (cost?.entries?.firstOrNull { it.key == VP } ?: cost?.entries?.firstOrNull()).let { (it?.key ?: VP) to (it?.value?.toString()?.toIntOrNull() ?: 0) }
             fun sale(offer: JsonElement?): Sale? {
                 val item = offer.arr("Rewards").firstOrNull().str("ItemID") ?: offer.str("OfferID") ?: return null
-                return price(offer.obj("Cost")).let { (currency, cost) -> Sale(item, cost, currency) }
+                return price(offer.obj("Cost")).let { (currency, cost) -> Sale(item, cost, currency, offer = if (offer.bool("IsDirectPurchase") == false) "" else offer.str("OfferID").orEmpty()) }
             }
             val panel = answer.obj("SkinsPanelLayout")
             val accessory = answer.obj("AccessoryStore")
@@ -386,7 +442,8 @@ class ValorantEngine(
                 at = now, daily = panel.arr("SingleItemStoreOffers").mapNotNull(::sale), dailyEnds = ends(panel.long("SingleItemOffersRemainingDurationInSeconds")),
                 accessories = accessory.arr("AccessoryStoreOffers").mapNotNull { sale(it.obj("Offer")) }, accessoriesEnd = ends(accessory.long("AccessoryStoreRemainingDurationInSeconds")),
                 night = night.arr("BonusStoreOffers").mapNotNull { o ->
-                    sale(o.obj("Offer"))?.let { it.copy(cost = price(o.obj("DiscountCosts")).second, was = it.cost) }
+                    // the discount has an order number of its own; the skin's would be charged in full
+                    sale(o.obj("Offer"))?.let { it.copy(cost = price(o.obj("DiscountCosts")).second, was = it.cost, offer = o.str("BonusOfferID").orEmpty()) }
                 }, nightEnds = ends(night.long("BonusStoreRemainingDurationInSeconds")),
                 bundles = (featured.arr("Bundles").ifEmpty { listOfNotNull(featured.obj("Bundle")) }).map { b ->
                     val items = b.arr("Items").map { i -> Sale(i.obj("Item").str("ItemID").orEmpty(), i.int("DiscountedPrice") ?: 0, i.str("CurrencyID") ?: VP, i.int("BasePrice") ?: 0) }

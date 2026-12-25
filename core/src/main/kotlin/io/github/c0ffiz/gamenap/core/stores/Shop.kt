@@ -1,5 +1,6 @@
 package io.github.c0ffiz.gamenap.core.stores
 
+import io.github.c0ffiz.gamenap.core.seat
 import kotlinx.serialization.Serializable
 
 /** A game a shop is giving away now or soon. */
@@ -35,7 +36,11 @@ class SignedOut(why: String) : Exception(why)
  * colour in ui/app.js (SHOPS). Schedule, claiming, notifications, screens and sign-in page are shared.
  */
 interface Shop {
+    /** `epic`; with more accounts also `epic@2`… */
     val id: String
+
+    /** Who is signed in, for the shop; null signed out. */
+    val account: String?
     val loggedIn: Boolean
     val user: String
 
@@ -70,4 +75,9 @@ interface Shop {
     val describeScript: String
 
     suspend fun check(): String
+}
+
+/** One more account of a shop: the same shop under its own name. */
+internal class AccountShop(shop: Shop, account: String) : Shop by shop {
+    override val id = seat(shop.id, account)
 }

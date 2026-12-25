@@ -16,7 +16,9 @@ private val now = System.currentTimeMillis()
 private fun at(hours: Int) = Instant.ofEpochMilli(now + hours * 3_600_000L).toString()
 
 /** Epic's account, library, catalogue and promotions on one local server. */
-private class FakeEpic : Dispatcher() {
+internal class FakeEpic : Dispatcher() {
+    /** Who signs in next: id and name. */
+    @Volatile var person = "acc" to "Tester"
     val requests = CopyOnWriteArrayList<String>()
     val owned = CopyOnWriteArrayList(listOf("ns-old"))
     @Volatile var refresh = "refresh-1"
@@ -48,7 +50,7 @@ private class FakeEpic : Dispatcher() {
                 "refresh_token=" in body && (!sessionAlive || refresh !in body) -> MockResponse(code = 400, body = """{"errorCode":"errors.com.epicgames.account.auth_token.invalid_refresh_token"}""")
                 else -> {
                     refresh = "refresh-${refresh.substringAfter('-').toInt() + 1}"
-                    MockResponse(body = obj("access_token" to "access", "expires_in" to 28800, "refresh_token" to refresh, "account_id" to "acc", "displayName" to "Tester").toString())
+                    MockResponse(body = obj("access_token" to "access", "expires_in" to 28800, "refresh_token" to refresh, "account_id" to person.first, "displayName" to person.second).toString())
                 }
             }
             path == "/promotions" -> MockResponse(body = obj("data" to obj("Catalog" to obj("searchStore" to obj("elements" to listOf(
@@ -56,7 +58,7 @@ private class FakeEpic : Dispatcher() {
                 element("sale", "ns-sale", -20, 50, percent = 50), element("gone", "ns-gone", -90, -50), obj("title" to "no promotion", "promotions" to null),
             ))))).toString())
             !signedIn -> MockResponse(code = 401, body = "{}")
-            path == "/account/public/account/acc" -> MockResponse(body = """{"displayName":"Tester","country":"BR"}""")
+            path.startsWith("/account/public/account/") -> MockResponse(body = """{"displayName":"${person.second}","country":"BR"}""")
             path == "/account/oauth/exchange" -> MockResponse(body = """{"code":"one-time"}""")
             path == "/library/items" -> {
                 val second = request.url.queryParameter("cursor") == "c2"
@@ -104,7 +106,7 @@ private class FakeGog : Dispatcher() {
 }
 
 /** A page that answers with a script of steps; the last one repeats. */
-private class FakePage(vararg val steps: String) : Page {
+internal class FakePage(vararg val steps: String) : Page {
     val opened = CopyOnWriteArrayList<String>()
     val looks = CopyOnWriteArrayList<Boolean>() // per step: whether it was allowed to press
     private var next = 0
@@ -112,7 +114,10 @@ private class FakePage(vararg val steps: String) : Page {
     override suspend fun run(script: String): String { looks += script.trimEnd().endsWith("(true)"); return steps[minOf(next++, steps.size - 1)] }
 }
 
-private class FakePages(val page: () -> Page) : Pages {
+internal class FakePages(val page: () -> Page) : Pages {
+    /** The browser profile of each hidden page and each sign-out. */
+    val seats = CopyOnWriteArrayList<String>()
+    override fun of(seat: String): Pages = also { seats += seat }
     @Volatile var used = 0
     @Volatile var wake: Long? = null
     val forgotten = CopyOnWriteArrayList<String>()

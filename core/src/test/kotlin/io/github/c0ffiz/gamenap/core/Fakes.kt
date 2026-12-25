@@ -104,7 +104,10 @@ class FakeTwitch : Dispatcher() {
                 val answers = ops.map(::answer)
                 MockResponse(body = (if (body is JsonArray) toJson(answers) else answers.first()).toString())
             }
-            path == "/oauth2/validate" -> if (tokenValid) MockResponse(body = """{"user_id":"123","login":"tester","client_id":"kd1unb4b3q4t58fwlpcbzcbnm76a8fp"}""") else MockResponse(code = 401, body = "{}")
+            path == "/oauth2/validate" -> if (tokenValid) {
+                val second = request.headers["Authorization"].orEmpty().endsWith("def")
+                MockResponse(body = """{"user_id":"${if (second) 456 else 123}","login":"${if (second) "second" else "tester"}","client_id":"kd1unb4b3q4t58fwlpcbzcbnm76a8fp"}""")
+            } else MockResponse(code = 401, body = "{}")
             path.startsWith("/api/channel/hls/") -> MockResponse(body = "#EXTM3U\n$url/playlist.m3u8")
             path == "/playlist.m3u8" -> MockResponse(body = "#EXTM3U\n$url/segment1.ts\n$url/segment2.ts\n")
             path.startsWith("/segment") -> { segmentsWatched++; MockResponse() }

@@ -15,8 +15,12 @@ class Diagnostics(private val header: String, private val log: Log) {
     private class Check(val name: String, val ok: Boolean?, val detail: String)
     private val checks = ArrayList<Check>()
 
+    /** Tells the accounts of a service apart, by number: no names in the report. */
+    var account = ""
+
     /** Runs [block]; its answer is the detail, an exception a failure, [Skip] neither. */
-    suspend fun check(name: String, block: suspend () -> String) {
+    suspend fun check(what: String, block: suspend () -> String) {
+        val name = seat(what, account)
         checks += try {
             Check(name, true, withTimeout(40_000) { block() })
         } catch (e: Skip) {

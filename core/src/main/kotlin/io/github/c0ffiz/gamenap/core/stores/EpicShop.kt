@@ -39,6 +39,7 @@ class EpicShop(private val host: Host, dataDir: File, private val urls: EpicEndp
 
     override val id = "epic"
     override val loggedIn get() = session.signedIn
+    override val account get() = session.account
     override val user get() = store.value.user
     override val sites = listOf("https://www.epicgames.com", "https://store.epicgames.com", "https://epicgames.com")
     private val locale get() = host.settings.language.let { if (it == "en") "en-US" else it }

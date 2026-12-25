@@ -52,16 +52,19 @@ class Http(val client: OkHttpClient, private val log: Log) {
         okhttp: OkHttpClient = client,
         /** False: the answer is the redirect itself ([HttpResponse.location]). */
         followRedirects: Boolean = true,
+        /** Something that must not happen twice (an order): OkHttp itself sends a request again when a connection breaks. */
+        once: Boolean = false,
         /** Put before [url]. */
         base: String = "",
     ): HttpResponse {
-        val caller = if (followRedirects) okhttp else okhttp.newBuilder().followRedirects(false).build()
+        val caller = if (followRedirects && !once) okhttp else okhttp.newBuilder().followRedirects(followRedirects && !once).retryOnConnectionFailure(!once).build()
         val request = Request.Builder().url(base + url).apply {
             headers.forEach { (k, v) -> header(k, v) }
             method(method, body?.toByteArray()?.toRequestBody(contentType.toMediaType()))
         }.build()
         val shown = "$method ${request.url.host}${request.url.encodedPath.take(40)}" // no query: it may hold tokens
         val backoff = Backoff()
+        val maxTries = if (once) 1 else maxTries
         while (true) {
             val problem = try {
                 val answer = caller.newCall(request).await()

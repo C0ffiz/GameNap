@@ -91,12 +91,18 @@ data class Settings(
     val steam: SteamSettings = SteamSettings(),
     val dst: DstSettings = DstSettings(),
     val valorant: ValorantSettings = ValorantSettings(),
-    /** By shop id; a missing one has the defaults. */
+    /** By shop account (`epic`, `epic@2`); a missing one has the defaults. */
     val stores: Map<String, StoreSettings> = emptyMap(),
+    /** Accounts beyond the first of each service (whose own settings are in their folder), and nicknames. */
+    val accounts: List<AccountRef> = emptyList(),
 )
 
 @Serializable
-data class Event(val time: Long, val service: String, val kind: String, val title: String, val detail: String = "", val image: String = "")
+data class Event(
+    val time: Long, val service: String, val kind: String, val title: String, val detail: String = "", val image: String = "",
+    /** Whose it is: the name (only if there is more than one account) and the id of [AccountRef]. */
+    val account: String = "", val seat: String = "",
+)
 
 @Serializable
 data class History(

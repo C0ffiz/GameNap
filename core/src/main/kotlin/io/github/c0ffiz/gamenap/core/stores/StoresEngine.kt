@@ -32,6 +32,12 @@ data class StoresState(val shops: Map<String, ShopState> = emptyMap())
 
 /** Browser pages of the device; null [hidden] on a computer, where claiming is left to the user's browser. */
 interface Pages {
+    /** The same browser as another person: cookies of [seat] (`epic@2`), apart from everybody else's. */
+    fun of(seat: String): Pages = this
+
+    /** Whether [of] really keeps accounts apart on this device. */
+    val separate: Boolean get() = true
+
     /** Runs [use] with a page nobody sees. */
     suspend fun hidden(use: suspend (Page) -> Unit)
     fun forget(sites: List<String>)
@@ -54,13 +60,14 @@ class StoresEngine(
     private val host: Host,
     private val scope: CoroutineScope,
     dataDir: File,
-    val shops: List<Shop>,
+    shops: List<Shop>,
     private val pages: Pages?,
     private val second: Long = 1_000,
     /** Tells when the next visit is due; null: none. */
     private val nextAt: (Long?) -> Unit = {},
 ) {
     private val log get() = host.log
+    var shops = shops; private set
     private val store = Store(File(dataDir, "stores.json"), StoresState.serializer(), StoresState())
     private val turn = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -80,6 +87,24 @@ class StoresEngine(
         store.update { it.copy(shops = it.shops + (id to block(it.shops[id] ?: ShopState()))) }
         host.touch("stores")
     }
+    fun accountsChanged(now: List<Shop>) {
+        for (gone in shops.map { it.id } - now.map { it.id }.toSet()) {
+            nextVisit.remove(gone); problems.remove(gone)
+            store.update { it.copy(shops = it.shops - gone) }
+        }
+        shops = now
+        host.touch("stores"); host.touch("storeLibrary")
+    }
+
+    /** The first account of a shop is shown signed out too, with what is free; the others are nothing without a sign-in. */
+    private fun shown() = shops.filter { it.loggedIn || seatId(it.id).isEmpty() }
+    /** The same thing may happen in several accounts: say whose it is. */
+    private fun tell(shop: Shop, event: Event, notify: Boolean = true, record: Boolean = true) {
+        val name = if (shops.count { it.loggedIn && seatBase(it.id) == seatBase(shop.id) } > 1) nameOf(shop) else ""
+        host.event(event.copy(service = seatBase(shop.id), account = name, seat = seatId(shop.id)), notify, record)
+    }
+    fun nameOf(shop: Shop) = host.settings.accounts.firstOrNull { seat(it.service, it.id) == shop.id }?.nick.orEmpty().ifEmpty { shop.user }
+
     private fun auto(id: String) = host.settings.stores[id]?.autoClaim ?: true
     private fun ours(shop: Shop, offer: Offer) = offer.key.isNotEmpty() && state(shop.id).library.any { it.key == offer.key }
 
@@ -97,7 +122,7 @@ class StoresEngine(
     /** Visits the shops that are due; with [force], all of them, signed in or not. */
     suspend fun check(force: Boolean = false) {
         turn.withLock {
-            for (shop in shops) {
+            for (shop in shown()) {
                 if (!allowed && !force) continue
                 if (!shop.loggedIn && !force) { nextVisit.remove(shop.id); continue }
                 if (force || System.currentTimeMillis() >= (nextVisit[shop.id] ?: 0)) visit(shop, force)
@@ -127,7 +152,7 @@ class StoresEngine(
         } catch (e: Exception) {
             log.warn(shop.id, "${e.message ?: e.javaClass.simpleName}")
             problems[shop.id] = if (e is SignedOut) "signed_out" else "error"
-            if (e is SignedOut) host.event(Event(System.currentTimeMillis(), shop.id, "signed_out", ""), record = false)
+            if (e is SignedOut) tell(shop, Event(System.currentTimeMillis(), shop.id, "signed_out", ""), record = false)
             nextVisit[shop.id] = System.currentTimeMillis() + 30 * MINUTE
         } finally {
             busy = null
@@ -150,12 +175,12 @@ class StoresEngine(
             if (!auto(shop.id) || pages == null) {
                 if (before == null) {
                     change(shop.id) { it.copy(claims = it.claims + (offer.id to Claim("seen", now))) }
-                    host.event(Event(now, shop.id, "new_game", offer.title, offer.price, offer.image), record = false)
+                    tell(shop, Event(now, shop.id, "new_game", offer.title, offer.price, offer.image), record = false)
                 }
                 continue
             }
             if (!worthTrying(before, now)) continue
-            val job = scope.launch { guarded(log, shop.id, offer.title) { pages.hidden { claim(it, shop, offer, interactive = false) {} } } }
+            val job = scope.launch { guarded(log, shop.id, offer.title) { pages.of(shop.id).hidden { claim(it, shop, offer, interactive = false) {} } } }
             claimJob = job
             job.join()
             delay(5 * second)
@@ -180,10 +205,10 @@ class StoresEngine(
             log.info(shop.id, "${offer.title}: ${result.end.code} ${result.detail} [${result.steps.joinToString(" > ")}]")
             if (result.page.isNotEmpty()) log.info(shop.id, "page: ${result.page}")
             change(shop.id) { it.copy(claims = it.claims + (offer.id to Claim(result.end.code, now, result.detail, (before?.tries ?: 0) + 1))) }
-            if (result.end == ClaimEnd.CLAIMED) host.event(Event(now, shop.id, "game", offer.title, offer.price, offer.image), notify = !interactive)
+            if (result.end == ClaimEnd.CLAIMED) tell(shop, Event(now, shop.id, "game", offer.title, offer.price, offer.image), notify = !interactive)
             // said once per offer: it is still in the list
             else if (!interactive && result.end in setOf(ClaimEnd.NEEDS_USER, ClaimEnd.SIGNED_OUT) && before?.state != result.end.code) {
-                host.event(Event(now, shop.id, "finish", offer.title, offer.price, offer.image), record = false)
+                tell(shop, Event(now, shop.id, "finish", offer.title, offer.price, offer.image), record = false)
             }
             return result
         } finally {
@@ -206,7 +231,9 @@ class StoresEngine(
     suspend fun signIn(shopId: String, url: String, pageText: String): Boolean = shop(shopId).signIn(url, pageText).also { if (it) signedIn(shopId) }
     suspend fun signInWithCode(shopId: String, text: String) { shop(shopId).signInWithCode(text); signedIn(shopId) }
 
-    private fun signedIn(id: String) {
+    private suspend fun signedIn(id: String) {
+        val me = shop(id)
+        if (shops.any { it.id != id && seatBase(it.id) == seatBase(id) && it.loggedIn && it.account == me.account }) { signOut(id); throw SameAccount() }
         log.info(id, "signed in")
         problems.remove(id)
         nextVisit.remove(id)
@@ -218,7 +245,7 @@ class StoresEngine(
         claimJob?.cancelAndJoin()
         val shop = shop(shopId)
         shop.signOut()
-        pages?.forget(shop.sites)
+        pages?.of(shop.id)?.forget(shop.sites)
         nextVisit.remove(shopId)
         problems.remove(shopId)
         change(shopId) { ShopState(offers = it.offers, offersAt = it.offersAt) }
@@ -230,8 +257,9 @@ class StoresEngine(
 
     /** Reads the account and what a claim would see; claims nothing. */
     suspend fun diagnose(d: Diagnostics) {
-        for (shop in shops) {
-            val name = shop.id.replaceFirstChar(Char::uppercase)
+        for (shop in shown()) {
+            val name = seatBase(shop.id).replaceFirstChar(Char::uppercase)
+            d.account = seatId(shop.id)
             d.check("$name account") { if (!shop.loggedIn) throw Skip("not signed in"); shop.check() }
             d.check("$name free games") {
                 val offers = shop.offers()
@@ -244,7 +272,7 @@ class StoresEngine(
                 if (!shop.loggedIn || pages == null) throw Skip("not signed in")
                 val offer = shop.offers().firstOrNull { it.start <= System.currentTimeMillis() } ?: throw Skip("nothing free now")
                 var seen = ""
-                pages.hidden { page ->
+                pages.of(shop.id).hidden { page ->
                     page.open(offer.url)
                     withTimeoutOrNull(30 * second) {
                         while (true) {
@@ -263,11 +291,11 @@ class StoresEngine(
 
     fun snapshot() = obj(
         "canClaim" to (pages != null),
-        "shops" to shops.map { shop ->
+        "shops" to shown().map { shop ->
             val s = state(shop.id)
             val now = System.currentTimeMillis()
             obj(
-                "id" to shop.id, "loggedIn" to shop.loggedIn, "user" to shop.user, "auto" to auto(shop.id), "busy" to (busy == shop.id),
+                "id" to shop.id, "loggedIn" to shop.loggedIn, "user" to shop.user, "name" to nameOf(shop), "auto" to auto(shop.id), "busy" to (busy == shop.id),
                 "problem" to problems[shop.id], "checkedAt" to s.offersAt, "nextCheck" to (nextVisit[shop.id] ?: 0), "games" to s.library.size,
                 "offers" to s.offers.filter { it.end > now }.map { o ->
                     val claim = s.claims[o.id]
@@ -284,7 +312,7 @@ class StoresEngine(
         },
     )
 
-    fun librarySnapshot() = toJson(shops.flatMap { shop ->
+    fun librarySnapshot() = toJson(shown().flatMap { shop ->
         state(shop.id).library.map { obj("shop" to shop.id, "id" to it.id, "title" to it.title, "image" to it.image, "minutes" to it.minutes, "added" to it.added) }
     })
 

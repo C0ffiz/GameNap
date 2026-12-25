@@ -17,6 +17,9 @@ import io.github.c0ffiz.gamenap.core.twitch.TwitchEngine
 import io.github.c0ffiz.gamenap.core.twitch.TwitchLogin
 import io.github.c0ffiz.gamenap.core.valorant.RiotEndpoints
 import io.github.c0ffiz.gamenap.core.valorant.ValorantEngine
+import io.github.c0ffiz.gamenap.core.stores.AccountShop
+import io.github.c0ffiz.gamenap.core.stores.Shop
+import io.github.c0ffiz.gamenap.core.valorant.ValorantCatalog
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
@@ -32,10 +35,10 @@ interface Platform {
     fun describe(): String = System.getProperty("os.name")
     fun notify(event: Event) {}
 
-    /** Whether Klei's account page can be opened here, its visible text (null: not signed in), and signing out of it. */
+    /** Whether Klei's account page can be opened here, its visible text (null: not signed in), and signing out of it; [seat] is the Steam account (`steam@2`). */
     val canReadKlei: Boolean get() = false
-    suspend fun kleiPageText(): String? = null
-    fun forgetKlei() {}
+    suspend fun kleiPageText(seat: String): String? = null
+    fun forgetKlei(seat: String) {}
 
     /** Browser pages for claiming free games; null on a computer. */
     val pages: Pages? get() = null
@@ -77,17 +80,40 @@ class MinerApp(
     private val history = Store(File(dataDir, "history.json"), History.serializer(), History())
     override val settings get() = store.value
 
-    val twitch = TwitchEngine(this, scope, twitchEndpoints)
-    val steam = SteamEngine(this, scope, dataDir, platform.deviceName)
-    val dst = DstEngine(this, scope, SteamTickets(), dataDir, platform::kleiPageText)
-    val stores = StoresEngine(this, scope, dataDir, listOf(EpicShop(this, dataDir, epicEndpoints), GogShop(this, dataDir, gogEndpoints)), platform.pages, claimSecond, nextAt = { wakeAt("stores", it) })
-    val valorant = ValorantEngine(this, scope, dataDir, platform.pages, riotEndpoints, nextAt = { wakeAt("valorant", it) })
+    /** A Steam account and the DST gifts that depend on it. */
+    class SteamSeat(val steam: SteamEngine, val dst: DstEngine, val scope: CoroutineScope)
+
+    private fun <E> seats(service: String, signedIn: (E) -> Boolean, name: (E) -> String, identity: (E) -> String?, make: (AccountHost) -> E) =
+        Seats(service, this, dataDir, signedIn, name, identity, { scope.launch { reconcile() } }, make)
+
+    private val twitches = seats("twitch", { it.loggedIn }, { it.userName.orEmpty() }, { it.userName }) { TwitchEngine(it, scope, twitchEndpoints) }
+    private val steams = seats("steam", { it.steam.loggedIn }, { it.steam.name }, { it.steam.id }) { h ->
+        val own = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job))
+        val steam = SteamEngine(h, own, h.dir, platform.deviceName)
+        SteamSeat(steam, DstEngine(h, own, SteamTickets(steam), h.dir, readKleiPage = { platform.kleiPageText(seat("steam", h.id)) }), own)
+    }
+    private val epics = seats<Shop>("epic", { it.loggedIn }, { it.user }, { it.account }) { AccountShop(EpicShop(it, it.dir, epicEndpoints), it.id) }
+    private val gogs = seats<Shop>("gog", { it.loggedIn }, { it.user }, { it.account }) { AccountShop(GogShop(it, it.dir, gogEndpoints), it.id) }
+    private val shops get() = epics.all.values + gogs.all.values
+    private val catalog = ValorantCatalog(this, dataDir, riotEndpoints.catalog) // one for everybody: it is big
+    private val valorants = seats("valorant", { it.signedIn }, { it.state.name }, { it.puuid }) { h ->
+        ValorantEngine(h, scope, h.dir, platform.pages?.of(seat("valorant", h.id)), catalog, riotEndpoints, claimSecond, nextAt = { wakeAt(seat("valorant", h.id), it) })
+    }
+    private val services = listOf(twitches, steams, epics, gogs, valorants).associateBy { it.service }
+    private fun service(name: String?) = services[name] ?: throw IllegalArgumentException("unknown service")
+
+    /** The first account of each, what the app was before it knew more than one. */
+    val twitch get() = twitches.first
+    val steam get() = steams.first.steam
+    val dst get() = steams.first.dst
+    val valorant get() = valorants.first
+    val stores = StoresEngine(this, scope, dataDir, shops, platform.pages, claimSecond, nextAt = { wakeAt("stores", it) })
 
     val updates = Updates(this, scope, dataDir, version, platform.installUpdate, updatesUrl)
 
     /** Set while the UI is on screen; a new listener first gets everything, it may have missed changes. */
     @Volatile var listener: ((topic: String, data: String) -> Unit)? = null
-        set(value) { field = value; if (value != null) TOPICS.forEach(::touch) }
+        set(value) { field = value; if (value != null) topics().forEach(::touch) }
     private val dirty = LinkedHashSet<String>()
     private var flush: Job? = null
     private var active = false
@@ -99,7 +125,7 @@ class MinerApp(
     var batteryExempt: Boolean? = null
         set(value) { field = value; touch("app") }
 
-    private inner class SteamTickets : TicketSource {
+    private class SteamTickets(private val steam: SteamEngine) : TicketSource {
         override val online get() = steam.online
         override val loggedIn get() = steam.loggedIn
         override var needed by steam::neededByOthers
@@ -126,40 +152,43 @@ class MinerApp(
     fun networkSwitched() = scope.launch {
         log.info("app", "Network changed, reconnecting")
         http.client.connectionPool.evictAll()
-        steam.reconnectNow()
+        steams.all.values.forEach { it.steam.reconnectNow() }
     }
 
     fun visibilityChanged(visible: Boolean) = scope.launch {
-        steam.visible = visible
+        steams.all.values.forEach { it.steam.visible = visible }
         if (visible) launch { guarded(log, "app", "Looking for updates") { updates.check() } }
         // gifts earned by playing on the PC don't come through us
-        if (visible && settings.dst.enabled) guarded(log, "dst", "Klei account") { dst.refreshKlei(maxAge = 10 * 60_000) }
+        if (visible) for ((id, s) in steams.all.toMap()) if (steams.hosts[id]?.settings?.dst?.enabled == true) guarded(log, "dst", "Klei account") { s.dst.refreshKlei(maxAge = 10 * 60_000) }
     }
 
     /** For the page's "sign in through Steam" step: the community cookie of the signed-in account. */
-    suspend fun steamWebCookie(): String? = withContext(scope.coroutineContext.minusKey(Job)) { runCatching { steam.webCookie() }.getOrNull() }
+    suspend fun steamWebCookie(account: String = ""): String? = withContext(scope.coroutineContext.minusKey(Job)) { runCatching { steams[account].steam.webCookie() }.getOrNull() }
 
     /** Starts and stops engines to match the settings. */
     private fun reconcile() {
         if (!started) return
         val s = settings
         val allowed = !held && !(s.wifiOnly && metered)
-        steam.allowed = allowed
-        if (s.twitch.enabled && allowed && twitch.loggedIn) twitch.start() else if (twitch.running) twitch.stop()
+        for ((id, twitch) in twitches.all) {
+            if (twitches.hosts.getValue(id).settings.twitch.enabled && allowed && twitch.loggedIn) twitch.start() else if (twitch.running) twitch.stop()
+        }
+        steams.all.values.forEach { it.steam.allowed = allowed }
         syncDst()
-        steam.update()
+        steams.all.values.forEach { it.steam.update() }
         stores.allowed = !(s.wifiOnly && metered) // a short visit now and then: not held back like farming
         stores.update()
-        valorant.allowed = stores.allowed
-        valorant.update()
+        valorants.all.values.forEach { it.allowed = stores.allowed; it.update() }
         checkActive()
-        TOPICS.forEach(::touch)
+        topics().forEach(::touch)
     }
 
     /** DST needs a Steam account: it starts with the sign-in and stops with the sign-out. */
     private fun syncDst() {
-        val wanted = settings.dst.enabled && steam.loggedIn && steam.allowed
-        if (wanted) dst.start() else if (dst.running) dst.stop()
+        for ((id, s) in steams.all) {
+            val wanted = steams.hosts.getValue(id).settings.dst.enabled && s.steam.loggedIn && s.steam.allowed
+            if (wanted) s.dst.start() else if (s.dst.running) s.dst.stop()
+        }
     }
 
     private fun checkActive() {
@@ -167,11 +196,14 @@ class MinerApp(
         if (now != active) { active = now; platform.activityChanged(now) }
     }
 
-    fun isActive() = !held && settings.let { s ->
-        s.twitch.enabled && twitch.loggedIn ||
-            steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
-            steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || steam.hasQueue)
-    }
+    fun isActive() = !held && (
+        twitches.all.any { (id, twitch) -> twitch.loggedIn && twitches.hosts.getValue(id).settings.twitch.enabled } ||
+            steams.all.any { (id, seat) ->
+                val s = steams.hosts.getValue(id).settings
+                seat.steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
+                    seat.steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || seat.steam.hasQueue)
+            }
+        )
 
     // ---------------------------------------------------------------- Host
 
@@ -184,10 +216,18 @@ class MinerApp(
                 for (t in topics) push(t)
             }
         }
-        if (topic == "steam" || topic == "twitch") scope.launch {
+        if (seatBase(topic) in setOf("steam", "twitch")) scope.launch {
+            if (seatBase(topic) == "steam") sameSteam(seatId(topic))
             if (started) { syncDst(); checkActive() } // e.g. the session expired: nothing left to keep alive
-            if (steam.online && dst.status.code in setOf("waiting_steam", "needs_steam")) dst.poke()
+            for (s in steams.all.values) if (s.steam.online && s.dst.status.code in setOf("waiting_steam", "needs_steam")) s.dst.poke()
         }
+    }
+
+    /** Steam's sign-in ends inside its engine: only here can the same account be noticed twice. */
+    private suspend fun sameSteam(id: String) {
+        if (id !in steams.all || !steams[id].steam.online || !steams.twice(id)) return
+        log.warn("steam", "this account is already in the app: the second sign-in was closed")
+        steams[id].steam.logout()
     }
 
     private fun push(topic: String) { listener?.invoke(topic, snapshot(topic).toString()) }
@@ -220,63 +260,118 @@ class MinerApp(
     }
 
     /** For the system's wake-up: returns when the visits (and claims) that are due are done. */
-    suspend fun visits() = onEngine { stores.check(); valorant.check() }
+    suspend fun visits() = onEngine { stores.check(); valorants.all.values.toList().forEach { it.check() } }
 
-    /** Pages where the user signs in: a shop's, or "valorant". */
-    fun signInPage(site: String): String = if (site == "valorant") valorant.loginUrl else stores.loginUrl(site)
-    suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (site == "valorant") valorant.signIn(url) else stores.signIn(site, url, pageText) }
+    /** Pages where the user signs in: a shop's (`epic`, `epic@2`), or `valorant`. */
+    fun signInPage(site: String): String = if (seatBase(site) == "valorant") valorant.loginUrl else stores.loginUrl(site)
+    suspend fun signIn(site: String, url: String, pageText: String): Boolean = onEngine { if (seatBase(site) == "valorant") signInValorant(seatId(site), url) else stores.signIn(site, url, pageText) }
+    private suspend fun signInValorant(id: String, url: String): Boolean {
+        if (!valorants[id].signIn(url)) return false
+        if (valorants.twice(id)) { valorants[id].signOut(); throw SameAccount() }
+        return true
+    }
     suspend fun claimOnScreen(page: Page, shop: String, offer: String, onStep: (String) -> Unit): ClaimEnd = onEngine { stores.claimOnScreen(page, shop, offer, onStep) }
 
     // ---------------------------------------------------------------- UI
 
-    fun snapshot(topic: String): JsonElement = when (topic) {
-        "settings" -> json.encodeToJsonElement(Settings.serializer(), settings)
-        "twitch" -> twitch.snapshot()
-        "campaigns" -> twitch.campaignsSnapshot()
-        "channels" -> twitch.channelsSnapshot()
-        "steam" -> steam.snapshot()
-        "library" -> steam.librarySnapshot()
-        "dst" -> JsonObject(dst.snapshot() + ("canReadKlei" to toJson(platform.canReadKlei)))
-        "stores" -> stores.snapshot()
-        "storeLibrary" -> stores.librarySnapshot()
-        "history" -> json.encodeToJsonElement(History.serializer(), history.value)
-        "valorant" -> valorant.snapshot()
-        "update" -> updates.snapshot()
-        "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
-        "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
-        else -> JsonNull
+    /** Everything the UI is told about; the accounts beyond the first have topics of their own (`steam@2`). */
+    fun topics() = TOPICS + twitches.all.keys.filter { it.isNotEmpty() }.flatMap { id -> listOf("twitch", "campaigns", "channels").map { seat(it, id) } } +
+        steams.all.keys.filter { it.isNotEmpty() }.flatMap { id -> listOf("steam", "library", "dst").map { seat(it, id) } } +
+        valorants.all.keys.filter { it.isNotEmpty() }.map { seat("valorant", it) }
+
+    fun snapshot(topic: String): JsonElement {
+        val id = seatId(topic)
+        val base = seatBase(topic)
+        // a push that was on its way when the account was removed
+        if (id.isNotEmpty() && id !in (if (base in setOf("twitch", "campaigns", "channels")) twitches else if (base == "valorant") valorants else steams).all) return JsonNull
+        return when (base) {
+            "settings" -> JsonObject(json.encodeToJsonElement(Settings.serializer(), settings).jsonObject + ("own" to ownSettings()))
+            "twitch" -> twitches[id].snapshot()
+            "campaigns" -> twitches[id].campaignsSnapshot()
+            "channels" -> twitches[id].channelsSnapshot()
+            "steam" -> steams[id].steam.snapshot()
+            "library" -> steams[id].steam.librarySnapshot()
+            "dst" -> JsonObject(steams[id].dst.snapshot() + ("canReadKlei" to toJson(platform.canReadKlei && (id.isEmpty() || platform.pages?.separate == true))))
+            "stores" -> stores.snapshot()
+            "storeLibrary" -> stores.librarySnapshot()
+            "history" -> json.encodeToJsonElement(History.serializer(), history.value)
+            "valorant" -> valorants[id].snapshot()
+            "update" -> updates.snapshot()
+            "log" -> toJson(log.snapshot().map { listOf(it.time, it.level.toString(), it.tag, it.text) })
+            "app" -> obj("version" to version, "metered" to metered, "blockedByNetwork" to (settings.wifiOnly && metered), "battery" to batteryExempt)
+            else -> JsonNull
+        }
     }
+
+    /** What the accounts beyond the first have set for themselves, by seat. */
+    private fun ownSettings() = JsonObject(services.values.flatMap { s ->
+        s.hosts.filterKeys { it.isNotEmpty() }.map { (id, host) ->
+            val all = json.encodeToJsonElement(Settings.serializer(), host.settings).jsonObject
+            seat(s.service, id) to JsonObject(all.filterKeys { it in SECTIONS[s.service].orEmpty() })
+        }
+    }.toMap())
 
     /** One line for the ongoing notification. */
     fun summary(): String = buildList {
-        if (twitch.running) add(twitch.activeDrops().firstOrNull()?.let { "Twitch: ${it.rewards} ${it.minutes}/${it.requiredMinutes} min" } ?: "Twitch: ${twitch.watching?.name ?: "…"}")
-        steam.summary()?.let { add("Steam: $it") }
-        if (dst.running) add("DST: ${dst.snapshot().int("timed")}/${DstEngine.WEEKLY_GIFTS}")
+        fun who(s: Seats<*>, id: String, name: String) = if (s.all.size > 1 && s.name(id).isNotEmpty()) "$name (${s.name(id)})" else name
+        for ((id, twitch) in twitches.all) if (twitch.running) add(who(twitches, id, "Twitch") + ": " + (twitch.activeDrops().firstOrNull()?.let { "${it.rewards} ${it.minutes}/${it.requiredMinutes} min" } ?: twitch.watching?.name ?: "…"))
+        for ((id, s) in steams.all) {
+            s.steam.summary()?.let { add(who(steams, id, "Steam") + ": $it") }
+            if (s.dst.running) add(who(steams, id, "DST") + ": ${s.dst.snapshot().int("timed")}/${DstEngine.WEEKLY_GIFTS}")
+        }
     }.joinToString(" · ")
 
     /** Runs a UI command on the engines' dispatcher and returns its answer; throws with a readable message. */
     suspend fun call(method: String, args: JsonObject): JsonElement = withContext(scope.coroutineContext.minusKey(Job)) {
+        // which account of the service it is about; without it, the first
+        val id = args.str("account").orEmpty()
+        val twitch by lazy { twitches[id] }
+        val steam by lazy { steams[id].steam }
+        val dst by lazy { steams[id].dst }
+        val valorant by lazy { valorants[id] }
         when (method) {
-            "state" -> { val all = JsonObject(TOPICS.associateWith(::snapshot)); all }
+            "state" -> JsonObject(topics().associateWith(::snapshot))
             "settings.set" -> {
-                val old = settings
-                updateSettings { json.decodeFromJsonElement(Settings.serializer(), json.encodeToJsonElement(Settings.serializer(), it).jsonObject.merge(args)) }
-                if (old.twitch.copy(enabled = false) != settings.twitch.copy(enabled = false)) twitch.settingsChanged()
-                if (old.steam.persona != settings.steam.persona) steam.applyPersona()
+                val patch = JsonObject(args - "account" - "own" - "accounts")
+                val service = services.values.firstOrNull { s -> SECTIONS[s.service].orEmpty().any { it in patch } }
+                val host = service?.hosts?.get(id) ?: this@MinerApp
+                val old = host.settings
+                host.updateSettings { json.decodeFromJsonElement(Settings.serializer(), json.encodeToJsonElement(Settings.serializer(), it).jsonObject.merge(patch)) }
+                val now = host.settings
+                if (old.twitch.copy(enabled = false) != now.twitch.copy(enabled = false)) twitch.settingsChanged()
+                if (old.steam.persona != now.steam.persona) steam.applyPersona()
                 snapshot("settings")
             }
+            // the same games, order and filters for every Twitch account; what is on or paused stays each one's
+            "settings.spread" -> {
+                val from = twitches.hosts.getValue(id).settings.twitch
+                for ((other, host) in twitches.hosts) if (other != id) {
+                    host.updateSettings { it.copy(twitch = from.copy(enabled = it.twitch.enabled, pausedCampaigns = it.twitch.pausedCampaigns)) }
+                    twitches[other].settingsChanged()
+                }
+                snapshot("settings")
+            }
+            "account.add" -> {
+                val seats = service(args.str("service"))
+                val shared = seats.service !in setOf("twitch", "steam") && platform.pages?.separate == false
+                if (shared && seats.signedInCount() > 0) throw IllegalStateException("old_webview")
+                JsonPrimitive(seats.free { it is SteamSeat && it.steam.signingIn }.also { stores.accountsChanged(shops); topics().forEach(::touch) })
+            }
+            "account.remove" -> { removeAccount(args.str("service").orEmpty(), id); JsonNull }
+            "account.name" -> { service(args.str("service")).rename(id, args.str("name").orEmpty()); touch("stores"); JsonNull }
             "twitch.loginUrl" -> JsonPrimitive(TwitchLogin.url)
             "twitch.token" -> {
                 val token = TwitchLogin.extractToken(args.str("url")) ?: args.str("token") ?: throw IllegalArgumentException("no token")
                 twitch.login(token)
-                updateSettings { it.copy(twitch = it.twitch.copy(enabled = true)) }
+                if (twitches.twice(id)) { twitch.logout(); throw SameAccount() }
+                twitches.hosts.getValue(id).updateSettings { it.copy(twitch = it.twitch.copy(enabled = true)) }
                 JsonPrimitive(twitch.userName)
             }
-            "twitch.logout" -> { twitch.logout(); updateSettings { it.copy(twitch = it.twitch.copy(enabled = false)) }; JsonNull }
+            "twitch.logout" -> { removeAccount("twitch", id); JsonNull }
             "twitch.reload" -> { twitch.reload(); JsonNull }
             "twitch.pause" -> {
-                val id = args.str("id")!!
-                updateSettings { s -> s.copy(twitch = s.twitch.copy(pausedCampaigns = (s.twitch.pausedCampaigns - id) + if (args.bool("paused") == true) listOf(id) else emptyList())) }
+                val campaign = args.str("id")!!
+                twitches.hosts.getValue(id).updateSettings { s -> s.copy(twitch = s.twitch.copy(pausedCampaigns = (s.twitch.pausedCampaigns - campaign) + if (args.bool("paused") == true) listOf(campaign) else emptyList())) }
                 twitch.settingsChanged(); JsonNull
             }
             "steam.qr" -> { steam.loginWithQr(); JsonNull }
@@ -284,7 +379,7 @@ class MinerApp(
             "steam.code" -> { steam.submitGuardCode(args.str("code").orEmpty()); JsonNull }
             "steam.useCode" -> { steam.useCodeInstead(); JsonNull }
             "steam.cancel" -> { steam.cancelLogin(); JsonNull }
-            "steam.logout" -> { steam.logout(); dst.forgetKlei(); platform.forgetKlei(); JsonNull }
+            "steam.logout" -> { removeAccount("steam", id); JsonNull }
             "steam.rescan" -> { steam.rescan(); JsonNull }
             "steam.achievements" -> steam.achievements(args.int("app")!!, args.str("language") ?: "english")
             "steam.setAchievements" -> JsonPrimitive(steam.setAchievements(args.int("app")!!, args.obj("changes")!!.mapValues { it.value.jsonPrimitive.boolean }))
@@ -299,29 +394,33 @@ class MinerApp(
             "update.download" -> { updates.download(); JsonNull }
             "update.close" -> { updates.close(); JsonNull }
             "valorant.refresh" -> { valorant.refresh(force = args.bool("force") == true); JsonNull }
-            "valorant.token" -> JsonPrimitive(valorant.signIn(args.str("url").orEmpty()))
-            "valorant.logout" -> { valorant.signOut(); JsonNull }
+            "valorant.token" -> JsonPrimitive(signInValorant(id, args.str("url").orEmpty()))
+            "valorant.logout" -> { removeAccount("valorant", id); JsonNull }
+            "valorant.buy" -> valorant.buy(args.str("item")!!, args.int("cost")!!, args.str("currency")!!)
             "valorant.wish" -> { valorant.wish(args.str("id")!!, args.bool("on") == true); JsonNull }
             "valorant.skins" -> valorant.skins()
             "valorant.skin" -> valorant.skin(args.str("id")!!)
             "valorant.match" -> valorant.match(args.str("id")!!)
             "stores.loginUrl" -> JsonPrimitive(signInPage(args.str("shop")!!))
             "stores.code" -> { stores.signInWithCode(args.str("shop")!!, args.str("code").orEmpty()); JsonNull }
-            "stores.logout" -> { stores.signOut(args.str("shop")!!); JsonNull }
+            "stores.logout" -> { args.str("shop")!!.let { removeAccount(seatBase(it), seatId(it)) }; JsonNull }
             "stores.refresh" -> { scope.launch { stores.check(force = true) }; JsonNull }
             "diagnose" -> {
                 val d = Diagnostics("GameNap $version | ${platform.describe()} | battery exempt: ${batteryExempt ?: "?"} | metered: $metered", log)
-                twitch.diagnose(d)
-                steam.diagnose(d)
-                dst.diagnose(d, steam.ownsDst)
-                d.check("Klei account total") {
-                    if (dst.state.klei == null) throw Skip("not connected")
-                    val text = platform.kleiPageText() ?: throw Skip("signed out of the Klei page")
-                    check(dst.kleiPage(text)) { "page read, total not found; numbers on it: ${Regex("\\d+ ?/ ?\\d+").findAll(text).take(4).joinToString { it.value }}" }
-                    dst.state.klei!!.let { "${it.earned}/${it.limit}" }
+                for ((n, e) in twitches.all.filter { it.key.isEmpty() || it.value.loggedIn }) { d.account = n; e.diagnose(d) }
+                for ((n, e) in steams.all.filter { it.key.isEmpty() || it.value.steam.loggedIn }) {
+                    d.account = n
+                    e.steam.diagnose(d)
+                    e.dst.diagnose(d, e.steam.ownsDst)
+                    d.check("Klei account total") {
+                        if (e.dst.state.klei == null) throw Skip("not connected")
+                        val text = platform.kleiPageText(seat("steam", n)) ?: throw Skip("signed out of the Klei page")
+                        check(e.dst.kleiPage(text)) { "page read, total not found; numbers on it: ${Regex("\\d+ ?/ ?\\d+").findAll(text).take(4).joinToString { it.value }}" }
+                        e.dst.state.klei!!.let { "${it.earned}/${it.limit}" }
+                    }
                 }
                 stores.diagnose(d)
-                valorant.diagnose(d)
+                for ((n, e) in valorants.all.filter { it.key.isEmpty() || it.value.signedIn }) { d.account = n; e.diagnose(d) }
                 d.result()
             }
             "history.clear" -> { history.update { it.copy(events = emptyList()) }; touch("history"); JsonNull }
@@ -331,7 +430,26 @@ class MinerApp(
         }
     }
 
+    /** Signs out; an account beyond the first disappears with everything it had. */
+    private suspend fun removeAccount(service: String, id: String) {
+        val name = seat(service, id)
+        when (service) {
+            "twitch" -> { twitches[id].logout(); twitches.hosts.getValue(id).updateSettings { it.copy(twitch = it.twitch.copy(enabled = false)) } }
+            "steam" -> steams[id].let {
+                it.steam.logout(); it.dst.stop(); it.dst.forgetKlei(); platform.forgetKlei(name)
+                if (id.isNotEmpty()) scope.launch { delay(10_000); it.steam.close(); it.scope.cancel() } // the goodbye to Steam goes first
+            }
+            "valorant" -> valorants[id].let { it.signOut(); if (id.isNotEmpty()) it.close() }
+            else -> stores.signOut(name)
+        }
+        service(service).remove(id)
+        stores.accountsChanged(shops)
+        reconcile()
+    }
+
     companion object {
+        /** The parts of [Settings] each service's accounts have for themselves. */
+        private val SECTIONS = mapOf("twitch" to setOf("twitch"), "steam" to setOf("steam", "dst"), "valorant" to setOf("valorant"))
         val TOPICS = listOf("app", "settings", "twitch", "campaigns", "channels", "steam", "library", "dst", "stores", "storeLibrary", "valorant", "update", "history", "log")
     }
 }

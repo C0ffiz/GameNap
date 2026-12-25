@@ -27,6 +27,25 @@ private class FakeRiot : Dispatcher() {
     @Volatile var tokens = 0
     @Volatile var seconds = 7200
     @Volatile var night = false
+    val wallet = java.util.concurrent.ConcurrentHashMap(mapOf(ValorantEngine.VP to 3000, ValorantEngine.RP to 85, ValorantEngine.KC to 6200))
+    val bought = CopyOnWriteArrayList<String>()
+    val orders = CopyOnWriteArrayList<String>()
+    /** How the store answers an order: ok, refused, lost (it goes through but the answer doesn't arrive), down (nothing happens, no answer). */
+    @Volatile var orderGoes = "ok"
+    private val prices = mapOf("a-l1" to (ValorantEngine.VP to 2475), "bud-l1" to (ValorantEngine.KC to 3500), "night-k" to (ValorantEngine.VP to 3465))
+
+    private fun order(body: String): MockResponse {
+        val offer = json.parseToJsonElement(body).str("OfferID")!!
+        orders += offer
+        assertEquals(36, json.parseToJsonElement(body).str("XID")!!.length)
+        val lost = MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.ShutdownConnection).build()
+        if (orderGoes == "refused") return MockResponse(code = 400, body = """{"errorCode":"INSUFFICIENT_FUNDS"}""")
+        if (orderGoes == "down") return lost
+        val (currency, cost) = prices.getValue(offer)
+        wallet[currency] = wallet.getValue(currency) - cost
+        bought += if (offer == "night-k") "k-l1" else offer
+        return if (orderGoes == "lost") lost else MockResponse(body = """{"OrderID":"o1","Status":"ACCEPTED"}""")
+    }
     val server = MockWebServer().apply { dispatcher = this@FakeRiot; start() }
     private val url = server.url("/").toString().trimEnd('/')
     val endpoints = RiotEndpoints(url, url, "$url/geo", "$url/catalog") { "$url/$it" }
@@ -80,9 +99,11 @@ private class FakeRiot : Dispatcher() {
                 "SkinsPanelLayout" to obj("SingleItemOffersRemainingDurationInSeconds" to seconds, "SingleItemStoreOffers" to listOf(offer("a-l1", 2475), offer("b-l1", 875))),
                 "AccessoryStore" to obj("AccessoryStoreRemainingDurationInSeconds" to 90000, "AccessoryStoreOffers" to listOf(obj("Offer" to offer("bud-l1", 3500, ValorantEngine.KC)))),
                 "FeaturedBundle" to obj("Bundles" to listOf(obj("DataAssetID" to "bun", "DurationRemainingInSeconds" to 5000, "TotalBaseCost" to obj(ValorantEngine.VP to 9000), "TotalDiscountedCost" to obj(ValorantEngine.VP to 7100), "Items" to listOf(obj("Item" to obj("ItemID" to "k-l1"), "BasePrice" to 4950, "DiscountedPrice" to 3300, "CurrencyID" to ValorantEngine.VP))))),
-                "BonusStore" to if (night) obj("BonusStoreRemainingDurationInSeconds" to 600000, "BonusStoreOffers" to listOf(obj("Offer" to offer("k-l1", 4950), "DiscountPercent" to 30, "DiscountCosts" to obj(ValorantEngine.VP to 3465)))) else null,
+                "BonusStore" to if (night) obj("BonusStoreRemainingDurationInSeconds" to 600000, "BonusStoreOffers" to listOf(obj("BonusOfferID" to "night-k", "Offer" to offer("k-l1", 4950), "DiscountPercent" to 30, "DiscountCosts" to obj(ValorantEngine.VP to 3465)))) else null,
             ).toString())
-            path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to obj(ValorantEngine.VP to 1450, ValorantEngine.RP to 85, ValorantEngine.KC to 6200)).toString())
+            path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
+            path == "/na/store/v1/order/" -> order(request.body!!.utf8())
+            path == "/na/store/v1/order/o1" -> MockResponse(body = """{"OrderID":"o1","Status":"COMPLETE"}""")
             path == "/na/personalization/v2/players/$ME/playerloadout" -> MockResponse(body = """{"Identity":{"AccountLevel":99}}""")
             path == "/na/account-xp/v1/players/$ME" -> MockResponse(body = """{"Progress":{"Level":214}}""")
             path == "/na/mmr/v1/players/$ME" -> MockResponse(body = obj("LatestCompetitiveUpdate" to obj("SeasonID" to "act", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63),
@@ -93,7 +114,7 @@ private class FakeRiot : Dispatcher() {
             path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
             path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""))).toString())
             path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
-            path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to listOf(obj("ItemID" to "b-l1"), obj("ItemID" to "b-l2"), obj("ItemID" to "k-l1"))).toString())
+            path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to (listOf("b-l1", "b-l2", "x") + (if (night) emptyList() else listOf("k-l1")) + bought).map { obj("ItemID" to it) }).toString())
             else -> MockResponse(code = 404, body = "{}")
         }
     }
@@ -117,7 +138,7 @@ class ValorantTest {
     }
     private val browser = Browser(riot)
     private val platform = object : FakePlatform(MemorySecrets()) { override val pages: Pages = browser }
-    private val app = MinerApp(tempDir(), platform, "test", riotEndpoints = riot.endpoints)
+    private val app = MinerApp(tempDir(), platform, "test", riotEndpoints = riot.endpoints, claimSecond = 5)
     private val v get() = app.snapshot("valorant")
 
     private fun signIn() = runBlocking {
@@ -173,6 +194,53 @@ class ValorantTest {
         assertEquals(listOf("wish" to "Skin b", "night" to "Skin k"), platform.events.drop(1).map { it.kind to it.title })
         app.updateSettings { it.copy(valorant = ValorantSettings(false, false, false)) }
         waitFor("no more visits") { browser.wake == null }
+    }
+
+    private fun buy(id: String, cost: Int, currency: String = ValorantEngine.VP) = runCatching { runBlocking { app.call("valorant.buy", obj("item" to id, "cost" to cost, "currency" to currency)) } }
+
+    @Test fun `buys what the user saw, once, and tells what it cost`() {
+        riot.night = true
+        riot.tokens = 1
+        runBlocking { app.start(); app.signIn("valorant", "https://playvalorant.com/opt_in#access_token=token-1&id_token=id&expires_in=3600", "") }
+        val done = buy("a", 2475).getOrThrow()
+        assertEquals(2475 to 525, done.int("paid") to done.int("left"))
+        assertTrue("shown as owned at once", v.obj("shop").arr("daily").first { it.str("id") == "a" }.bool("owned") == true)
+        assertEquals("Skin a", app.snapshot("history").arr("events").first { it.str("kind") == "bought" }.str("title"))
+        assertEquals("accessories cost Kingdom Credits", 3500, buy("bud-l1", 3500, ValorantEngine.KC).getOrThrow().int("paid"))
+        riot.wallet[ValorantEngine.VP] = 4000
+        assertEquals("the night market's own order number, or it would cost the full price", 3465, buy("k", 3465).getOrThrow().int("paid"))
+        assertEquals(listOf("a-l1", "bud-l1", "night-k"), riot.orders)
+    }
+
+    @Test fun `never orders something else than what the user saw`() {
+        signIn()
+        for ((why, attempt) in listOf(
+            "buy_price" to { buy("a", 1775) }, "buy_price" to { buy("a", 2475, ValorantEngine.KC) }, "buy_gone" to { buy("nothing", 2475) },
+            "buy_owned" to { buy("b", 875) }, "buy_gone" to { buy("k", 3300) }, // bundles: their order number may charge the full price
+        )) assertEquals(why, attempt().exceptionOrNull()?.message)
+        riot.wallet[ValorantEngine.VP] = 2474
+        assertEquals("buy_balance", buy("a", 2475).exceptionOrNull()?.message)
+        assertEquals(emptyList<String>(), riot.orders)
+    }
+
+    @Test fun `an order without an answer is never repeated, the balance tells what happened`() {
+        signIn()
+        riot.orderGoes = "down"
+        assertEquals("buy_unknown", buy("a", 2475).exceptionOrNull()?.message)
+        riot.orderGoes = "refused"
+        assertEquals("buy_refused", buy("a", 2475).exceptionOrNull()?.message)
+        riot.orderGoes = "lost"
+        assertEquals(2475, buy("a", 2475).getOrThrow().int("paid"))
+        assertEquals("one order per tap", 3, riot.orders.size)
+    }
+
+    @Test fun `the same Riot account can't be added twice`() {
+        signIn()
+        val id = runBlocking { app.call("account.add", obj("service" to "valorant")) }.toString().trim('"')
+        assertEquals("2", id)
+        val again = runCatching { runBlocking { app.signIn("valorant@2", "https://playvalorant.com/opt_in#access_token=token-1&id_token=id&expires_in=3600", "") } }
+        assertTrue(again.exceptionOrNull() is SameAccount)
+        assertEquals(false, app.snapshot("valorant@2").bool("loggedIn")); assertEquals(true, v.bool("loggedIn"))
     }
 
     @Test fun `renews the session with the browser's cookies and keeps the new ones`() {

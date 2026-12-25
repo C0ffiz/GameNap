@@ -121,6 +121,7 @@ class SteamEngine(
     val online get() = status.code == "online"
     val loggedIn get() = host.secrets.get("steam.token") != null
     private var pump: Thread? = null
+    @Volatile private var closed = false
     private var refusals = 0
     private var refusedSince = 0L
     private var attempt: SignIn? = null
@@ -174,6 +175,8 @@ class SteamEngine(
     }
 
     val signingIn get() = attempt != null
+    val id get() = host.secrets.get("steam.id")
+    val name get() = persona.ifEmpty { host.secrets.get("steam.account").orEmpty() }
     val hasQueue get() = queue.value.isNotEmpty()
     private val needed get() = signingIn ||
         loggedIn && allowed && (visible || neededByOthers || settings.cards || settings.hours || hasQueue)
@@ -206,7 +209,7 @@ class SteamEngine(
             if (it.count > 0) scope.launch { nextCardCheck = minOf(nextCardCheck, System.currentTimeMillis() + 5_000); signal.trySend(Unit) }
         }
         pump = thread(name = "steam-callbacks", isDaemon = true) {
-            while (true) runCatching { callbacks.runWaitCallbacks(5_000) }.onFailure { log.warn("steam", "callback: ${it.message}") }
+            while (!closed) runCatching { callbacks.runWaitCallbacks(5_000) }.onFailure { log.warn("steam", "callback: ${it.message}") }
         }
     }
 
@@ -430,6 +433,9 @@ class SteamEngine(
         result.newGuardData?.takeIf { it.isNotEmpty() }?.let { host.secrets.set("steam.guard", it) }
         logOn(result.accountName, result.refreshToken)
     }
+
+    /** The account is gone from the app: ends the callback thread. */
+    fun close() { closed = true }
 
     fun logout() {
         cancelLogin()

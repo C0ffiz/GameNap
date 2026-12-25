@@ -100,7 +100,7 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
     }
 
     /** One of Riot's player endpoints; [path] may use `{me}`. */
-    suspend fun call(method: String, path: String, body: String? = null): JsonElement {
+    suspend fun call(method: String, path: String, body: String? = null, once: Boolean = false): JsonElement {
         for (again in listOf(true, false)) {
             ready()
             val used = access
@@ -108,7 +108,7 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
                 "Authorization" to "Bearer $used", "X-Riot-Entitlements-JWT" to entitlement,
                 "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion(),
             )
-            val answer = host.http.request(method, urls.playerData(shard) + path.replace("{me}", puuid), headers, body, maxTries = 3)
+            val answer = host.http.request(method, urls.playerData(shard) + path.replace("{me}", puuid), headers, body, maxTries = 3, once = once)
             if (answer.ok) return json.parseToJsonElement(answer.body)
             val code = runCatching { json.parseToJsonElement(answer.body).str("errorCode") }.getOrNull().orEmpty()
             if (again && (answer.status == 401 || code == "BAD_CLAIMS")) { if (access == used) access = null; continue } // unless somebody renewed it meanwhile

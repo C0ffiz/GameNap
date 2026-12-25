@@ -24,6 +24,7 @@ class GogShop(private val host: Host, dataDir: File, private val urls: GogEndpoi
 
     override val id = "gog"
     override val loggedIn get() = session.signedIn
+    override val account get() = session.account
     override val user get() = store.value.user
     override val sites = listOf("https://www.gog.com", "https://login.gog.com", "https://auth.gog.com", "https://embed.gog.com")
     override val loginUrl = "https://auth.gog.com/auth?client_id=$CLIENT&redirect_uri=${REDIRECT.enc()}&response_type=code&layout=galaxy"
