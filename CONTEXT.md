@@ -650,18 +650,23 @@ and farming at the same time; the rest of Statics' features; buying with the gam
 - An account whose session ended keeps its place and asks to sign in; it isn't reused for a new one.
 - Purchases: day's offers, night market (its own `BonusOfferID`) and accessories. Whole bundles and their items wait for proof of what is charged.
 
-#### What Statics has and GameNap doesn't (its README, changelog 4.00–5.50 and previews, read on 2026-12-25)
+#### What Statics has and GameNap doesn't (its README, changelog 4.00–5.50 and previews, read again after the loadout was done)
 
 Same endpoints we already use, no risk beyond what the app has:
-1. Loadout: see and change skins, levels, chromas, buddies, sprays/flexes, card and title; presets per map; shuffle.
-2. Career: filter by mode, summary (record, streak, best agent and map), economy and duels by round, kills on the minimap, round replay,
-   stats per agent/weapon/act, rank of past acts with the act triangle, time played, penalties, who queued together.
-3. Shop: accessory history, search and counts in past shops, share as a picture, money spent, value by weapon, wishes for sprays/cards/buddies.
-4. Widgets (shop, night market, rank, last match, pass, balance), quick settings tile, launcher shortcuts, in-game mail (inbox).
-5. Database: agents, maps, weapons, ranks, voice lines; event pass; leaderboard; other players' public profiles.
-Needs a permanent connection while playing (service + battery), and writes to the game session:
-6. Live party and match: queue, invite code, privacy, ready, ranks of the lobby, "match found" and "match finished" notices.
-7. Friends and whispers (XMPP), "friend online" notices.
+1. Career: filter by mode, summary (record, streak, best agent and map), economy and duels by round, kills on the minimap, round replay,
+   stats per agent/weapon/act and per map, rank of past acts with the act triangle, time played, penalties, who queued together.
+2. Shop: accessory history, search and counts in past shops, share as a picture (shop, match, rank, loadout), money spent, value by weapon,
+   wishes for sprays/cards/buddies, a wish that leaves the list once owned.
+3. Widgets (shop, night market, bundle, accessories, rank, last match, pass, balance), quick settings tile, launcher shortcuts per account,
+   in-game mail (inbox), event pass.
+4. Loadout extras: shuffle by rarity, items not owned yet in the pickers, animated sprays, favorites.
+5. Database: agents (abilities, voice lines), maps, weapons, ranks; leaderboard; other players' public profiles; VALORANT news.
+Needs a permanent connection while playing (service + battery), and some of it writes to the game session:
+6. Live party and match: queue and its timer, invite code, privacy, ready, ranks of the lobby, attack/defense side, server and ping,
+   custom game, wished skins worn in the lobby, "match found" and "match finished" notices, presets per map.
+7. Friends and whispers (XMPP), requests, invites, "friend online" notices.
+Its author gave up on buying in the app ("failure on their side", 2026-06-01): GameNap has it.
+Ideas that aren't in Statics: one wish list for all accounts, the pace needed to finish the pass, Steam's free-to-keep games.
 Left out on purpose: agent lock-in, dodge/quit, spoofed rank/level/presence, hidden names, "deranker" labels, win prediction (Riot bans or
 exposes other people). Also out: Statics Social and global chat (need a server), lineups copied from tracker.gg (not ours to copy; linking is fine),
 Wear OS, console.
@@ -669,9 +674,9 @@ Wear OS, console.
   accessory, in the second VALORANT account) was accepted and then FAILED with nothing charged: it lacked the price. With the price in the order, the user bought
   an accessory in the app and it worked. Skins and the night market use the shorter order and haven't been bought for real yet.
 
-#### The loadout (item 1 of the list above, also in 2.4.0)
+#### The loadout (also in 2.4.0)
 
 - The first tab that changes something besides money: one "Equip" per sheet, nothing is sent while choosing, and "Undo" goes back one step.
 - Tried on the phone with both real accounts: every weapon, buddy and color shows; one expression was changed and undone, and the rest stayed as it was.
-- Left for later: presets per map (needs the live match, item 6), level borders, favorites ("random favorite" is shown if worn, not offered).
+- Left for later: presets per map (needs the live match, item 6 above), level borders, favorites ("random favorite" is shown if worn, not offered).
 - The same test's logs showed that GOG answers 201 to a new claim: 2.3.0 took it for an error, though the game was claimed.
