@@ -668,3 +668,9 @@ Wear OS, console.
 - On the phone with real accounts: the second Epic account signed in, and a giveaway was claimed for it on its own. The first real order (an
   accessory, in the second VALORANT account) was accepted and then FAILED with nothing charged: it lacked the price. With the price in the order, the user bought
   an accessory in the app and it worked. Skins and the night market use the shorter order and haven't been bought for real yet.
+
+### 2026-12-25 — 2.5.0: the loadout (item 1 of the list above)
+
+- Kept apart from 2.4.0 in its own commits, so 2.4.0 (up to `19e59f3`) can be released without it.
+- The first tab that changes something besides money: one "Equip" per sheet, nothing is sent while choosing, and "Undo" goes back one step.
+- Left for later: presets per map (needs the live match, item 6), level borders, favorites ("random favorite" is shown if worn, not offered).

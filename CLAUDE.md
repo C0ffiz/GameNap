@@ -30,7 +30,7 @@ ask before uploading APKs anywhere, and never let it read or send tokens, names 
     `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
   - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
   - `valorant/` `RiotSession` (one-hour tokens, renewed with the WebView's cookies), `ValorantCatalog` (names and pictures from
-    valorant-api.com, one JSON per game version and language), `ValorantEngine` (what the screens show; visits once a day, after the shop changes).
+    valorant-api.com, one JSON per game version and language), `ValorantEngine` (what the screens show; visits once a day, after the shop changes), `Arsenal` (pure changes to the loadout's JSON).
   - `stores/` shops that give games away. `StoresEngine` visits every signed-in `Shop` (6 h, or when the next offer
     starts), `Claimer` drives one claim on a `Page`, `EpicShop`/`GogShop` are the shops, `Session` their OAuth tokens;
     `resources/*-claim.js` run in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp`, in
@@ -135,7 +135,9 @@ Valorant
   request by itself when a connection breaks; the test caught it paying three times). Never place one to test: it spends real money.
   Accessories also need `PurchasePrice` (`{credits: price}`): without it Riot accepts the order and then fails it, without a reason. Learned from
   Cookie12734/valorant-daily-drop, which copied the game client's order. Bundle items aren't for sale here: their offer id is the same with and without the discount, so the price charged is unknown.
-- Otherwise read only, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
+- Loadout (`dress`): read it again, change only our fields, send the whole document back (unknown fields must survive) and check that it stayed.
+  A buddy is a copy (`InstanceID`): one copy, one gun. Path v3; v2 is gone. Tests on a real account must be undone right after.
+- Buying and the loadout are the only writes, on purpose. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
   matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
 - Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.
 - Renewal needs "Stay signed in" ticked, and the `Set-Cookie` of every renewal written back, or the next one fails.
