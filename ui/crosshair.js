@@ -64,7 +64,7 @@ const Aim = (() => {
       : html`<path fill="${s.fill}" opacity="${s.opacity}" d="${rect(s, zoom)}"/>`);
   }
   const rect = (s, z) => `M${50 + s.x * z} ${50 + s.y * z}h${s.w * z}v${s.h * z}h${-s.w * z}z`;
-  const picture = (aim, section = "P", zoom = 1.6) => html`<svg viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true">${shapes(aim, section, zoom)}</svg>`;
+  const picture = (aim, section = "P", zoom = 2) => html`<svg viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true">${shapes(aim, section, zoom)}</svg>`;
 
   return { parse, code, get, color, picture, COLORS, DEFAULTS, TEXT_KEYS };
 })();

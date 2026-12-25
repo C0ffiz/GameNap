@@ -4,6 +4,9 @@ Pedido do usuário em 25/12/2026: **fazer tudo o que falta do Statics** (lista a
 **criar a mira no app e mandar para o VALORANT**, como o [ValorantCC](https://github.com/weedeej/ValorantCC). As outras ideias (jogos grátis da
 Steam, widget geral) ficaram de fora por escolha dele.
 
+**Onde parou (25/12, 17h):** etapas 0, 1 e 3 prontas e a 2 pronta sem o envio direto. Próximo: instalar um APK de teste, rodar o autoteste no
+celular (linhas "Valorant reach"), decidir o envio da mira, e seguir para a etapa 4. A versão em `gradle.properties` já é a 2.5.0.
+
 Como trabalhar: uma etapa por vez, na ordem. Cada uma termina com testes (`tools/dev.sh test`), capturas olhadas, commit e push no branch de
 desenvolvimento, e a caixa marcada aqui com o que ficou de fora. Main só com o usuário aprovando. Compra nunca é testada; mudança em conta
 real só reversível e desfeita em seguida. Continua proibido: travar ou escolher agente, sair de partida, falsificar patente/nível/presença,
@@ -24,9 +27,10 @@ RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a 
 
 ## 2. Mira
 
-- [ ] Editor com prévia ao vivo: cor (8 do jogo ou qualquer uma), contorno, ponto central, linhas internas e externas, ADS e sniper.
-- [ ] Código do jogo (`0;P;c;5;h;0;…`): gerar, colar e copiar. Funciona sempre, sem API: no jogo, Configurações > Mira > Importar código.
-- [ ] Miras guardadas no celular, com nome, e as do próprio jogo se a sondagem permitir ler.
+- [x] Editor (Arsenal > Mira, `ui/crosshair.js`) com prévia ao vivo: cor (8 do jogo ou qualquer uma), contorno, ponto central, linhas internas e externas, ADS e sniper.
+- [x] Código do jogo (`0;P;c;5;h;0;…`): gerar, colar e copiar. Funciona sempre, sem API: no jogo, Configurações > Mira > Importar código.
+- [x] Miras guardadas no celular, com nome (`Settings.crosshairs`). [ ] As do próprio jogo, se a sondagem permitir ler.
+- [ ] Conferir no jogo um código feito no app (principal, ADS e sniper): o formato veio de outro projeto.
 - [ ] Enviar direto para a conta, só se a sondagem der 200 (senão fica o código, com o caminho explicado).
 
 Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar crédito):

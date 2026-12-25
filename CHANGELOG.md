@@ -6,12 +6,14 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 ## 2.5.0
 
 - VALORANT: one wish list for every account, now with buddies, sprays, cards and titles
+- VALORANT: a crosshair editor with live preview, whose code the game imports
 - VALORANT: penalties of each account, with the reason, how long they last and a notice when one starts or ends
 - VALORANT: the pass tells how much XP a day is missing to finish in time
 
 **Português**
 
 - VALORANT: uma lista de desejos para todas as contas, agora com chaveiros, sprays, cartões e títulos
+- VALORANT: editor de mira com prévia ao vivo, com o código que o jogo importa
 - VALORANT: punições de cada conta, com motivo, tempo restante e aviso quando uma começa ou acaba
 - VALORANT: o passe diz quanto XP por dia falta para terminar a tempo
 
