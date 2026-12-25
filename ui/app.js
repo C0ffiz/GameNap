@@ -50,7 +50,7 @@ const badge = id => GAMES[id] ? gameBadge(id) : SHOPS[baseOf(id)] ? storeBadge(b
 
 const pageHead = (title, right = "") => html`<header class="row head"><h1 class="grow clip">${title}</h1>${right}</header>`;
 const toggle = (checked, act, label, arg = "") => html`<span class="switch"><input type="checkbox" role="switch" aria-label="${label}" data-change="${act}" data-arg="${arg}" ${raw(checked ? "checked" : "")}><i></i></span>`;
-const seg = (act, value, options) => html`<div class="seg" role="group">${options.map(([v, label]) => html`<button data-act="${act}" data-arg="${v}" class="${v === value ? "on" : ""}" aria-pressed="${v === value}">${label}</button>`)}</div>`;
+const seg = (act, value, options) => html`<div class="seg ${options.length > 4 ? "many" : ""}" role="group">${options.map(([v, label]) => html`<button data-act="${act}" data-arg="${v}" class="${v === value ? "on" : ""}" aria-pressed="${v === value}">${label}</button>`)}</div>`;
 const bar = (p, cls = "") => html`<div class="bar ${cls}"><i style="width:${Math.round(p * 1000) / 10}%"></i></div>`;
 const img = (src, cls) => src ? html`<span class="frame ${cls}"><img class="${cls}" src="${src}" alt="" loading="lazy" decoding="async"></span>` : html`<span class="frame ${cls}"></span>`;
 const setting = (label, hint, control) => html`<div class="row"><div class="grow"><div>${label}</div>${hint && html`<div class="muted small">${hint}</div>`}</div>${control}</div>`;

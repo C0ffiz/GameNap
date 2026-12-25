@@ -60,6 +60,8 @@ async function open({ width = 390, height = 844, change = () => {}, native = fal
 async function shot(page, name) {
   const wide = await page.evaluate(() => { const p = document.getElementById("page"); return [...p.querySelectorAll("*")].filter(e => e.getBoundingClientRect().right > p.getBoundingClientRect().right + 1 && !e.closest(".frame,svg,.switch,.line")).slice(0, 3).map(e => e.className || e.tagName); });
   check(!wide.length, `${name}: wider than the screen: ${wide}`);
+  const cut = await page.evaluate(() => [...document.querySelectorAll(".seg")].filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.innerText.replace(/\s+/g, " ")));
+  check(!cut.length, `${name}: tabs that don't fit: ${cut}`);
   const empty = await page.evaluate(() => /undefined|NaN|\[object|null\b/.exec(document.body.innerText)?.[0]);
   check(!empty, `${name}: shows "${empty}"`);
   await page.screenshot({ path: `${OUT}${name}.png` });
