@@ -2,7 +2,7 @@
 
 Formerly TwitchDropsMiner-Android (package `io.github.c0ffiz.twitchdropsminer` up to 1.x; now `io.github.c0ffiz.gamenap`).
 
-Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts and claims Epic's free games on a phone.
+Farms Twitch drops, Steam cards/hours/achievements and Don't Starve Together (DST) gifts and claims the free games of Epic and GOG on a phone.
 Kotlin/JVM engine + web UI in a WebView + thin Android shell. No native code: the same bytecode runs on
 a computer and on the phone, so almost everything can be tested here without a device.
 
@@ -28,9 +28,12 @@ Send APKs with SendUserFile.
     `SteamHandlers.kt` raw protocol messages; `SteamWeb.kt` badge pages (the only scraping).
   - `dst/DstEngine.kt` Klei heartbeat. Gets Steam auth tickets through `TicketSource`.
   - `stores/` shops that give games away. `StoresEngine` visits every signed-in `Shop` (6 h, or when the next offer
-    starts), `Claimer` drives one claim on a `Page`, `EpicShop` is the only shop so far; `resources/epic-claim.js` runs
-    in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp` and in `SHOPS` (ui/app.js).
+    starts), `Claimer` drives one claim on a `Page`, `EpicShop`/`GogShop` are the shops, `Session` their OAuth tokens;
+    `resources/*-claim.js` run in the store's page. **New store** = a `Shop` + its script, listed in `MinerApp`, in
+    `SHOPS` (ui/app.js) and `LOGOS` (ui/lib.js), plus `shop_what_X`/`paste_hint_X` texts.
     **New game** (like DST) = its own package + a page in `GAMES` (ui/app.js).
+  - `Updates.kt` looks for a newer GitHub release while on screen, downloads and verifies its APK; `AppUpdate.kt` (app/)
+    hands it to Android's installer. The window's text is the release's, which CI takes from `CHANGELOG.md`.
 - `ui/` — no framework, no build step. `lib.js` (`html` escapes every value, `patch` updates the DOM in place,
   `engine` bridge), `app.js` screens, `i18n.js` pt-BR + en (add both), `style.css`.
 - `app/` — `MinerApplication` owns the `MinerApp`; `MainActivity` WebView + `window.Native`; `MinerService` only
@@ -55,6 +58,8 @@ text (`raw()` only for constants).
   to paste the report of Settings → Self-test (`diagnose`, `Diagnostics.kt`) or the logs.
 - Epic: the list of free games and the API's answers to bad codes work from here. The store and sign-in pages don't
   (Cloudflare refuses the sandbox; don't work around it): ask for the self-test report, which says what the page showed.
+- GOG: front page, signed-out answers and `gog-claim.js` work from here (login.gog.com isn't allowed).
+- `api.github.com` refuses the repository's new name from cloud sessions: use the old one to look at releases.
 - Never ask for tokens or passwords in chat; keep login data outside the repo (`--data` in the scratchpad).
 
 ## Pitfalls
@@ -91,7 +96,7 @@ DST
 - User-Agent must carry the current game build (from `dstbuilds/builds.json`). `Tick` uses the field `Token`,
   the other endpoints `ClientToken`; `SetItemOpened` needs `ItemID` exactly. Unopened boxes block new gifts.
 
-Stores (Epic)
+Stores
 - Never confirm anything but the button the store labels as free ("Add to library"); "Place order"/"Pay" are paid orders.
   Captchas, terms, age and PIN screens belong to the user: report `user:X`, never solve or skip them.
 - Orders start at the product page's "Get"; the bare `/purchase` URL fails in the current store. The checkout is an
@@ -99,6 +104,8 @@ Stores (Epic)
 - Epic's pages follow the account's language, even with `?lang=en-US`: `WORDS` has six languages.
 - Holiday gifts share one namespace (`d5241c76…`) and may have the text `[]` as slug: `key` stays empty for them.
 - Each refresh cancels the previous refresh token: only `EpicShop.access()` may refresh (mutex), and it is saved at once.
+- GOG claims with one GET (`/giveaway/claim`, `{}` = done) from a signed-in gog.com page; the API's tokens can't do it.
+  An invalid API session gets a 302 to the sign-in page (HTML, status 200 after redirects), not a 401.
 - The reference projects are GPL/AGPL: learn facts from them, don't copy code.
 
 Android / build
@@ -112,6 +119,8 @@ Android / build
 
 ## Release
 
+- Every version needs its section in `CHANGELOG.md`, in English and Portuguese, up to 5 short lines (`UpdatesTest`).
+  To try the update window, build with `-Papp.version=<lower than the next release>`.
 - Bump `app.version` in `gradle.properties`; tag `vX.Y.Z` must match. CI publishes `GameNap-X.Y.Z.apk`.
 - Same package id, same key, higher versionCode in every release, or updates won't install.
 - From cloud sessions tags/releases can't be created: the user does it in the GitHub UI.

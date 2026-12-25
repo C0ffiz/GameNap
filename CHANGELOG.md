@@ -6,12 +6,14 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 ## 2.2.0
 
 - The app tells you when there is a new version and installs it for you
-- The store's logo beside each free game
+- GOG: sign in, automatic claims of its giveaways and your library
+- One list with the free games of every store, each with the store's logo
 
 **Português**
 
 - O app avisa quando há versão nova e faz a atualização para você
-- Logo da loja ao lado de cada jogo grátis
+- GOG: login, resgate automático dos jogos grátis e a sua biblioteca
+- Uma lista só com os jogos grátis de todas as lojas, cada um com o logo da loja
 
 ## 2.1.0
 

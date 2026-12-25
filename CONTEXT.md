@@ -612,3 +612,12 @@ epicgames-freegames-node, spin311's extension and three Android WebView ports (c
 - No foreground service: JobScheduler wakes the app. 2.0.1 stays the stable release until this is tried on the phone.
 - The navigation has fixed tabs now: Stores and Games grow inside, not in the bar.
 Not verified here: Epic's real product page and checkout (Cloudflare refuses the sandbox).
+
+### 2026-12-25 — 2.2.0: updates, GOG, store logos
+
+2.1.0 worked on the phone (Epic sign-in and claim), merged to main. Asked next: the store's logo in a grey square beside
+each game, and a small window that announces a new version, downloads it and opens the installer.
+- The window follows the icon's black-to-grey in both themes, so its button is white as asked.
+- PackageInstaller instead of a file intent: no FileProvider, and Android itself checks the signing key.
+- GOG came along because the user liked it. Steam's giveaways were left for later: Valve's docs say games owned through a
+  Free to Keep package drop no trading cards, and most of what it gives away is add-ons.

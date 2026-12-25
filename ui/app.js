@@ -239,7 +239,7 @@ function storesPage() {
 }
 function shopLogin(shop) {
   const name = SHOPS[shop.id], paste = ui.paste === shop.id || !engine.native;
-  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${name}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what")}</div></div>
+  return html`<section class="card stack" data-key="login-${shop.id}"><div class="row">${badge(shop.id)}<div class="grow"><h2>${name}</h2><div class="${shop.problem === "signed_out" ? "bad" : "muted"} small">${t(shop.problem === "signed_out" ? "shop_signed_out" : "shop_what_" + shop.id)}</div></div>
       ${engine.native && html`<button class="btn primary slim" data-act="shopLogin" data-arg="${shop.id}">${t("sign_in")}</button>`}</div>
     ${paste ? html`<div class="muted small">${t("paste_hint_" + shop.id)}</div><button class="btn wide" data-act="shopBrowser" data-arg="${shop.id}">${icon("link", "sm")}${t("open_browser")}</button>
       <form class="stack" data-submit="shopCode" data-shop="${shop.id}"><input class="field" name="code" autocomplete="off" autocapitalize="none" placeholder="${t("paste_ph")}" aria-label="${t("paste_ph")}" data-keep><button class="btn primary wide">${t("sign_in")}</button></form>`

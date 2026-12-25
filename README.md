@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84" alt="Android 7.0 or newer">
 </p>
 
-Farms Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts, and claims the free games of the Epic Games Store, on your Android phone, in the background, with the screen off and no PC on.
+Farms Twitch drops, Steam trading cards, Steam hours and Don't Starve Together gifts, and claims the free games of the Epic Games Store and GOG, on your Android phone, in the background, with the screen off and no PC on.
 
 Formerly TwitchDropsMiner for Android.
 
@@ -25,7 +25,9 @@ Formerly TwitchDropsMiner for Android.
 
 **Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing.
 
-**Epic Games Store**: claims the free games for you and shows your library. The app opens the game's page out of sight, presses the buttons and confirms the order only when the store itself says it is free. If Epic asks for a captcha, new terms or your age, you get a notification and finish on Epic's own page. Needs no permanent service: it wakes up a few times a day.
+**Epic Games Store and GOG**: claims the free games for you and shows your library. The app opens the game's page out of sight, presses the buttons and confirms the order only when the store itself says it is free. If the store asks for a captcha, new terms or your age, you get a notification and finish on its own page. Needs no permanent service: it wakes up a few times a day.
+
+**Updates itself**: when a new version is published here, the app shows what changed, downloads it and opens Android's installer.
 
 English and Portuguese, dark and light.
 
@@ -39,10 +41,10 @@ Coming from TwitchDropsMiner (1.x)? GameNap is a separate app: install it, sign 
 
 - Twitch login happens on Twitch's page; the app only receives the access token.
 - Steam login uses your password, encrypted for Steam and never stored, plus approval in the Steam app; or a QR code scanned with the Steam app on another phone.
-- Epic login happens on Epic's page. Accounts that use Google sign in with the browser and paste the code Epic shows. That code opens your account: paste it only in the app.
-- Tokens are encrypted with the phone's Keystore. Nothing is sent to anyone but Twitch, Steam, Klei and Epic.
+- Epic and GOG logins happen on their pages. Accounts that use Google sign in with the browser and paste the code shown at the end. That code opens your account: paste it only in the app.
+- Tokens are encrypted with the phone's Keystore. Nothing is sent to anyone but Twitch, Steam, Klei, Epic and GOG. GitHub is asked for new versions.
 
-**Risks:** farming hours, cards and gifts, changing achievements and claiming games with an app is against the terms of Steam, Twitch, Klei and Epic. Use it at your own risk, and stop everything before playing on VAC-secured servers.
+**Risks:** farming hours, cards and gifts, changing achievements and claiming games with an app may be against the terms of Steam, Twitch, Klei, Epic and GOG. Use it at your own risk, and stop everything before playing on VAC-secured servers.
 
 ## Build and develop
 
@@ -58,4 +60,4 @@ tools/dev.sh apk          # debug APK in dist/
 
 ## Credits
 
-Twitch engine ported from [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner) (MIT). Steam through [JavaSteam](https://github.com/Longi94/JavaSteam) (MIT), a port of [SteamKit](https://github.com/SteamRE/SteamKit). DST protocol documented by [oddstab/dst-gift-bot](https://github.com/oddstab/dst-gift-bot) (MIT). Ideas from [NextSAM](https://github.com/wn0t/NextSAM), [Achievement Labs](https://github.com/Achievement-Labs/achievement-labs) and [Idle Daddy](https://github.com/LossyDragon/UpdogFarmer). How Epic works was learned from [Legendary](https://github.com/legendary-gl/legendary), [free-games-claimer](https://github.com/vogler/free-games-claimer), [epic-free-games-claim](https://github.com/spin311/epic-free-games-claim) and [epicgames-freegames-node](https://github.com/claabs/epicgames-freegames-node).
+Twitch engine ported from [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner) (MIT). Steam through [JavaSteam](https://github.com/Longi94/JavaSteam) (MIT), a port of [SteamKit](https://github.com/SteamRE/SteamKit). DST protocol documented by [oddstab/dst-gift-bot](https://github.com/oddstab/dst-gift-bot) (MIT). Ideas from [NextSAM](https://github.com/wn0t/NextSAM), [Achievement Labs](https://github.com/Achievement-Labs/achievement-labs) and [Idle Daddy](https://github.com/LossyDragon/UpdogFarmer). How Epic works was learned from [Legendary](https://github.com/legendary-gl/legendary), [free-games-claimer](https://github.com/vogler/free-games-claimer), [epic-free-games-claim](https://github.com/spin311/epic-free-games-claim) and [epicgames-freegames-node](https://github.com/claabs/epicgames-freegames-node). Store logos from [Simple Icons](https://simpleicons.org) (CC0); the brands belong to their owners.

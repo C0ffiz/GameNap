@@ -78,6 +78,7 @@ private class FakeEpic : Dispatcher() {
 
 private class FakeGog : Dispatcher() {
     @Volatile var giveaway = true
+    @Volatile var loginPages = 1 // what an old session gets instead of an answer
     val tokenQueries = CopyOnWriteArrayList<String>()
     val server = MockWebServer().apply { dispatcher = this@FakeGog; start() }
     private val url = server.url("/").toString().trimEnd('/')
@@ -94,7 +95,7 @@ private class FakeGog : Dispatcher() {
         }
         "/auth/token" -> { tokenQueries += request.url.encodedQuery!!; MockResponse(body = """{"access_token":"g","refresh_token":"r2","expires_in":3600,"user_id":"9"}""") }
         "/embed/userData.json" -> MockResponse(body = """{"isLoggedIn":true,"username":"gogger","country":"BR"}""")
-        "/embed/account/getFilteredProducts" -> {
+        "/embed/account/getFilteredProducts" -> if (loginPages-- > 0) MockResponse(body = "<!DOCTYPE html><title>Redirecting to /en##openlogin</title>") else {
             val page = request.url.queryParameter("page")
             MockResponse(body = obj("totalPages" to 2, "products" to listOf(obj("id" to "10$page".toInt(), "title" to "Game $page", "image" to "//images-1.gog.com/$page"))).toString())
         }
@@ -213,6 +214,7 @@ class StoresTest {
         assertEquals("gog" to "game", platform.events.single().let { it.service to it.kind })
         assertEquals(listOf("Game 1", "Game 2"), app.stores.state("gog").library.map { it.title })
         assertEquals("https://images-1.gog.com/1_392.jpg", app.stores.state("gog").library[0].image)
+        assertTrue("an old session is renewed", gog.tokenQueries.any { "grant_type=refresh_token" in it && "refresh_token=r2" in it })
         assertEquals("gogger", app.stores.shops[1].user)
         assertTrue(gog.tokenQueries[0], "redirect_uri=https%3A%2F%2Fembed.gog.com%2Fon_login_success%3Forigin%3Dclient" in gog.tokenQueries[0])
         assertEquals("one shop's sign-out leaves the other", false, app.stores.shops[0].loggedIn)

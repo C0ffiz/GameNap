@@ -19,19 +19,22 @@
       .then(answer => answer.text().then(text => { memory[what + "Body"] = text.trim(); memory[what] = answer.status; }), () => { memory[what] = "network"; });
   }
   const again = () => { if (Date.now() - memory.at > 3000) { delete memory.status; delete memory.claim; } }; // the user may have signed in meanwhile
+  const signedOut = () => { memory.signedOut = true; again(); return "signed_out"; };
+  const waiting = () => memory.signedOut ? "signed_out" : "wait"; // no other answer while asking again
 
   if (memory.claim === undefined) {
     if (memory.status === undefined) ask("status", "/giveaway/status");
-    if (memory.status === 401 || memory.status === 403) { again(); return "signed_out"; }
+    if (memory.status === 401 || memory.status === 403) return signedOut();
     if (memory.status === 404) return "gone";
-    if (memory.status !== 200) { if (memory.status !== "asking") again(); return "wait"; }
+    if (memory.status !== 200) { if (memory.status !== "asking") again(); return waiting(); }
+    memory.signedOut = false;
     if (/"isClaimed"\s*:\s*true/.test(memory.statusBody)) return "owned";
     if (!act) return "see:claim";
     ask("claim", "/giveaway/claim");
     return "press:claim";
   }
   if (memory.claim === "asking") return "wait";
-  if (memory.claim === 401 || memory.claim === 403) { again(); return "signed_out"; }
+  if (memory.claim === 401 || memory.claim === 403) return signedOut();
   if (/already\s+claimed/i.test(memory.claimBody)) return "owned";
   if (/ended/i.test(memory.claimBody)) return "gone";
   return memory.claim === 200 && /^(\{\s*\}|\[\s*\]|)$/.test(memory.claimBody) ? "done" : "user:error";

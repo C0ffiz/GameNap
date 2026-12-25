@@ -58,7 +58,10 @@ internal class Session(
     suspend fun get(url: String): JsonElement {
         for (again in listOf(true, false)) {
             val answer = host.http.request("GET", url, mapOf("Authorization" to "$scheme ${access()}"), maxTries = 4)
-            if (answer.status == 401 && again) { access = null; continue }
+            // GOG sends an invalid session to its sign-in page instead of answering 401
+            val refused = answer.status == 401 || answer.ok && answer.body.trimStart().startsWith("<")
+            if (refused && again) { access = null; continue }
+            if (refused) throw IOException("the shop doesn't accept the session")
             if (!answer.ok) throw IOException("HTTP ${answer.status} from ${url.substringAfter("//").substringBefore('/')}")
             return json.parseToJsonElement(answer.body)
         }
