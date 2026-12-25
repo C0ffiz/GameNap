@@ -186,7 +186,7 @@ class StoresEngine(
             job.join()
             delay(5 * second)
         }
-        if (open.any { state(shop.id).claims[it.id]?.let { c -> c.at >= now && c.state == ClaimEnd.CLAIMED.code } == true }) guarded(log, shop.id, "Library") { readLibrary(shop) }
+        if (open.any { state(shop.id).claims[it.id]?.let { c -> c.at >= now && c.state in OURS } == true }) guarded(log, shop.id, "Library") { readLibrary(shop) }
     }
 
     private fun worthTrying(before: Claim?, now: Long): Boolean = when (before?.state) {
@@ -224,7 +224,7 @@ class StoresEngine(
         val shop = shop(shopId)
         val offer = state(shopId).offers.first { it.id == offerId }
         val end = claim(page, shop, offer, interactive = true, onStep).end
-        if (end == ClaimEnd.CLAIMED) scope.launch { guarded(log, shop.id, "Library") { readLibrary(shop) } }
+        if (end.code in OURS) scope.launch { guarded(log, shop.id, "Library") { readLibrary(shop) } }
         return end
     }
 
@@ -322,5 +322,7 @@ class StoresEngine(
         const val HOUR = 60 * MINUTE
         const val DAY = 24 * HOUR
         const val VISIT_EVERY = 6 * HOUR
+        /** The game is in the account: the library has to show it. */
+        val OURS = setOf(ClaimEnd.CLAIMED.code, ClaimEnd.OWNED.code)
     }
 }

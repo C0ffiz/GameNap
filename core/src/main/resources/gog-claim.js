@@ -37,5 +37,6 @@
   if (memory.claim === 401 || memory.claim === 403) return signedOut();
   if (/already\s+claimed/i.test(memory.claimBody)) return "owned";
   if (/ended/i.test(memory.claimBody)) return "gone";
-  return memory.claim === 200 && /^(\{\s*\}|\[\s*\]|)$/.test(memory.claimBody) ? "done" : "user:error";
+  // it answers 201 to a new claim (seen on 2026-12-25)
+  return memory.claim >= 200 && memory.claim < 300 && /^(\{\s*\}|\[\s*\]|)$/.test(memory.claimBody) ? "done" : "user:error";
 })(__ACT__)

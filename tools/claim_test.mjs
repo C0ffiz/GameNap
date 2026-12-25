@@ -68,6 +68,7 @@ await Promise.all(Object.entries(cases).map(async ([name, c]) => {
 const gog = await readFile(new URL("../core/src/main/resources/gog-claim.js", import.meta.url), "utf8");
 const gogCases = {
   "claims": { status: [200, '{"isClaimed":false}'], claim: [200, "{}"], ends: "done", asked: "status,claim" },
+  "claims, answered as created": { status: [200, '{"isClaimed":false}'], claim: [201, "{}"], ends: "done", asked: "status,claim" },
   "has it already": { status: [200, '{"isClaimed":true}'], ends: "owned", asked: "status" },
   "claimed meanwhile": { status: [200, '{"isClaimed":false}'], claim: [409, '{"message":"Already claimed"}'], ends: "owned", asked: "status,claim" },
   "signed out": { status: [401, '{"message":"Unauthorized"}'], ends: "signed_out", asked: "status" },

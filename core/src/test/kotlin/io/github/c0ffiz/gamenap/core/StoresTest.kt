@@ -84,6 +84,7 @@ internal class FakeEpic : Dispatcher() {
 private class FakeGog : Dispatcher() {
     @Volatile var giveaway = true
     @Volatile var loginPages = 1 // what an old session gets instead of an answer
+    @Volatile var gift = false // the giveaway's game is in the library
     val tokenQueries = CopyOnWriteArrayList<String>()
     val server = MockWebServer().apply { dispatcher = this@FakeGog; start() }
     private val url = server.url("/").toString().trimEnd('/')
@@ -102,7 +103,7 @@ private class FakeGog : Dispatcher() {
         "/embed/userData.json" -> MockResponse(body = """{"isLoggedIn":true,"username":"gogger","email":"gog@example.com","country":"BR"}""")
         "/embed/account/getFilteredProducts" -> if (loginPages-- > 0) MockResponse(body = "<!DOCTYPE html><title>Redirecting to /en##openlogin</title>") else {
             val page = request.url.queryParameter("page")
-            MockResponse(body = obj("totalPages" to 2, "products" to listOf(obj("id" to "10$page".toInt(), "title" to "Game $page", "image" to "//images-1.gog.com/$page"))).toString())
+            MockResponse(body = obj("totalPages" to 2, "products" to (if (gift && page == "1") listOf(obj("id" to 777, "title" to "Circle Empires")) else emptyList()) + obj("id" to "10$page".toInt(), "title" to "Game $page", "image" to "//images-1.gog.com/$page")).toString())
         }
         else -> MockResponse(code = 404)
     }
@@ -231,6 +232,17 @@ class StoresTest {
         runBlocking { app.stores.check(force = true) }
         assertNull(offer())
         assertTrue("a changed page is an error, not an empty list", runCatching { GogShop.parseOffers("<html></html>", now) }.isFailure)
+    }
+
+    /** Happened on the phone: the claim looked like an error, the page then said "owned", and the library stayed without the game. */
+    @Test fun `a game that turns out to be in the account shows up in the library`() {
+        val (_, app) = app(FakePages { FakePage("press:claim", "user:error") })
+        app.start()
+        runBlocking { app.signIn("gog", "https://embed.gog.com/on_login_success?origin=client&code=" + "aB3_-".repeat(9), "") }
+        waitFor("needs the user") { app.stores.state("gog").claims.values.singleOrNull()?.state == "needs_user" }
+        gog.gift = true
+        assertEquals(ClaimEnd.OWNED, runBlocking { app.claimOnScreen(FakePage("owned"), "gog", app.stores.state("gog").offers.single().id) {} })
+        waitFor("library") { app.stores.state("gog").library.any { it.title == "Circle Empires" } }
     }
 
     @Test fun `with automatic claims off it only tells`() {

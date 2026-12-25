@@ -126,7 +126,7 @@ Stores
 - Google sign-in works inside the WebView. GOG opens it (and Steam, Discord, Xbox) with `window.open` and waits for a
   `postMessage` from that window: `StoreActivity.allowWindows` shows it over the page. One WebView alone = blank screen
   (Minigalaxy does the same since 2022; Heroic has used the same sign-in address since then: look there if it breaks).
-- GOG claims with one GET (`/giveaway/claim`, `{}` = done) from a signed-in gog.com page; the API's tokens can't do it.
+- GOG claims with one GET (`/giveaway/claim`, 201 or 200 with `{}` = done) from a signed-in gog.com page; the API's tokens can't do it.
   An invalid API session gets a 302 to the sign-in page (HTML, status 200 after redirects), not a 401.
 - The reference projects are GPL/AGPL: learn facts from them, don't copy code.
 

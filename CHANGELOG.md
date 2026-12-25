@@ -3,35 +3,21 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
-## 2.5.0
-
-- VALORANT: a Loadout tab to change skins, levels, colors, buddies, expressions, card and title without the game
-- Presets: keep what you are wearing under a name and put it back with one tap
-- Shuffle your skins, and undo the last change
-- Past shops and presets stay when you sign in again
-
-**Português**
-
-- VALORANT: aba Arsenal para trocar skins, níveis, cores, chaveiros, expressões, cartão e título sem o jogo
-- Conjuntos: guarde o que está usando com um nome e volte a usar com um toque
-- Sorteie as suas skins e desfaça a última troca
-- Lojas anteriores e conjuntos continuam lá quando você entra de novo
-
 ## 2.4.0
 
-- As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, all working at the same time
-- Every platform, game and library opens to a drop-down per account, each with its own switch and settings
-- Stores: one button to add an account, and each one shows its name and e-mail
+- As many accounts as you want of Twitch, Steam, VALORANT, Epic and GOG, each in its own drop-down, all working
 - VALORANT: buy today's offers, the night market and accessories in the app, after you confirm
-- Fixed: Epic accounts that still had to accept its privacy policy couldn't sign in
+- VALORANT: a Loadout tab for skins, buddies, expressions, card and title, with presets, shuffle and undo
+- Stores: one button to add an account, and each one shows its name and e-mail
+- Fixed: Epic accounts that owe a consent couldn't sign in; GOG giveaways were claimed but shown as an error
 
 **Português**
 
-- Quantas contas quiser de Twitch, Steam, VALORANT, Epic e GOG, todas trabalhando ao mesmo tempo
-- Cada plataforma, jogo e biblioteca abre em um dropdown por conta, com botão e ajustes próprios
-- Lojas: um só botão para adicionar conta, e cada uma mostra nome e e-mail
+- Quantas contas quiser de Twitch, Steam, VALORANT, Epic e GOG, cada uma no seu dropdown, todas trabalhando
 - VALORANT: compre as ofertas do dia, do Mercado Noturno e os acessórios no app, depois de confirmar
-- Corrigido: contas da Epic que ainda não aceitaram a política de privacidade não conseguiam entrar
+- VALORANT: aba Arsenal para skins, chaveiros, expressões, cartão e título, com conjuntos, sorteio e desfazer
+- Lojas: um só botão para adicionar conta, e cada uma mostra nome e e-mail
+- Corrigido: contas da Epic sem termos aceitos não entravam; brindes da GOG resgatados apareciam como erro
 
 ## 2.3.0
 
