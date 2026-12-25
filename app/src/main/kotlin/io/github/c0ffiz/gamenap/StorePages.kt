@@ -174,6 +174,9 @@ class StoreActivity : Activity() {
     private lateinit var hint: TextView
     private var popup: WebView? = null
 
+    /** Where the page was when first touched: "back" doesn't go through the redirects that led there. */
+    private var landed = -1
+
     /** `epic`, `epic@2`, `valorant`… */
     private lateinit var shop: String
 
@@ -182,6 +185,7 @@ class StoreActivity : Activity() {
     private val app get() = application as MinerApplication
     private var work: Job? = null
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         shop = intent.getStringExtra(SHOP)!!
@@ -196,6 +200,7 @@ class StoreActivity : Activity() {
                 }
             }
         }
+        web.setOnTouchListener { _, _ -> if (landed < 0) landed = web.copyBackForwardList().currentIndex; false }
         pages = FrameLayout(this).apply { addView(web) }
         val density = resources.displayMetrics.density
         hint = TextView(this).apply {
@@ -304,7 +309,7 @@ class StoreActivity : Activity() {
     override fun onBackPressed() {
         popup?.let { return if (it.canGoBack()) it.goBack() else closePopup() }
         @Suppress("DEPRECATION")
-        if (intent.getStringExtra(OFFER) == null && web.canGoBack()) web.goBack() else super.onBackPressed()
+        if (intent.getStringExtra(OFFER) == null && landed >= 0 && web.canGoBack() && web.copyBackForwardList().currentIndex > landed) web.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {

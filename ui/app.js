@@ -419,7 +419,8 @@ function gamesPage() {
   // closed, one line tells about everybody: what stands out, or how many there are
   const about = id => {
     const list = accounts(id);
-    if (list.length < 2) return line[id]();
+    // open, the page under it already tells the rank
+    if (list.length < 2) return id === "valorant" && ui.games[id] && S.valorant.loggedIn && !S.valorant.problem && S.valorant.shop && !wishedNow().length ? html`${t("v_new_shop")} ${until(S.valorant.shop.dailyEnds)}` : line[id]();
     const wished = id === "valorant" && list.map(a => ({ a, x: within(a.key, wishedNow)[0] })).find(w => w.x);
     return wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
   };
