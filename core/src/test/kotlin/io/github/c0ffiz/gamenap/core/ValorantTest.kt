@@ -159,7 +159,11 @@ class ValorantTest {
         assertEquals("Skin a, Skin b", platform.events.single { it.kind == "shop" }.title)
         waitFor("next look") { (browser.wake ?: 0) in now + 7_200_000..now + 8_400_000 }
         runBlocking { app.call("valorant.wish", obj("id" to "b", "on" to true)) }
-        assertEquals(1, platform.events.size)
+        val visits = { riot.requests.count { it.startsWith("POST /na/store/v3") } }
+        val before = visits()
+        riot.seconds -= 3; app.valorant.refresh(force = true) // the same shop, read a moment later
+        waitFor("read again") { visits() > before && v.arr("busy").isEmpty() }
+        assertEquals("the same shop is announced once", 1, platform.events.size)
         riot.seconds = 90_000; riot.night = true // the next day
         app.valorant.refresh(force = true)
         waitFor("wish and night market") { platform.events.size == 3 }

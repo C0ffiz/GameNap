@@ -81,13 +81,16 @@ h2 { font-size: 17px; line-height: 1.25; font-weight: 650; }
 .chips.line { flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; } .chips.line::-webkit-scrollbar { display: none; } .chips.line .chip { flex: none; padding: 0 11px; }
 .libhead { position: sticky; top: -18px; /* #page has 18px on top */ z-index: 1; background: var(--bg); padding: 8px 0 10px; }
 
-/* one game: its name, and everything about it under it */
-.game > .row { width: 100%; padding: 14px 16px; } .game { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); } .game.open { background: none; border-color: transparent; }
-.game.open > .row { background: var(--bg); position: sticky; top: -18px; z-index: 3; } /* square and opaque behind the rounded card: nothing shows at the corners while scrolling */
-.game.open > .row::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--surface); border: 1px solid color-mix(in srgb, var(--c) 45%, var(--line)); border-radius: var(--r); } .game .inside { padding-top: var(--gap); }
+/* one game: its name and, when open, everything about it in the same box and color */
+.game { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: clip; } .game > .row { width: 100%; padding: 14px 16px; }
+.game.open { --tint: color-mix(in srgb, var(--c) 10%, var(--bg)); background: var(--tint); border-color: color-mix(in srgb, var(--c) 45%, var(--line)); }
+.game.open > .row { background: color-mix(in srgb, var(--c) 18%, var(--surface)); border-bottom: 1px solid color-mix(in srgb, var(--c) 30%, var(--line)); position: sticky; top: -18px; /* #page has 18px on top */ z-index: 3; }
+.game .inside { padding: 12px; } .game .inside .chips.line { margin-inline: -12px; padding-inline: 12px; }
 .shop img { width: 44px; height: 44px; object-fit: cover; border-radius: 14px; background: none; }
 
 /* Valorant */
+.today { display: flex; gap: 8px; } .today span { position: relative; flex: 1; min-width: 0; height: 54px; padding: 6px; border-radius: 12px; background: color-mix(in srgb, var(--t, var(--raised)) 22%, var(--surface)); } .today img { width: 100%; height: 100%; object-fit: contain; background: none; }
+.today .i { position: absolute; top: 4px; right: 4px; color: var(--valorant); fill: currentColor; }
 [data-until] { white-space: nowrap; } .timed { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .vcard { position: relative; border-radius: var(--r); overflow: hidden; border: 1px solid var(--line); background: var(--surface); } .vcard > img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; background: none; }
 .vcard > div { position: relative; padding: 16px; background: linear-gradient(90deg, rgb(10 9 15 / .88), rgb(10 9 15 / .45)); color: #fff; } .vcard .muted { color: #cfcbd8; } .vcard .rank { width: 54px; height: 54px; background: none; object-fit: contain; }

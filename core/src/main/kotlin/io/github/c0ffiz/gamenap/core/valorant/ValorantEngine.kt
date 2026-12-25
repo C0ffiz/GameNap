@@ -200,12 +200,13 @@ class ValorantEngine(
             val best = skins.maxBy { (skin, sale) -> (data.tiers[skin.tier]?.rank ?: -1) * 100_000 + sale.cost }.first
             host.event(Event(now, "valorant", kind, skins.joinToString(", ") { it.first.name }, if (kind == "wish") "${skins.first().second.cost} VP" else "", best.image), record = false)
         }
-        if (shop.dailyEnds != state.toldDaily) {
+        fun new(ends: Long, told: Long) = kotlin.math.abs(ends - told) > HOUR // Riot sends the seconds left: the end moves a little every time
+        if (new(shop.dailyEnds, state.toldDaily)) {
             change { it.copy(toldDaily = shop.dailyEnds) }
             val wished = shop.daily.filter { data.skin(it.item)?.id in state.wishlist }
             if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.daily) tell("shop", shop.daily)
         }
-        if (shop.night.isNotEmpty() && kotlin.math.abs(shop.nightEnds - state.toldNight) > HOUR) { // the end moves by seconds
+        if (shop.night.isNotEmpty() && new(shop.nightEnds, state.toldNight)) {
             change { it.copy(toldNight = shop.nightEnds) }
             val wished = shop.night.filter { data.skin(it.item)?.id in state.wishlist }
             if (wants.wishlist && wished.isNotEmpty()) tell("wish", wished) else if (wants.night) tell("night", shop.night)

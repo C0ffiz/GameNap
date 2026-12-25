@@ -180,6 +180,9 @@ const jobs = [
     await page.click("[data-act=valTab][data-arg=skins]"); await page.waitForSelector(".skins .skin"); await shot(page, "valorant-skins");
     await page.click("[data-act=valOnly][data-arg=wished]"); check(await page.locator(".skins .skin").count() === 3, "wished skins only, the new one too");
     await page.click("[data-act=valOnly][data-arg='']"); await page.click("[data-act=valWeapon][data-arg=Vandal]"); check(await page.locator(".skins .skin").count() === 2, "one weapon only");
+    await page.click("[data-act=valTab][data-arg=pass]"); await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 2100 }); await shot(page, "games-both");
+    check(await page.evaluate(() => { const [a, b] = document.querySelectorAll(".game.open"); return a.querySelector(".inside").getBoundingClientRect().bottom <= a.getBoundingClientRect().bottom && a.getBoundingClientRect().bottom < b.getBoundingClientRect().top && getComputedStyle(a).backgroundColor !== getComputedStyle(b).backgroundColor; }), "two open games are two boxes, each in its color");
+    await page.click("[data-act=openGame][data-arg=dst]"); await page.setViewportSize({ width: 390, height: 844 });
     await open1().click(); check(await page.locator(".game .inside").count() === 0, "it closes again");
     const out = await open({ native: true, change: s => { s.valorant = { ...s.valorant, loggedIn: false, shop: null, rank: null, matches: [], pass: null, owned: [], days: [] }; } });
     await out.evaluate(() => { window.stores = []; window.Native.openStore = (...a) => stores.push(a.join()); App.open("valorant"); }); await out.waitForSelector("[data-act=valorantLogin]"); await shot(out, "valorant-login");
