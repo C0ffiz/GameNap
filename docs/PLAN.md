@@ -59,12 +59,12 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 ## 4. Carreira
 
-- [ ] Resumo (vitórias, sequência, K/D/A, melhor agente e mapa), filtro por modo; estatísticas por agente, arma e mapa; tempo jogado.
-- [ ] Patente de cada ato, com o triângulo.
-- [ ] Partida: economia, duelos e lances por rodada; mortes no minimapa com o replay; quem estava em grupo (`partyId`).
+- [x] Resumo (vitórias, sequência, K/D/A, melhor agente e mapa), filtro por modo; estatísticas por agente, arma e mapa; tempo jogado.
+- [x] Patente de cada ato, com o triângulo.
+- [x] Partida: economia, duelos e lances por rodada; mortes no minimapa com o replay; quem estava em grupo (`partyId`).
 
 `match-details` já traz tudo (`roundResults[].playerStats[].economy/damage/kills`, `plantLocation`, `playerLocations`). Mapa: `xMultiplier`,
-`yMultiplier`, `xScalarToAdd`, `yScalarToAdd` do valorant-api (x e y trocados). Guardar por partida só o resumo: o detalhe tem ~1 MB.
+`yMultiplier`, `xScalarToAdd`, `yScalarToAdd` do valorant-api (x e y trocados). Guardar por partida só o resumo (`Played.format` diz o que foi guardado): o detalhe tem ~1 MB. Tudo em `Career.kt`.
 
 ## 5. Loja
 

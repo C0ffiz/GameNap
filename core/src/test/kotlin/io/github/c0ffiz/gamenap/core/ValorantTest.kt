@@ -53,7 +53,7 @@ private class FakeRiot : Dispatcher() {
     /** Riot's own document, with fields nobody told us about. */
     @Volatile var loadout: JsonObject = obj(
         "Subject" to ME, "Version" to 7, "Guns" to listOf(
-            obj("ID" to "vandal", "SkinID" to "std", "SkinLevelID" to "std-l1", "ChromaID" to "std-c1", "CharmInstanceID" to "copy-1", "CharmID" to "bud", "CharmLevelID" to "bud-l1", "Attachments" to emptyList<String>(), "Mastery" to 3),
+            obj("ID" to "vandal-gun", "SkinID" to "std", "SkinLevelID" to "std-l1", "ChromaID" to "std-c1", "CharmInstanceID" to "copy-1", "CharmID" to "bud", "CharmLevelID" to "bud-l1", "Attachments" to emptyList<String>(), "Mastery" to 3),
             obj("ID" to "ghost", "SkinID" to "gstd", "SkinLevelID" to "gstd-l1", "ChromaID" to "gstd-c1", "Attachments" to emptyList<String>()),
             obj("ID" to "knife", "SkinID" to "x", "SkinLevelID" to "x-l1", "ChromaID" to "x-c1", "Attachments" to emptyList<String>()),
         ),
@@ -86,12 +86,18 @@ private class FakeRiot : Dispatcher() {
         "levels" to listOf(obj("uuid" to "$id-l1", "displayName" to "Skin $id"), obj("uuid" to "$id-l2", "displayName" to "Level 2", "levelItem" to "EEquippableSkinLevelItem::VFX")),
     )
     private fun offer(item: String, cost: Int, currency: String = ValorantEngine.VP) = obj("OfferID" to item, "Cost" to obj(currency to cost), "Rewards" to listOf(obj("ItemID" to item, "Quantity" to 1)))
-    private fun player(id: String, team: String, agent: String, kills: Int) = obj("subject" to id, "teamId" to team, "characterId" to agent, "competitiveTier" to 16, "stats" to obj("score" to kills * 200, "kills" to kills, "deaths" to 10, "assists" to 3))
+    private fun player(id: String, team: String, agent: String, kills: Int, party: String = id) = obj("partyId" to party, "subject" to id, "teamId" to team, "characterId" to agent, "competitiveTier" to 16, "stats" to obj("score" to kills * 200, "kills" to kills, "deaths" to 10, "assists" to 3))
+    private fun kill(round: Int, at: Int, killer: String, victim: String, with: String, type: String = "Weapon") = obj("round" to round, "roundTime" to at, "killer" to killer, "victim" to victim, "victimLocation" to obj("x" to 1000, "y" to 2000),
+        "playerLocations" to listOf(obj("subject" to ME, "location" to obj("x" to 0, "y" to 0))), "finishingDamage" to obj("damageType" to type, "damageItem" to with))
     private fun match(id: String, hoursAgo: Int) = obj(
         "matchInfo" to obj("matchId" to id, "queueID" to "competitive", "mapId" to "/Game/Maps/Ascent/Ascent", "gameStartMillis" to now - hoursAgo * 3_600_000L, "gameLengthMillis" to 2_280_000),
-        "players" to listOf(player(ME, "Blue", "AGENT-1", 20), player("friend", "Blue", "agent-2", 12), player("rival", "Red", "agent-1", 25)),
+        "players" to listOf(player(ME, "Blue", "AGENT-1", 20, "duo"), player("friend", "Blue", "agent-2", 12, "duo"), player("rival", "Red", "agent-1", 25)),
         "teams" to listOf(obj("teamId" to "Red", "won" to false, "roundsWon" to 1), obj("teamId" to "Blue", "won" to true, "roundsWon" to 3)),
-        "roundResults" to listOf("Blue", "Red", "Blue", "Blue").map { obj("winningTeam" to it, "playerStats" to listOf(obj("subject" to ME, "damage" to listOf(obj("headshots" to 1, "bodyshots" to 2, "legshots" to 1, "damage" to 150))))) },
+        "roundResults" to listOf("Blue", "Red", "Blue", "Blue").mapIndexed { n, it ->
+            obj("winningTeam" to it, "roundResultCode" to if (n == 1) "Detonate" else "Elimination", "plantSite" to if (n == 1) "A" else "", "roundCeremony" to if (n == 0) "CeremonyClutch" else "CeremonyDefault", "bombPlanter" to if (n == 1) "rival" else null, "plantRoundTime" to 30_000, "plantLocation" to obj("x" to 1000, "y" to 2000),
+                "playerStats" to listOf(obj("subject" to ME, "economy" to obj("loadoutValue" to 3900, "spent" to 2900, "remaining" to 100, "weapon" to "VANDAL"), "damage" to listOf(obj("headshots" to 1, "bodyshots" to 2, "legshots" to 1, "damage" to 150))), obj("subject" to "rival", "economy" to obj("loadoutValue" to 800))))
+        },
+        "kills" to listOf(kill(0, 9_000, ME, "rival", "VANDAL-GUN"), kill(1, 40_000, "", ME, "", "Bomb"), kill(1, 5_000, "rival", "friend", "VANDAL-GUN"), kill(2, 7_000, ME, "rival", "Ultimate", "Ability")),
     )
 
     override fun dispatch(request: RecordedRequest): MockResponse {
@@ -115,7 +121,7 @@ private class FakeRiot : Dispatcher() {
             path == "/catalog/version" -> MockResponse(body = """{"data":{"riotClientVersion":"release-13.11"}}""")
             path == "/catalog/contenttiers" -> list(obj("uuid" to "sel", "devName" to "Select", "rank" to 0, "highlightColor" to "5a9fe233"), obj("uuid" to "ult", "devName" to "Ultra", "rank" to 4, "highlightColor" to "fad66333"))
             path == "/catalog/weapons" -> list(
-                obj("uuid" to "vandal", "displayName" to "Vandal", "category" to "EEquippableCategory::Rifle", "defaultSkinUuid" to "std", "shopData" to obj("cost" to 2900), "skins" to listOf(skin("std", null), skin("a", "ult"), skin("b", "sel"), skin("fav", null, "Guns/Rifles/AK/Random/AK_Random"))),
+                obj("uuid" to "vandal-gun", "displayName" to "Vandal", "category" to "EEquippableCategory::Rifle", "defaultSkinUuid" to "std", "shopData" to obj("cost" to 2900), "skins" to listOf(skin("std", null), skin("a", "ult"), skin("b", "sel"), skin("fav", null, "Guns/Rifles/AK/Random/AK_Random"))),
                 obj("uuid" to "ghost", "displayName" to "Ghost", "category" to "EEquippableCategory::Sidearm", "defaultSkinUuid" to "gstd", "skins" to listOf(skin("gstd", null))),
                 obj("uuid" to "knife", "displayName" to "Melee", "category" to "EEquippableCategory::Melee", "defaultSkinUuid" to "x", "skins" to listOf(skin("x", null), skin("k", "ult"))),
             )
@@ -125,7 +131,7 @@ private class FakeRiot : Dispatcher() {
             path == "/catalog/playertitles" -> list(obj("uuid" to "title-0", "displayName" to null, "titleText" to null), obj("uuid" to "title-1", "displayName" to "Title 1", "titleText" to "Clutch"))
             path == "/catalog/seasons" -> list(obj("uuid" to "act", "displayName" to "ATO VI", "title" to "2026 // ATO VI", "startTime" to at(-100), "endTime" to at(300)), obj("uuid" to "old", "displayName" to "ATO I", "startTime" to "2021-01-01T00:00:00Z", "endTime" to "2021-03-01T00:00:00Z"))
             path == "/catalog/competitivetiers" -> list(obj("tiers" to listOf(16 to "PLATINA 2", 24 to "IMORTAL 1").map { (n, name) -> obj("tier" to n, "tierName" to name, "color" to "59a9b6ff", "largeIcon" to "https://x/$n.png") }))
-            path == "/catalog/maps" -> list(obj("uuid" to "asc", "displayName" to "Ascent", "mapUrl" to "/Game/Maps/Ascent/Ascent"))
+            path == "/catalog/maps" -> list(obj("uuid" to "asc", "displayName" to "Ascent", "mapUrl" to "/Game/Maps/Ascent/Ascent", "displayIcon" to "https://x/mini.png", "xMultiplier" to 0.0001, "yMultiplier" to -0.0001, "xScalarToAdd" to 0.5, "yScalarToAdd" to 0.6))
             path == "/catalog/agents" -> list(obj("uuid" to "agent-1", "displayName" to "Jett"), obj("uuid" to "agent-2", "displayName" to "Omen"))
             path == "/catalog/contracts" -> list(obj("uuid" to "bp", "displayName" to "Passe VI", "content" to obj("relationType" to "Season", "relationUuid" to "act", "chapters" to listOf(obj("levels" to listOf(
                 obj("xp" to 0, "reward" to obj("type" to "EquippableSkinLevel", "uuid" to "b-l1")), obj("xp" to 2000, "reward" to obj("type" to "EquippableCharmLevel", "uuid" to "bud-l1")))),
@@ -153,8 +159,13 @@ private class FakeRiot : Dispatcher() {
             path == "/na/mmr/v1/players/$ME" -> MockResponse(body = obj("LatestCompetitiveUpdate" to obj("SeasonID" to "act", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63),
                 "QueueSkills" to obj("competitive" to obj("SeasonalInfoBySeasonID" to obj("act" to obj("NumberOfWins" to 31, "NumberOfGames" to 58, "WinsByTier" to obj("16" to 9)), "old" to obj("WinsByTier" to obj("21" to 2)))))).toString())
             path == "/na/mmr/v1/players/$ME/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "m1", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63, "RankedRatingEarned" to 21), obj("MatchID" to "m0", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 42, "RankedRatingEarned" to -12), obj("MatchID" to "lost", "MapID" to "/Game/Maps/Ascent/Ascent", "MatchStartTime" to now - 900 * 3_600_000L, "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 54, "RankedRatingEarned" to 9))).toString())
-            path == "/na/match-history/v1/history/$ME" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "m1"), obj("MatchID" to "broken"))).toString())
+            path == "/na/match-history/v1/history/$ME" -> when (request.url.queryParameter("startIndex")) {
+                "0" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "m1"), obj("MatchID" to "broken"))).toString())
+                "20" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "older"))).toString())
+                else -> MockResponse(code = 400)
+            }
             path == "/na/match-details/v1/matches/m1" -> MockResponse(body = match("m1", 1).toString())
+            path == "/na/match-details/v1/matches/older" -> MockResponse(body = match("older", 500).toString())
             path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
             path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""))).toString())
             path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
@@ -344,6 +355,33 @@ class ValorantTest {
         assertEquals("one order per tap", 3, riot.orders.size)
     }
 
+    @Test fun `adds up the career and reads a match round by round`() {
+        signIn()
+        val all = ask("stats", "queue" to "")
+        assertEquals("the one without details doesn't count", listOf("2", "2", "40", "1", "25", "2", "true"), listOf("games", "won", "kills", "best", "headshots", "streak", "winning").map { if (it == "best") all.obj("best").str("round") else all.str(it) })
+        assertEquals("the first kill of a round; the spike is nobody's", listOf(4, 0), listOf("firsts", "firstDeaths").map { all.int(it) })
+        assertEquals(listOf("Vandal" to 2, "ability" to 2), all.arr("weapons").map { it.str("name")!!.ifEmpty { it.str("kind")!! } to it.int("kills")!! })
+        assertEquals(listOf("Jett" to 2), all.arr("agents").map { it.str("name") to it.int("games") })
+        assertEquals(3, all.arr("matches").size); assertEquals(0, ask("stats", "queue" to "swiftplay").int("games"))
+        assertEquals("a duo", 2, all.arr("matches").first().int("party"))
+        val acts = v.obj("rank").arr("acts")
+        assertEquals(listOf("2026 // ATO VI" to "PLATINA 2", "2021" to "IMORTAL 1"), acts.map { it.str("name")!!.let { n -> if (n == "ATO I") "2021" else n } to it.obj("rank").str("name") })
+        assertEquals(9, acts.first().arr("colors").size)
+
+        val match = ask("match", "id" to "m1")
+        val first = match.arr("play")[0]; val second = match.arr("play")[1]
+        assertEquals(listOf("elimination", "clutch", "[3900,800]"), listOf(first.str("how"), first.str("special"), first.arr("value").toString()))
+        assertEquals("killer, victim and where, turned to the picture's axes", listOf("0", "2", "[0.7,0.5]", "Vandal"), first.arr("events").single().let { listOf(it.str("killer"), it.str("victim"), it.arr("at").toString(), it.obj("with").str("name")) })
+        assertEquals("[[0,0.5,0.6]]", first.arr("events").single().arr("people").toString())
+        assertEquals("in order, with the spike", listOf("5 kill", "30 plant", "40 spike"), second.arr("events").map { "${it.str("t")} ${if (it.str("planter") != null) "plant" else it.obj("with").str("kind")!!.ifEmpty { "kill" }}" })
+        assertTrue(second.obj("mine").bool("died")!!); assertEquals("A", second.str("site"))
+        assertEquals(listOf(Triple(2, 2, 0)), match.arr("duels").map { Triple(it.int("i"), it.int("kills"), it.int("deaths")) })
+        assertEquals(listOf(1, 1), match.arr("teams")[0].arr("players").map { it.int("party") })
+
+        assertEquals("one more, further back", "1", ask("older").toString()); assertEquals(4, ask("stats", "queue" to "").arr("matches").size)
+        assertEquals("nothing left", "0", ask("older").toString())
+    }
+
     private fun ask(method: String, vararg args: Pair<String, Any?>) = runBlocking { app.call("valorant.$method", obj(*args)) }
     private fun gun(id: String) = riot.loadout.arr("Guns").first { it.str("ID") == id }
 
@@ -352,15 +390,15 @@ class ValorantTest {
         assertEquals("the game's order", listOf("Ghost", "Vandal", "Melee"), v.obj("loadout").arr("guns").map { it.str("weapon") })
         assertEquals("Buddy", v.obj("loadout").arr("guns")[1].obj("buddy").str("name"))
         assertEquals("https://x/wide.png", v.str("card"))
-        val vandals = ask("gear", "place" to "vandal") as JsonArray
+        val vandals = ask("gear", "place" to "vandal-gun") as JsonArray
         assertEquals("the standard look and the owned ones", listOf("std", "b"), vandals.map { it.str("id") })
         assertEquals(listOf(true, true), vandals[1].arr("levels").map { it.bool("own") }); assertEquals(listOf(true, false), vandals[0].arr("chromas").map { it.bool("own") })
         assertEquals(2 to 1, (ask("gear", "place" to "buddy") as JsonArray).single().let { it.int("copies") to it.int("free") })
         assertEquals("a kind Riot says nothing about doesn't hide the rest", listOf("spr-1", "spr-2"), (ask("gear", "place" to "expression") as JsonArray).map { it.str("id") })
 
         val before = riot.loadout
-        ask("equip", "weapon" to "vandal", "skin" to "b", "level" to "b-l2", "chroma" to "b-c2")
-        assertEquals(listOf("b", "b-l2", "b-c2", "copy-1", "3"), listOf("SkinID", "SkinLevelID", "ChromaID", "CharmInstanceID", "Mastery").map { gun("vandal").str(it) })
+        ask("equip", "weapon" to "vandal-gun", "skin" to "b", "level" to "b-l2", "chroma" to "b-c2")
+        assertEquals(listOf("b", "b-l2", "b-c2", "copy-1", "3"), listOf("SkinID", "SkinLevelID", "ChromaID", "CharmInstanceID", "Mastery").map { gun("vandal-gun").str(it) })
         assertEquals("everything else goes back as it came", JsonObject(before - "Guns"), JsonObject(riot.worn.last() - "Guns"))
         assertEquals("Skin b", v.obj("loadout").arr("guns")[1].str("name"))
         ask("equip", "weapon" to "ghost", "buddy" to "bud-l1")
@@ -381,8 +419,8 @@ class ValorantTest {
     @Test fun `wears only what is owned and tells when Riot says no`() {
         signIn()
         fun problem(vararg args: Pair<String, Any?>) = runCatching { ask("equip", *args) }.exceptionOrNull()?.message
-        assertEquals("equip_missing", problem("weapon" to "vandal", "skin" to "a", "level" to "a-l1", "chroma" to "a-c1"))
-        assertEquals("equip_missing", problem("weapon" to "vandal", "skin" to "std", "level" to "std-l1", "chroma" to "std-c2"))
+        assertEquals("equip_missing", problem("weapon" to "vandal-gun", "skin" to "a", "level" to "a-l1", "chroma" to "a-c1"))
+        assertEquals("equip_missing", problem("weapon" to "vandal-gun", "skin" to "std", "level" to "std-l1", "chroma" to "std-c2"))
         assertEquals("equip_missing", problem("card" to "card-9"))
         assertEquals(0, riot.worn.size)
         riot.wearing = "refused"; assertEquals("equip_refused", problem("card" to "card-2"))
@@ -392,18 +430,18 @@ class ValorantTest {
 
     @Test fun `presets come back, without what is gone, and survive signing in again`() {
         signIn()
-        ask("equip", "weapon" to "vandal", "skin" to "b", "level" to "b-l1", "chroma" to "b-c1")
+        ask("equip", "weapon" to "vandal-gun", "skin" to "b", "level" to "b-l1", "chroma" to "b-c1")
         ask("savePreset", "name" to " Ranked ")
         fun preset() = v.obj("loadout").arr("presets").single()
         val id = preset().str("id")!!
         assertEquals("Ranked" to true, preset().str("name") to preset().bool("on"))
         // in the game: another skin, another card, and the buddy moved to the other gun
-        riot.loadout = Arsenal.identity(Arsenal.buddy(Arsenal.buddy(Arsenal.skin(riot.loadout, "vandal", "std", "std-l1", "std-c1"), "vandal", "", "", emptyList()), "ghost", "bud-l1", "bud", listOf("copy-1")), "PlayerCardID", "card-2")
+        riot.loadout = Arsenal.identity(Arsenal.buddy(Arsenal.buddy(Arsenal.skin(riot.loadout, "vandal-gun", "std", "std-l1", "std-c1"), "vandal-gun", "", "", emptyList()), "ghost", "bud-l1", "bud", listOf("copy-1")), "PlayerCardID", "card-2")
         ask("usePreset", "id" to id)
-        assertEquals(listOf("b", "copy-1", null, "card-1"), listOf(gun("vandal").str("SkinID"), gun("vandal").str("CharmInstanceID"), gun("ghost").str("CharmInstanceID"), riot.loadout.obj("Identity").str("PlayerCardID")))
+        assertEquals(listOf("b", "copy-1", null, "card-1"), listOf(gun("vandal-gun").str("SkinID"), gun("vandal-gun").str("CharmInstanceID"), gun("ghost").str("CharmInstanceID"), riot.loadout.obj("Identity").str("PlayerCardID")))
         assertTrue(preset().bool("on")!!)
         // a skin that was refunded stays off; the rest of the preset goes on
-        val now = Arsenal.identity(Arsenal.skin(riot.loadout, "vandal", "std", "std-l1", "std-c1"), "PlayerCardID", "card-2")
+        val now = Arsenal.identity(Arsenal.skin(riot.loadout, "vandal-gun", "std", "std-l1", "std-c1"), "PlayerCardID", "card-2")
         val rest = Arsenal.restore(now, riot.loadout, Items(buddies = mapOf("copy-1" to "bud-l1"), cards = setOf("card-1")), setOf("std-l1", "std-c1"))
         assertEquals(listOf("std", "card-1"), listOf(rest.arr("Guns")[0].str("SkinID"), rest.obj("Identity").str("PlayerCardID")))
         ask("shuffle")

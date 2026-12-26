@@ -30,7 +30,7 @@ engine.call = (method, args = {}) => {
 };
 const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null };
 /** What each account's part of a page remembers: several can be open at once, each on its own tab. */
-const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, valDays: 8, valMatches: 15, sleep: 0 });
+const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, valDays: 8, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
 const own = {}, box = () => own[here] || (own[here] = OWN());
 for (const field of Object.keys(OWN())) Object.defineProperty(ui, field, { get: () => box()[field], set: v => { box()[field] = v; } });
 
@@ -477,32 +477,87 @@ function valShop() {
 /** The hour only matters for today's matches. */
 const shortAgo = ms => Date.now() - ms < 86_400_000 ? fmt.ago(ms) : new Date(ms).toLocaleDateString(lang(), { day: "2-digit", month: "2-digit" });
 const queue = q => TEXT["q_" + (q || "custom")] ? t("q_" + (q || "custom")) : q;
+/** The act's triangle: one small triangle per win, the best ranks on top. */
+function actTriangle(colors) {
+  const rows = Math.min(7, Math.max(3, Math.ceil(Math.sqrt(colors.length)))), w = 100 / rows, h = 87 / rows, parts = [];
+  for (let r = 0; r < rows; r++) for (let k = 0; k < 2 * r + 1; k++) {
+    const x = 50 - (r + 1) * w / 2 + k * w / 2, y = r * h, f = n => n.toFixed(1);
+    parts.push(html`<path d="${k % 2 ? `M${f(x)} ${f(y)}h${f(w)}l${f(-w / 2)} ${f(h)}z` : `M${f(x)} ${f(y + h)}h${f(w)}l${f(-w / 2)} ${f(-h)}z`}" fill="${colors[parts.length] || "transparent"}"/>`);
+  }
+  return html`<svg class="act" viewBox="-1 -1 102 90" aria-hidden="true">${parts}</svg>`;
+}
+/** What the engine adds up for each account and mode, asked again when a match arrives. */
+const careers = {};
+function careerStats() {
+  const v = S.valorant, mine = careers[here] || (careers[here] = { key: "", data: null }), key = [ui.valQueue, lang(), v.played, v.matches.map(m => m.id + m.partial + m.rr).join()].join("|");
+  if (mine.key !== key) { mine.key = key; const queue = ui.valQueue; engine.call("valorant.stats", { queue }).then(x => { if (mine.key === key) { mine.data = x; render(); } }).catch(() => { mine.key = ""; }); }
+  return mine.data;
+}
+const ratio = n => n.toLocaleString(lang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const winRate = x => x.decided ? Math.round(x.won * 100 / x.decided) + "%" : "–";
+/** Best agents, maps or weapons: three, or all. */
+function topList(key, title, list, row) {
+  const all = ui.valAll === key;
+  return list.length > 0 && html`<section class="stack"><div class="row"><h2 class="grow">${title}</h2>${list.length > 3 && html`<button class="btn slim" data-act="valAll" data-arg="${key}">${t(all ? "less" : "more")}</button>`}</div><div class="card flush list">${list.slice(0, all ? 60 : 3).map(row)}</div></section>`;
+}
+const played = x => html`<div class="row" data-key="g${x.name}">${img(x.image, "thumb")}<span class="grow"><b class="clip">${x.name}</b><span class="muted small clip num">${t("n_games", x.games)} · ${x.score} ACS · ${x.headshots}% HS</span></span><span class="num" style="text-align:right"><b>${winRate(x)}</b><span class="muted small" style="display:block">${ratio(x.kd)} K/D</span></span></div>`;
+const meansName = w => w.name || t("w_" + (w.kind || "other"));
+const matchRow = m => m.partial ? html`<div class="row match ${m.rr > 0 ? "won" : m.rr < 0 ? "" : "none"}" data-key="m${m.id}">${img(m.mapImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
+      <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}${m.party > 1 && ` · ${t("party_of", m.party)}`}</span></span>
+      <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`;
 function valCareer() {
   const v = S.valorant, r = v.rank;
   if (ui.match) return valMatch();
-  const p = r ? r.points : [], low = Math.min(...p), high = Math.max(...p), span = Math.max(20, high - low);
-  const played = v.matches.filter(m => m.teams), won = played.filter(m => m.won).length, kd = played.reduce((a, m) => a + m.kills, 0) / Math.max(1, played.reduce((a, m) => a + m.deaths, 0));
+  const p = r ? r.points : [], low = Math.min(...p), high = Math.max(...p), span = Math.max(20, high - low), c = careerStats();
   return html`${r ? html`<section class="card stack"><div class="row">${r.now.icon ? html`<img class="art" style="background:none;object-fit:contain" src="${r.now.icon}" alt="">` : ""}<div class="grow"><h2>${r.now.name || t("v_unranked")}</h2><div class="muted small num">${r.rr} RR${r.games > 0 && ` · ${t("v_wins", `${r.wins}/${r.games}`)}`}</div></div>
-      ${r.peak.name && html`<div style="text-align:right"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small">${r.peakSeason}</div></div>`}</div>
+      ${r.peak.name && html`<div style="text-align:right;max-width:44%"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small clip">${r.peakSeason}</div></div>`}</div>
       ${p.length > 1 && html`<svg class="chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="RR"><polyline points="${p.map((y, i) => `${(i * 100 / (p.length - 1)).toFixed(1)},${(38 - (y - low) * 36 / span).toFixed(1)}`).join(" ")}"/></svg><div class="muted small">${t("v_chart", p.length)}</div>`}</section>` : empty("trophy", t(v.busy.includes("career") ? "loading" : "shop_error"))}
-    ${played.length > 0 && html`<section class="card stats num">${[[Math.round(won * 100 / played.length) + "%", "v_winrate"], [kd.toLocaleString(lang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }), "v_kd"], [Math.round(played.reduce((a, m) => a + m.headshots, 0) / played.length) + "%", "v_hs"]].map(([x, k]) => html`<div><b>${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>`}
-    ${v.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${v.matches.slice(0, ui.valMatches).map(m => m.partial ? html`<div class="row match ${m.rr > 0 ? "won" : m.rr < 0 ? "" : "none"}" data-key="m${m.id}">${img(m.mapImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
-      <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
-      <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`)}</div>
-      ${v.matches.length > ui.valMatches && html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, v.matches.length - ui.valMatches))}</button>`}
-      ${v.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
+    ${r && r.acts.length > 0 && html`<section class="stack"><h2>${t("c_acts")}</h2><div class="acts line">${r.acts.map(a => html`<div class="card" data-key="t${a.name}">${actTriangle(a.colors)}<b class="small clip">${a.rank.name || t("v_unranked")}</b><div class="muted small clip">${a.name}</div><div class="muted small num clip">${a.wins}/${a.games} · ${a.games ? Math.round(a.wins * 100 / a.games) : 0}%${a.place > 0 && ` · #${a.place}`}</div></div>`)}</div></section>`}
+    ${c && c.queues.length > 1 && html`<div class="chips line">${["", ...c.queues].map(q => html`<button class="chip ${ui.valQueue === q ? "on" : ""}" aria-pressed="${ui.valQueue === q}" data-act="valQueue" data-arg="${q}">${q ? queue(q) : t("all")}</button>`)}</div>`}
+    ${c && c.games > 0 && html`<section class="card stats num">${[[winRate(c), "v_winrate"], [ratio(c.kd), "v_kd"], [c.headshots + "%", "v_hs"], [c.score, "c_acs"], [c.damage, "c_adr"], [`${c.firsts}/${c.firstDeaths}`, "c_firsts"]].map(([x, k]) => html`<div><b>${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>
+      <section class="card flush list">${[["c_streak", c.streak ? html`<b class="${c.winning ? "good" : "bad"}">${t(c.winning ? "c_winning" : "c_losing", c.streak)}</b>` : "–"], ["c_kda", `${fmt.number(c.kills)}/${fmt.number(c.deaths)}/${fmt.number(c.assists)}`], ["c_best", `${t("c_kills", c.best.kills)}${c.best.round > 2 ? ` · ${c.best.round >= 5 ? "Ace" : t("c_round", c.best.round)}` : ""}`], ["c_time", `${fmt.hours(c.minutes / 60)} h · ${t("c_week", fmt.hours(c.week / 60) + " h")}`]].map(([k, x]) => html`<div class="row small"><span class="grow">${t(k)}</span><span class="num">${x}</span></div>`)}</section>
+      ${topList("agents", t("c_agents"), c.agents, played)}${topList("maps", t("c_maps"), c.maps, played)}
+      ${topList("weapons", t("c_weapons"), c.weapons, w => html`<div class="row" data-key="w${w.name}${w.kind}">${w.image ? html`<img class="cover" style="background:none;object-fit:contain" src="${w.image}" alt="" loading="lazy">` : html`<span class="frame cover"></span>`}<b class="grow clip">${meansName(w)}</b><span class="num">${t("c_kills", w.kills)}</span></div>`)}
+      <div class="muted small">${t("c_from", c.games)} ${new Date(c.since).toLocaleDateString(lang())}</div>`}
+    ${c && c.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${c.matches.slice(0, ui.valMatches).map(matchRow)}</div>
+      ${c.matches.length > ui.valMatches ? html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, c.matches.length - ui.valMatches))}</button>` : html`<button class="btn wide" data-act="valOlder" ${raw(ui.older ? "disabled" : "")}>${t(ui.older ? "loading" : "c_older")}</button>`}
+      ${c.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
     <section class="stack"><h2>${t("p_title")}</h2>${v.penalties.length ? "" : html`<div class="card row">${icon("check")}<span class="grow">${t("p_none")}</span></div>`}
       ${v.served.length > 0 && html`<div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? fmt.date(p.ends) : ""}</span></div>`)}</div>`}</section>`;
+}
+const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+/** Who queued together has the same color. */
+const partyDot = p => p.party > 0 ? html`<i class="party" ${raw(`style="background:hsl(${(p.party * 67) % 360} 75% 60%)"`)}></i>` : "";
+const who = p => p ? html`<span class="whom ${p.mine ? "ours" : "theirs"}"><img src="${p.agentImage}" alt=""><span class="clip">${p.me ? t("you") : p.name || p.agent}</span></span>` : "";
+/** One round: how it went, the money, and what happened where. */
+function valRound(m, people) {
+  const n = Math.min(ui.round, m.play.length - 1), r = m.play[n], step = Math.min(ui.step, r.events.length - 1), e = r.events[step], pos = ([x, y]) => raw(`style="left:${(+x * 100).toFixed(1)}%;top:${(+y * 100).toFixed(1)}%"`);
+  const doer = e && people[[e.killer, e.planter, e.defuser].find(i => i >= 0)];
+  return html`<div class="rounds pick line">${m.play.map((x, i) => html`<button class="${x.won ? "on" : ""} ${i === n ? "now" : ""}" data-act="round" data-arg="${i}" aria-label="${t("c_round_n", i + 1)}">${i + 1}</button>`)}</div>
+    <section class="card stack"><div class="row"><h2 class="grow">${t("c_round_n", r.n)}</h2><b class="${r.won ? "good" : "bad"}">${t(r.won ? "c_won" : "c_lost")}</b></div>
+      <div class="muted small">${[t("h_" + (TEXT["h_" + r.how] ? r.how : "time")), r.site && t("c_site", r.site), TEXT["x9_" + r.special] && t("x9_" + r.special)].filter(Boolean).join(" · ")}</div>
+      <div class="list small"><div class="row"><span class="grow">${t("c_team_value")}</span><span class="num"><b class="ours">${fmt.number(r.value[0])}</b> × <b class="theirs">${fmt.number(r.value[1])}</b></span></div>
+        <div class="row"><span class="grow">${t("c_yours")}</span><span class="num clip">${[r.mine.weapon, fmt.number(r.mine.value)].filter(Boolean).join(" · ")}</span></div><div class="row"><span class="grow">${t("c_spent")}</span><span class="num">${fmt.number(r.mine.spent)} · ${t("c_left", fmt.number(r.mine.left))}</span></div>
+        <div class="row"><span class="grow">${t("c_did")}</span><span class="num">${t("c_kills", r.mine.kills)} · ${t("c_damage", r.mine.damage)}${r.mine.died ? "" : ` · ${t("c_survived")}`}</span></div></div></section>
+    ${e && m.mini && html`<section class="card stack"><div class="minimap"><img src="${m.mini}" alt="${m.map}">${r.events.slice(0, step).filter(x => x.victim >= 0 && x.at).map(x => html`<i class="fell ${people[x.victim].mine ? "ours" : "theirs"}" data-key="f${x.victim}" ${pos(x.at)}>×</i>`)}
+        ${e.people.map(([i, x, y]) => people[i] && html`<i class="dot ${people[i].mine ? "ours" : "theirs"} ${people[i].me ? "me" : ""}" data-key="d${i}" ${pos([x, y])}><img src="${people[i].agentImage}" alt="${people[i].agent}"></i>`)}
+        ${e.at && html`<i class="hit" data-key="hit" ${pos(e.at)}></i>`}</div>
+      <div class="row"><button class="btn slim" data-act="step" data-arg="-1" aria-label="${t("c_before")}" ${raw(step ? "" : "disabled")}>${icon("back", "sm")}</button><button class="btn primary grow" data-act="playRound">${icon(ui.playing ? "pause" : "play", "sm")}${t(ui.playing ? "c_stop" : "c_play")}</button><button class="btn slim" data-act="step" data-arg="1" aria-label="${t("c_after")}" ${raw(step < r.events.length - 1 ? "" : "disabled")}>${icon("chevron", "sm")}</button></div></section>`}
+    <section class="card flush list">${r.events.map((x, i) => html`<button class="row small event ${i === step ? "on" : ""}" style="width:100%" data-act="toStep" data-arg="${i}"><span class="muted num">${clock(x.t)}</span>${x.victim >= 0 ? html`${who(people[x.killer])}<span class="muted grow clip" style="text-align:center">${meansName(x.with)}</span>${who(people[x.victim])}` : html`${who(people[x.planter >= 0 ? x.planter : x.defuser])}<span class="grow">${t(x.planter >= 0 ? "c_planted" : "c_defused")}</span>`}</button>`)}</section>`;
 }
 function valMatch() {
   const m = ui.match, back = html`<div class="row"><button class="icon-btn" data-act="closeMatch" aria-label="${t("v_matches")}">${icon("back")}</button><h2 class="grow clip">${m.map || t("loading")}</h2></div>`;
   if (m.error) return html`${back}${empty("alert", m.error)}`;
   if (!m.teams) return html`${back}${empty("refresh", t("loading"))}`;
+  const people = []; m.teams.forEach(team => team.players.forEach(p => { people[p.i] = p; }));
+  const tabs = [["board", t("c_board")], ...m.play.length ? [["rounds", t("c_rounds")]] : [], ["duels", t("c_duels")]];
   return html`${back}<section class="card stack"><div class="muted small">${queue(m.queue)} · ${fmt.date(m.start)} · ${fmt.minutes(m.minutes)}</div>${m.rounds.length > 0 && html`<div class="rounds">${m.rounds.map(x => html`<i class="${x ? "on" : ""}"></i>`)}</div>`}</section>
-    ${m.teams.map(team => html`<section class="card stack"><div class="row"><h2 class="grow">${t(m.teams.length === 1 ? "v_players" : team.mine ? "v_us" : "v_them")}</h2>${m.teams.length > 1 && html`<b class="num ${team.won ? "good" : "bad"}">${team.rounds}</b>`}</div>
+    ${seg("matchTab", ui.matchTab, tabs)}
+    ${ui.matchTab === "rounds" && m.play.length ? valRound(m, people) : ui.matchTab === "duels" ? html`<section class="card flush list">${m.duels.map(d => { const p = people[d.i], all = d.kills + d.deaths; return html`<div class="row" data-key="u${d.i}">${img(p.agentImage, "thumb")}<span class="grow"><b class="clip">${p.name || p.agent}</b>${bar(all ? d.kills / all : 0)}</span><b class="num ${d.kills > d.deaths ? "good" : d.kills < d.deaths ? "bad" : ""}">${d.kills}–${d.deaths}</b></div>`; })}</section><div class="muted small">${t("c_duels_hint")}</div>`
+    : html`${m.teams.map(team => html`<section class="card stack"><div class="row"><h2 class="grow">${t(m.teams.length === 1 ? "v_players" : team.mine ? "v_us" : "v_them")}</h2>${m.teams.length > 1 && html`<b class="num ${team.won ? "good" : "bad"}">${team.rounds}</b>`}</div>
       <div class="score muted small"><span></span><span></span><span class="r">ACS</span><span class="r">K/D/A</span><span class="r">HS</span></div>
-      ${team.players.map(p => html`<div class="score num"><img src="${p.agentImage}" alt="${p.agent}"><span class="clip ${p.me ? "me" : ""}">${p.name || p.agent}</span><b class="r">${p.score}</b><span class="r">${p.kills}/${p.deaths}/${p.assists}</span><span class="r muted">${p.headshots}%</span></div>`)}</section>`)}
-    <div class="muted small">${t("v_hidden")}</div>`;
+      ${team.players.map(p => html`<div class="score num"><img src="${p.agentImage}" alt="${p.agent}"><span class="clip ${p.me ? "me" : ""}">${partyDot(p)}${p.name || p.agent}</span><b class="r">${p.score}</b><span class="r">${p.kills}/${p.deaths}/${p.assists}</span><span class="r muted">${p.headshots}%</span></div>`)}</section>`)}
+    <div class="muted small">${people.some(p => p && p.party) ? `${t("c_party_hint")} ` : ""}${t("v_hidden")}</div>`}`;
 }
 function valPass() {
   const p = S.valorant.pass, pace = p && p.pace, open = { xp: p ? p.missions.filter(m => !m.complete).reduce((n, m) => n + m.xp, 0) : 0 };
@@ -812,7 +867,19 @@ const ACTIONS = {
   valKind(k) { ui.valKind = k; ui.query = ""; ui.valOnly = ""; ui.shown = 30; },
   /** One list for every account. */
   wish(id) { const on = !S.valorant.wishlist.includes(id); for (const a of accounts("valorant")) within(a.key, () => { S.valorant.wishlist = flip(S.valorant.wishlist, id); }); return engine.call("valorant.wish", { id, on }); },
-  async match(id) { const mine = ui.match = { id }; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
+  async match(id) { const mine = ui.match = { id }; ui.matchTab = "board"; ui.round = ui.step = ui.playing = 0; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.match", { id })); } catch (e) { mine.error = e.message; } },
+  matchTab(v) { ui.matchTab = v; ui.playing = 0; }, round(i) { ui.round = +i; ui.step = 0; ui.playing = 0; },
+  step(by) { ui.playing = 0; ui.step = Math.max(0, Math.min(ui.step + +by, ui.match.play[ui.round].events.length - 1)); }, toStep(i) { ui.playing = 0; ui.step = +i; },
+  /** The round by itself, one event a second. */
+  playRound() {
+    const events = ui.match.play[ui.round].events, again = keep(), mine = ui.playing = ui.playing ? 0 : Date.now();
+    if (!mine) return;
+    if (ui.step >= events.length - 1) ui.step = 0;
+    const next = () => again(() => { if (ui.playing !== mine || !ui.match) return; if (ui.step >= events.length - 1) ui.playing = 0; else { ui.step++; setTimeout(next, 1000); } render(); });
+    setTimeout(next, 1000);
+  },
+  valQueue(q) { ui.valQueue = q; ui.valMatches = 15; }, valAll(key) { ui.valAll = ui.valAll === key ? "" : key; },
+  async valOlder() { const again = keep(); ui.older = true; render(); try { const n = await engine.call("valorant.older"); again(() => { ui.valMatches += n; }); if (!n) toast(t("c_no_older")); } finally { again(() => { ui.older = false; }); } },
   closeMatch() { ui.match = null; },
   async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
   aim() { const first = (S.settings.crosshairs || [])[0]; ui.aim = Aim.parse(first ? first.code : "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },

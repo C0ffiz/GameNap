@@ -5,6 +5,7 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 
 ## 2.5.0
 
+- VALORANT: a full career: acts, modes, agents, maps, weapons, duels, and each round replayed on the map
 - VALORANT: one wish list for every account, now with buddies, sprays, cards and titles
 - VALORANT: a crosshair editor with live preview, whose code the game imports
 - VALORANT: penalties of each account, with the reason, how long they last and a notice when one starts or ends
@@ -12,6 +13,7 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 
 **Português**
 
+- VALORANT: carreira completa: atos, modos, agentes, mapas, armas, duelos e cada rodada no mapa
 - VALORANT: uma lista de desejos para todas as contas, agora com chaveiros, sprays, cartões e títulos
 - VALORANT: editor de mira com prévia ao vivo, com o código que o jogo importa
 - VALORANT: punições de cada conta, com motivo, tempo restante e aviso quando uma começa ou acaba

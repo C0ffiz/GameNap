@@ -36,13 +36,6 @@ import kotlin.random.Random
     val at: Long, val daily: List<Sale>, val dailyEnds: Long, val accessories: List<Sale>, val accessoriesEnd: Long,
     val night: List<Sale>, val nightEnds: Long, val bundles: List<Bundle>,
 )
-@Serializable data class RankState(val tier: Int, val rr: Int, val peak: Int, val peakSeason: String, val wins: Int, val games: Int, /** Rank × 100 + RR after each game, oldest first. */ val points: List<Int> = emptyList())
-@Serializable data class Played(
-    val id: String, val queue: String, val map: String, val agent: String, val won: Boolean, val us: Int, val them: Int, val teams: Boolean,
-    val kills: Int, val deaths: Int, val assists: Int, val score: Int, val headshots: Int, val start: Long, val rr: Int? = null,
-    /** Only what the ranked updates say (map, date, RR): Riot gave no details of this one. */
-    val partial: Boolean = false,
-)
 @Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
 @Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>)
 
@@ -50,6 +43,8 @@ import kotlin.random.Random
 data class ValorantState(
     val name: String = "", val tag: String = "", val level: Int = 0, val card: String = "", val title: String = "",
     val wallet: Map<String, Int> = emptyMap(), val shop: ValorantShop? = null, val rank: RankState? = null, val matches: List<Played> = emptyList(),
+    /** How far back the match history was read. */
+    val depth: Int = 0,
     val pass: PassState? = null, val owned: Set<String> = emptySet(),
     /** Until 2.4.0; now in [Wishes]. */
     val wishlist: Set<String> = emptySet(),
@@ -318,22 +313,40 @@ class ValorantEngine internal constructor(
     private suspend fun readCareer() {
         val mmr = riot.call("GET", "/mmr/v1/players/{me}")
         val updates = maybe { riot.call("GET", "/mmr/v1/players/{me}/competitiveupdates?startIndex=0&endIndex=20&queue=competitive") }.arr("Matches")
-        change { it.copy(rank = parseRank(mmr, updates, catalog.data)) }
+        change { it.copy(rank = Career.rank(mmr, updates, catalog.data)) }
         val gained = updates.associate { it.str("MatchID") to it.int("RankedRatingEarned") }
         val history = riot.call("GET", "/match-history/v1/history/{me}?startIndex=0&endIndex=20").arr("History").mapNotNull { it.str("MatchID") }
-        val known = state.matches.filter { !it.partial }.map { it.id }.toSet() + gone
+        val known = state.matches.filter { !it.partial && it.format == Played.NOW }.map { it.id }.toSet() + gone
         // the history may be shorter than the list of ranked games (seen: 1 against 20)
-        for (part in (history + updates.mapNotNull { it.str("MatchID") }).distinct().filter { it !in known }.chunked(4)) coroutineScope { // shown as they arrive
-            val found = part.map { id -> async { maybe { parseMatch(riot.call("GET", "/match-details/v1/matches/$id"), riot.puuid) } } }.awaitAll().filterNotNull()
-            gone += part - found.map { it.id }.toSet()
-            change { s -> s.copy(matches = (found + s.matches).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
-        }
+        details((history + updates.mapNotNull { it.str("MatchID") }).distinct().filter { it !in known })
         val rest = updates.mapNotNull { u ->
             Played(u.str("MatchID") ?: return@mapNotNull null, "competitive", u.str("MapID").orEmpty(), "", false, 0, 0, false, 0, 0, 0, 0, 0, u.long("MatchStartTime") ?: return@mapNotNull null, u.int("RankedRatingEarned"), partial = true)
         }
-        change { s -> s.copy(matches = (s.matches + rest).distinctBy { it.id }.sortedByDescending { it.start }.take(100)) }
+        change { s -> s.copy(matches = (s.matches + rest).distinctBy { it.id }.sortedByDescending { it.start }.take(KEPT)) }
         change { s -> s.copy(matches = s.matches.map { m -> gained[m.id]?.let { m.copy(rr = it) } ?: m }) }
     }
+
+    private suspend fun details(ids: List<String>) {
+        for (part in ids.chunked(4)) coroutineScope { // shown as they arrive
+            val found = part.map { id -> async { maybe { Career.played(riot.call("GET", "/match-details/v1/matches/$id"), riot.puuid) } } }.awaitAll().filterNotNull()
+            gone += part - found.map { it.id }.toSet()
+            change { s -> s.copy(matches = (found.map { new -> new.copy(rr = s.matches.firstOrNull { it.id == new.id }?.rr) } + s.matches).distinctBy { it.id }.sortedByDescending { it.start }.take(KEPT)) }
+        }
+    }
+
+    /** Twenty matches further back; how many were new. */
+    suspend fun older(): Int {
+        catalog.ready()
+        val from = maxOf(20, state.depth)
+        val ids = maybe { riot.call("GET", "/match-history/v1/history/{me}?startIndex=$from&endIndex=${from + 20}") }.arr("History").mapNotNull { it.str("MatchID") }
+        val known = state.matches.filter { !it.partial && it.format == Played.NOW }.map { it.id }.toSet() + gone
+        val before = state.matches.size
+        details(ids.filter { it !in known })
+        change { it.copy(depth = if (ids.isEmpty()) from else from + 20) }
+        return state.matches.size - before
+    }
+
+    suspend fun stats(queue: String): JsonElement = Career.summary(state.matches, queue, catalog.ready(), System.currentTimeMillis())
 
     /** Both teams of one match, as it was after the game: Riot leaves out the names of players who hide theirs, and so do we. */
     suspend fun match(id: String): JsonElement {
@@ -341,7 +354,7 @@ class ValorantEngine internal constructor(
         val match = details[id] ?: riot.call("GET", "/match-details/v1/matches/$id").also { details[id] = it; if (details.size > 8) details.remove(details.keys.first()) }
         val names = maybe { riot.call("PUT", "/name-service/v2/players", toJson(match.arr("players").map { it.str("subject") }).toString()) as? List<*> }.orEmpty()
             .associate { (it as JsonElement).str("Subject") to it.str("GameName").orEmpty() }
-        return scoreboard(match, riot.puuid, names, data)
+        return Career.match(match, riot.puuid, names, data)
     }
 
     /** Whether the account may play. A new penalty and the end of one are told at once. */
@@ -606,14 +619,10 @@ class ValorantEngine internal constructor(
             },
             "rank" to s.rank?.let { r ->
                 fun rank(tier: Int) = data.ranks[tier].let { obj("name" to it?.name.orEmpty(), "icon" to it?.icon.orEmpty(), "color" to it?.color.orEmpty()) }
-                obj("now" to rank(r.tier), "tier" to r.tier, "rr" to r.rr, "peak" to rank(r.peak), "peakSeason" to r.peakSeason, "wins" to r.wins, "games" to r.games, "points" to r.points)
+                obj("now" to rank(r.tier), "tier" to r.tier, "rr" to r.rr, "peak" to rank(r.peak), "peakSeason" to r.peakSeason, "wins" to r.wins, "games" to r.games, "points" to r.points,
+                    "acts" to r.acts.map { a -> obj("name" to a.name, "rank" to rank(a.byTier.keys.maxOrNull() ?: a.tier), "end" to rank(a.tier), "rr" to a.rr, "wins" to a.wins, "games" to a.games, "place" to a.place, "colors" to a.byTier.entries.sortedByDescending { it.key }.flatMap { (tier, n) -> List(minOf(n, 49)) { data.ranks[tier]?.color.orEmpty() } }.take(49)) })
             },
-            "matches" to s.matches.take(60).map { m ->
-                obj(
-                    "id" to m.id, "queue" to m.queue, "map" to data.maps[m.map]?.name.orEmpty(), "mapImage" to data.maps[m.map]?.image.orEmpty(), "agent" to data.agents[m.agent]?.name.orEmpty(), "agentImage" to data.agents[m.agent]?.image.orEmpty(),
-                    "won" to m.won, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr, "partial" to m.partial,
-                )
-            },
+            "matches" to s.matches.take(20).map { Career.show(it, data) }, "played" to s.matches.size,
             "pass" to s.pass?.takeIf { pass != null || it.missions.isNotEmpty() }?.let { p ->
                 obj(
                     "name" to pass?.name.orEmpty(), "ends" to (pass?.end ?: 0), "level" to p.level, "levels" to (pass?.levels?.size ?: 0), "xp" to p.xp, "need" to (pass?.levels?.getOrNull(p.level)?.xp ?: 0),
@@ -656,6 +665,7 @@ class ValorantEngine internal constructor(
         internal fun readable(name: String) = name.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ").replace('_', ' ').trim().lowercase().replaceFirstChar(Char::uppercase)
         private const val MINUTE = 60_000L
         private const val HOUR = 60 * MINUTE
+        private const val KEPT = 300
 
         private fun time(iso: String?) = runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0)
 
@@ -701,85 +711,6 @@ class ValorantEngine internal constructor(
                         b.str("DataAssetID").orEmpty(), b.obj("TotalDiscountedCost")?.let { price(it).second } ?: items.sumOf { it.cost }, b.obj("TotalBaseCost")?.let { price(it).second } ?: items.sumOf { it.was },
                         ends(b.long("DurationRemainingInSeconds")), items,
                     )
-                },
-            )
-        }
-
-        internal fun parseRank(mmr: JsonElement, updates: List<JsonElement>, data: CatalogData): RankState {
-            val last = mmr.obj("LatestCompetitiveUpdate")
-            val seasons = mmr.path("QueueSkills", "competitive").obj("SeasonalInfoBySeasonID").orEmpty()
-            var peak = 0
-            var peakSeason = ""
-            for ((id, info) in seasons) for (tier in info.obj("WinsByTier").orEmpty().keys) {
-                val season = data.seasons[id]
-                // Ascendant came in June 2022 below Immortal: older seasons number the ranks above it three lower
-                val shown = (tier.toIntOrNull() ?: 0).let { if (it >= 21 && season != null && season.start in 1..ASCENDANT) it + 3 else it }
-                if (shown > peak) { peak = shown; peakSeason = season?.name.orEmpty() }
-            }
-            val current = seasons[last.str("SeasonID")]
-            return RankState(
-                tier = last.int("TierAfterUpdate") ?: 0, rr = last.int("RankedRatingAfterUpdate") ?: 0, peak = maxOf(peak, last.int("TierAfterUpdate") ?: 0), peakSeason = peakSeason,
-                wins = current.int("NumberOfWins") ?: 0, games = current.int("NumberOfGames") ?: 0,
-                points = updates.asReversed().mapNotNull { u -> u.int("TierAfterUpdate")?.takeIf { it > 2 }?.let { it * 100 + (u.int("RankedRatingAfterUpdate") ?: 0) } },
-            )
-        }
-
-        private const val ASCENDANT = 1_655_800_000_000L // 2022-06-21
-
-        /** Per player: headshots, all hits and damage, which exist only round by round. */
-        private fun shots(match: JsonElement): Map<String, IntArray> {
-            val all = HashMap<String, IntArray>()
-            for (round in match.arr("roundResults")) for (p in round.arr("playerStats")) for (d in p.arr("damage")) {
-                val s = all.getOrPut(p.str("subject").orEmpty()) { IntArray(3) }
-                s[0] += d.int("headshots") ?: 0
-                s[1] += (d.int("headshots") ?: 0) + (d.int("bodyshots") ?: 0) + (d.int("legshots") ?: 0)
-                s[2] += d.int("damage") ?: 0
-            }
-            return all
-        }
-
-        private fun percent(part: Int, of: Int) = if (of == 0) 0 else (part * 100.0 / of + .5).toInt()
-
-        internal fun parseMatch(match: JsonElement, me: String): Played? {
-            val info = match.obj("matchInfo")
-            val player = match.arr("players").firstOrNull { it.str("subject") == me } ?: return null
-            val mine = match.arr("teams").firstOrNull { it.str("teamId") == player.str("teamId") }
-            val other = match.arr("teams").firstOrNull { it.str("teamId") != player.str("teamId") }
-            val stats = player.obj("stats")
-            val hits = shots(match)[me] ?: IntArray(3)
-            val rounds = match.arr("roundResults").size.coerceAtLeast(1)
-            // deathmatch puts every player in a team of their own
-            val teams = match.arr("teams").size == 2
-            return Played(
-                info.str("matchId") ?: return null, info.str("queueID").orEmpty(), info.str("mapId").orEmpty(), player.str("characterId").orEmpty().lowercase(), mine.bool("won") == true,
-                mine.int("roundsWon") ?: 0, other.int("roundsWon") ?: 0, teams, stats.int("kills") ?: 0, stats.int("deaths") ?: 0, stats.int("assists") ?: 0,
-                (stats.int("score") ?: 0) / rounds, percent(hits[0], hits[1]), info.long("gameStartMillis") ?: 0,
-            )
-        }
-
-        internal fun scoreboard(match: JsonElement, me: String, names: Map<String?, String>, data: CatalogData): JsonObject {
-            val info = match.obj("matchInfo")
-            val rounds = match.arr("roundResults").size.coerceAtLeast(1)
-            val shots = shots(match)
-            val mine = match.arr("players").firstOrNull { it.str("subject") == me }.str("teamId")
-            val twoTeams = match.arr("teams").size == 2
-            val groups = if (twoTeams) match.arr("players").groupBy { it.str("teamId") } else mapOf(mine to match.arr("players").toList())
-            return obj(
-                "id" to info.str("matchId"), "map" to data.maps[info.str("mapId")]?.name.orEmpty(), "mapImage" to data.maps[info.str("mapId")]?.image.orEmpty(), "queue" to info.str("queueID").orEmpty(),
-                "start" to (info.long("gameStartMillis") ?: 0), "minutes" to (info.long("gameLengthMillis") ?: 0) / 60_000,
-                "rounds" to if (twoTeams) match.arr("roundResults").map { it.str("winningTeam") == mine } else emptyList<Boolean>(),
-                "teams" to groups.entries.sortedByDescending { it.key == mine }.map { (id, players) ->
-                    val team = match.arr("teams").firstOrNull { it.str("teamId") == id }
-                    obj("mine" to (id == mine), "won" to (team.bool("won") == true), "rounds" to (team.int("roundsWon") ?: 0), "players" to players.map { p ->
-                        val who = p.str("subject").orEmpty()
-                        val s = p.obj("stats")
-                        val hits = shots[who] ?: IntArray(3)
-                        val agent = data.agents[p.str("characterId").orEmpty().lowercase()]
-                        obj(
-                            "name" to names[who].orEmpty(), "me" to (who == me), "agent" to agent?.name.orEmpty(), "agentImage" to agent?.image.orEmpty(), "rank" to data.ranks[p.int("competitiveTier") ?: 0]?.icon.orEmpty(),
-                            "kills" to (s.int("kills") ?: 0), "deaths" to (s.int("deaths") ?: 0), "assists" to (s.int("assists") ?: 0), "score" to (s.int("score") ?: 0) / rounds, "damage" to hits[2] / rounds, "headshots" to percent(hits[0], hits[1]),
-                        )
-                    }.sortedByDescending { it.int("score") })
                 },
             )
         }

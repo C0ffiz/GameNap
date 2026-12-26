@@ -419,6 +419,8 @@ class MinerApp(
             "valorant.renamePreset" -> { valorant.renamePreset(args.str("id")!!, args.str("name").orEmpty()); JsonNull }
             "valorant.usePreset" -> { valorant.usePreset(args.str("id")!!); JsonNull }
             "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
+            "valorant.stats" -> valorant.stats(args.str("queue").orEmpty())
+            "valorant.older" -> JsonPrimitive(valorant.older())
             "valorant.skins" -> valorant.skins()
             "valorant.things" -> valorant.things(args.str("kind")!!)
             "valorant.skin" -> valorant.skin(args.str("id")!!)

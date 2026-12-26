@@ -18,7 +18,8 @@ import java.time.Instant
 /** [standard] is the look everybody has; [random]: the game picks one of the favorites. */
 @Serializable data class Weapon(val id: String, val name: String, val kind: String, val standard: Skin, val random: Skin? = null)
 @Serializable data class Rank(val name: String, val icon: String, val color: String)
-@Serializable data class Place(val name: String, val image: String)
+/** [mini]: a map seen from above; [scale]: x and y multipliers and offsets of the game's coordinates on it. */
+@Serializable data class Place(val name: String, val image: String, val mini: String = "", val scale: List<Double> = emptyList())
 @Serializable data class PassLevel(val xp: Int, val type: String, val item: String)
 @Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>, /** Levels before the epilogue, which is extra. */ val main: Int = levels.size)
 @Serializable data class Mission(val title: String, val goal: Int, val xp: Int, val weekly: Boolean)
@@ -28,6 +29,8 @@ import java.time.Instant
 @Serializable
 data class CatalogData(
     val version: String = "", val language: String = "",
+    /** Files written by an older app lack things: see [NOW]. */
+    val format: Int = 0,
     val tiers: Map<String, Tier> = emptyMap(), val skins: Map<String, Skin> = emptyMap(),
     /** Skin by each of its levels: shops and inventories name the level. */
     val levels: Map<String, String> = emptyMap(),
@@ -38,6 +41,8 @@ data class CatalogData(
     val weapons: List<Weapon> = emptyList(),
 ) {
     fun skin(id: String?) = skins[id] ?: skins[levels[id]]
+
+    companion object { const val NOW = 2 }
 }
 
 internal class ValorantCatalog(private val host: Host, private val dataDir: File, private val url: String) {
@@ -67,7 +72,7 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
     suspend fun ready(): CatalogData = turn.withLock {
         val file = File(dataDir, "valorant-$language.json")
         val current = runCatching { clientVersion() }.getOrDefault(data.version)
-        fun fits(c: CatalogData) = c.language == language && c.weapons.isNotEmpty() && (c.version == current || current.isEmpty())
+        fun fits(c: CatalogData) = c.language == language && c.skins.isNotEmpty() && c.format == CatalogData.NOW && (c.version == current || current.isEmpty())
         if (fits(data)) return@withLock data
         val saved = io { runCatching { json.decodeFromString(CatalogData.serializer(), file.readText()) }.getOrNull() }
         if (saved != null && fits(saved)) { data = saved; return@withLock saved }
@@ -126,9 +131,12 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
             s.str("uuid")!! to Season(s.str("title") ?: s.str("displayName").orEmpty(), time(s.str("startTime")), time(s.str("endTime")))
         }
         return CatalogData(
-            version, l, tiers, skins, levels, things,
+            version, l, CatalogData.NOW, tiers, skins, levels, things,
             bundles = list("bundles").associate { it.str("uuid")!! to Place(it.str("displayName").orEmpty(), it.str("displayIcon") ?: it.str("displayIcon2").orEmpty()) },
-            maps = list("maps").associate { it.str("mapUrl")!! to Place(it.str("displayName").orEmpty(), it.str("listViewIcon") ?: it.str("splash").orEmpty()) },
+            maps = list("maps").associate { it.str("mapUrl")!! to Place(
+                it.str("displayName").orEmpty(), it.str("listViewIcon") ?: it.str("splash").orEmpty(), it.str("displayIcon").orEmpty(),
+                listOf("xMultiplier", "yMultiplier", "xScalarToAdd", "yScalarToAdd").mapNotNull { k -> it.prim(k)?.content?.toDoubleOrNull() }.takeIf { s -> s.size == 4 && s[0] != 0.0 }.orEmpty(),
+            ) },
             agents = list("agents?isPlayableCharacter=true").associate { it.str("uuid")!!.lowercase() to Place(it.str("displayName").orEmpty(), it.str("displayIcon").orEmpty()) },
             ranks = list("competitivetiers").lastOrNull().arr("tiers").associate { (it.int("tier") ?: 0) to Rank(it.str("tierName").orEmpty(), it.str("largeIcon") ?: it.str("smallIcon").orEmpty(), "#" + it.str("color").orEmpty().take(6)) },
             passes = list("contracts").filter { it.obj("content").str("relationType") == "Season" }.mapNotNull { c ->
