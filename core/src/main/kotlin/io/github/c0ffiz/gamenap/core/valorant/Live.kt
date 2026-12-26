@@ -84,8 +84,11 @@ internal class Live(
         if (e.message.orEmpty().startsWith("HTTP 404")) null else throw e
     }
 
-    /** The game is open somewhere with this account. */
-    suspend fun running() = found("/session/v1/sessions/{me}") != null
+    /** Whether the game seems open with this account. Its session isn't proof: Riot goes on telling of it with the game closed. A party is. */
+    suspend fun running() = found("/parties/v1/players/{me}").str("CurrentPartyID") != null
+
+    /** For the self-test: what Riot says of a session, open or not. */
+    suspend fun session() = found("/session/v1/sessions/{me}")?.let { "session ${it.str("cxnState")} ${it.str("loopState")}" }.let { "${it ?: "no session"}, ${if (running()) "in a party" else "no party"}" }
 
     private suspend fun tick() {
         val before = phase

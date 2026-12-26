@@ -636,7 +636,7 @@ function aimGameSheet() {
     <form class="stack" data-submit="aimSend"><label class="stack tight"><span class="small">${t("name")}</span><input class="field" name="label" maxlength="32" value="${g.name}" autocomplete="off" data-keep data-key="n${g.at}"></label>
       <button class="btn primary wide" ${raw(g.busy || g.at === null ? "disabled" : "")}>${g.busy ? `${t("a_sending")}…` : g.at === null ? t("a_choose") : g.at < 0 ? t("a_add") : t("a_replace", g.list[g.at].name || t("v_none"))}</button></form>
     <div class="pair">${g.at !== null && g.at >= 0 ? html`<button class="btn" data-act="aimEdit" data-arg="${g.at}">${t("a_edit")}</button>` : ""}${g.undo && html`<button class="btn" data-act="aimUndo" ${raw(g.busy ? "disabled" : "")}>${t("a_undo")}</button>`}</div>
-    <div class="muted small">${t("a_send_note")}</div></div>`;
+    ${g.lost && html`<div class="note">${icon("alert", "sm")}<div>${t("a_lost")}</div></div>`}<div class="${g.open ? "" : "muted"} small">${t(g.open ? "a_sent_open" : "a_send_note")}</div>${g.saved > 0 && html`<button class="row small muted" style="width:100%" data-act="aimGame"><span class="grow">${t(g.ours ? "a_saved_us" : "a_saved_game", fmt.date(g.saved))}</span>${icon("refresh", "sm")}</button>`}</div>`;
 }
 function valAim() {
   const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], line = Aim.outline(aim, at), two = ["P", "A"].some(x => Aim.outline(aim, x) !== "#000000"), custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
@@ -1132,7 +1132,7 @@ const ACTIONS = {
   aimEdit(i) { ui.aim = Aim.from(ui.aimGame.list[i]); ui.aimAt = "P"; ACTIONS.sheet(); },
   async aimSend(form) {
     const g = ui.aimGame, at = g.at; if (at === null || g.busy) return; g.busy = true; g.name = form.label.value; render();
-    try { Object.assign(g, await engine.call("valorant.sendAim", { aim: Aim.full(ui.aim), name: g.name, at, was: at < 0 ? "" : g.list[at].name })); g.at = g.current; g.name = g.list[g.current].name; toast(t("a_sent")); } finally { g.busy = false; }
+    try { Object.assign(g, await engine.call("valorant.sendAim", { aim: Aim.full(ui.aim), name: g.name, at, was: at < 0 ? "" : g.list[at].name })); g.at = g.current; g.name = g.list[g.current].name; toast(t(g.open ? "a_sent_open" : "a_sent")); } finally { g.busy = false; }
   },
   async aimUndo() { const g = ui.aimGame; g.busy = true; render(); try { Object.assign(g, await engine.call("valorant.undoAim")); g.at = null; g.name = ""; toast(t("undone")); } finally { g.busy = false; } },
   aimPaste(form) { const aim = Aim.parse(form.label.value); if (!aim) return toast(t("a_bad")); ui.aim = aim; ACTIONS.sheet(); },

@@ -68,6 +68,8 @@ private class FakeRiot : Dispatcher() {
     /** The game on the computer: "" (closed), MENUS, PREGAME, INGAME. */
     @Volatile var loop = ""
     @Volatile var searching = false
+    /** Riot still tells of the session of a game that was closed. */
+    @Volatile var staleSession = false
     val party = CopyOnWriteArrayList<String>()
     val worn = CopyOnWriteArrayList<JsonObject>()
     /** What Riot does with a new loadout: ok, ignored (200, but nothing changes), refused. */
@@ -85,6 +87,12 @@ private class FakeRiot : Dispatcher() {
     @Volatile var gameLogin = true
     @Volatile var keepsAims = true
     @Volatile var saves = 0
+    @Volatile var reads = 0
+    /** In seconds since 1970, as Riot says it. */
+    @Volatile var modified = 1_798_000_000L
+    @Volatile var oldPass = false
+    /** "" (accepts), "500" or "cut" (saves, but the answer never arrives). */
+    @Volatile var putFails = ""
     fun aim(name: String, outline: Boolean = true): JsonObject {
         fun color(r: Int, g: Int, b: Int) = obj("b" to b, "g" to g, "r" to r, "a" to 255)
         fun line(length: Int, offset: Int) = obj("lineThickness" to 2, "lineLength" to length, "lineLengthVertical" to length, "lineOffset" to offset, "bAllowVertScaling" to false, "bShowMovementError" to false, "bShowShootingError" to true, "bShowMinError" to true, "opacity" to 0.800000011920929, "bShowLines" to true, "firingErrorScale" to 1, "movementErrorScale" to 1)
@@ -135,6 +143,7 @@ private class FakeRiot : Dispatcher() {
         fun json(vararg of: Pair<String, Any?>) = MockResponse(body = obj(*of).toString())
         val none = MockResponse(code = 404, body = """{"errorCode":"RESOURCE_NOT_FOUND"}""")
         return when {
+            staleSession && path.startsWith("/session/") -> json("subject" to ME, "cxnState" to "DISCONNECTED", "loopState" to "MENUS")
             loop.isEmpty() -> none
             path == "/session/v1/sessions/$ME" -> json("subject" to ME, "loopState" to loop)
             path == "/parties/v1/players/$ME" -> json("CurrentPartyID" to "party-1")
@@ -164,7 +173,7 @@ private class FakeRiot : Dispatcher() {
                 assertEquals(cookies, request.headers["Cookie"])
                 if (request.url.queryParameter("client_id") == "riot-client") {
                     asGame++
-                    return MockResponse.Builder().code(303).addHeader("Location", if (gameLogin) "http://localhost/redirect#access_token=game&id_token=id&expires_in=3600" else "https://authenticate.riotgames.com/login?client_id=riot-client").build()
+                    return MockResponse.Builder().code(303).addHeader("Location", if (gameLogin) "http://localhost/redirect#access_token=game${asGame.takeIf { it > 1 } ?: ""}&id_token=id&expires_in=3600" else "https://authenticate.riotgames.com/login?client_id=riot-client").build()
                 }
                 if ("lol_region" in request.url.queryParameter("scope").orEmpty()) {
                     wider = "wide"
@@ -199,11 +208,11 @@ private class FakeRiot : Dispatcher() {
                 obj("uuid" to "gone", "displayName" to "Old", "content" to obj("relationType" to "Event", "relationUuid" to "past", "chapters" to emptyList<Any>())))
             path == "/catalog/events" -> list(obj("uuid" to "party", "startTime" to at(-5), "endTime" to at(50)), obj("uuid" to "past", "startTime" to at(-90), "endTime" to at(-50)))
             path == "/catalog/missions" -> list(obj("uuid" to "mis", "title" to "Cause dano", "type" to "EAresMissionType::Weekly", "xpGrant" to 16200, "progressToComplete" to 8000))
-            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" && authorization == "Bearer game" -> MockResponse(body = obj("type" to "Ares.PlayerSettings", "data" to GameSettings.close(game), "modified" to 1).toString())
-            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/savePreference" && authorization == "Bearer game" && request.method == "PUT" -> {
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" && authorization == "Bearer game${asGame.takeIf { it > 1 } ?: ""}" -> { reads++; if (oldPass) { oldPass = false; MockResponse(code = 401, body = "{}") } else MockResponse(body = obj("type" to "Ares.PlayerSettings", "data" to GameSettings.close(game), "modified" to modified).toString()) }
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/savePreference" && authorization.startsWith("Bearer game") && request.method == "PUT" -> {
                 val sent = json.parseToJsonElement(request.body!!.utf8()); assertEquals("Ares.PlayerSettings", sent.str("type"))
-                saves++; if (keepsAims) game = GameSettings.open(sent.str("data")!!)
-                MockResponse(body = """{"data":"ok"}""")
+                saves++; if (keepsAims) { game = GameSettings.open(sent.str("data")!!); modified++ }
+                if (putFails == "cut") MockResponse.Builder().onResponseStart(mockwebserver3.SocketEffect.CloseSocket()).build() else MockResponse(code = putFails.toIntOrNull() ?: 200, body = """{"data":"ok"}""")
             }
             path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" -> if (authorization == "Bearer wide" && wider == "wide") MockResponse(body = "{\"data\":\"secret...\"}".take(20)) else MockResponse(code = 403, body = "denied")
             path.startsWith("/catalog/") -> MockResponse(body = """{"data":[]}""")
@@ -660,17 +669,62 @@ class ValorantTest {
         assertEquals(listOf("Main", "Ranked", "Two colors"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
         ask("undoAim"); assertEquals(aims, GameSettings.aims(riot.game)); ask("undoAim"); assertEquals(0, GameSettings.aims(riot.game)!!.int("currentProfile"))
 
+        // an old session is not an open game; with it open the crosshair goes too, and the app says so
+        riot.game = riot.settingsWith(riot.aims("Main", "Ranked"))
+        riot.staleSession = true; assertEquals("false", ask("sendAim", "aim" to spec, "name" to "One", "at" to -1).str("open")); riot.staleSession = false
+        val beforeTwo = riot.game
+        riot.loop = "MENUS"; val open = ask("sendAim", "aim" to spec, "name" to "Two", "at" to -1); riot.loop = ""
+        assertEquals(listOf("true", "false", "3"), listOf(open.str("open"), open.str("lost"), open.str("current")))
+        riot.game = beforeTwo; assertEquals("the game wrote its own over ours", listOf("true", "false"), ask("aims").let { listOf(it.str("lost"), it.str("undo")) })
+
         // somebody changed a crosshair in the game after us: undoing would lose it
-        assertEquals("true", ask("aims").str("undo"))
+        riot.game = riot.settingsWith(riot.aims("Main")); ask("sendAim", "aim" to spec, "name" to "x", "at" to -1); assertEquals("true", ask("aims").str("undo"))
         riot.game = riot.settingsWith(riot.aims("Main", "Changed in the game")); assertEquals("false", ask("aims").str("undo")); assertEquals("aim_moved", error("undoAim"))
         assertEquals(listOf("Main", "Changed in the game"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
 
         val saves = riot.saves
-        riot.loop = "MENUS"; assertEquals("the game would write over it", "aim_open", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); riot.loop = ""
         riot.game = riot.settingsWith(riot.aims(*Array(15) { "Aim $it" })); assertEquals("aim_full", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); assertEquals(saves, riot.saves)
         riot.keepsAims = false; assertEquals("Riot said yes but kept the old one", "aim_refused", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Aim 0"))
         assertFalse("nothing of the settings in what the screens get or in the log", listOf("MouseSensitivity", "SpaceBar", "Bearer").any { it in v.toString() || it in app.look("log").toString() })
         assertEquals("one pass for all of it", 1, riot.asGame)
+    }
+
+    @Test fun `sending a crosshair when things go wrong`() {
+        signIn(); runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
+        fun error(method: String, vararg args: Pair<String, Any?>) = runCatching { ask(method, *args) }.exceptionOrNull()?.message
+        val spec = obj("" to obj("p" to 1), "P" to obj("c" to 5, "h" to 1, "0a" to 0.8), "A" to obj(), "S" to obj(), "k" to obj("P" to "FF0000"))
+        fun send(name: String, at: Int = -1, was: String = "") = ask("sendAim", "aim" to spec, "name" to name, "at" to at, "was" to was)
+        fun names() = GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") }
+
+        // who saved last: the app, and then the game, which writes the same crosshairs in its own way
+        assertEquals(listOf("true", "1798000001000"), send("Mine").let { listOf(it.str("ours"), it.str("saved")) })
+        riot.game = riot.settingsWith(json.parseToJsonElement(GameSettings.aims(riot.game).toString().replace("\"lineLength\":6,", "\"lineLength\":6.0,").replace(":0.8,", ":0.80000001192092896,")) as JsonObject); riot.modified += 60
+        assertEquals("the same crosshairs are the same", listOf("false", "true", "false"), ask("aims").let { listOf(it.str("ours"), it.str("undo"), it.str("lost")) })
+
+        // Riot refuses: nothing to undo but what there was
+        riot.keepsAims = false; riot.putFails = "500"; assertEquals("aim_refused", error("sendAim", "aim" to spec, "name" to "Refused", "at" to -1)); assertEquals("true", ask("aims").str("undo"))
+        // the answer never arrives, but the crosshair did: it is sent once, and the next look tells the truth
+        riot.keepsAims = true; riot.putFails = "cut"; val saves = riot.saves
+        assertNotNull(error("sendAim", "aim" to spec, "name" to "Cut", "at" to -1)); assertEquals(saves + 1, riot.saves); riot.putFails = ""
+        assertEquals(listOf("Main", "Ranked", "Mine", "Cut") to "true", names() to ask("aims").str("undo"))
+        ask("undoAim"); assertEquals(listOf("Main", "Ranked", "Mine"), names())
+        // a pass that died is asked for again, once
+        riot.oldPass = true; assertEquals("3", ask("aims").arr("list").size.toString()); assertEquals(2, riot.asGame)
+
+        // odd documents: no outline color or aim sections, a current one that isn't there, names with anything in them
+        val bare = JsonObject(riot.aim("Bare \"❤\" \\ \n x").let { it - "aDS" - "focusMode" + ("primary" to JsonObject(it.obj("primary")!! - "outlineColor" - "colorCustom")) })
+        riot.game = riot.settingsWith(obj("currentProfile" to 9, "profiles" to listOf(bare)))
+        val odd = ask("aims"); assertEquals("Bare \"❤\" \\ \n x", odd.arr("list").single().str("name")); assertEquals("000000", odd.arr("list").single().obj("k").str("P"))
+        send("Over", 0, "Bare \"❤\" \\ \n x"); GameSettings.aims(riot.game)!!.arr("profiles").single().let { assertEquals("Over", it.str("profileName")); assertEquals(255, it.obj("primary").obj("outlineColor").int("r")) }
+        // nonsense from a pasted code never becomes a broken document
+        ask("sendAim", "aim" to obj("" to obj(), "P" to obj("c" to 8, "u" to "javascript", "0l" to 1e300, "0a" to -4, "t" to "x"), "A" to obj(), "S" to obj(), "k" to obj("P" to "zz")), "name" to "x".repeat(200), "at" to 0, "was" to "Over")
+        GameSettings.aims(riot.game)!!.arr("profiles").single().let { assertEquals(32, it.str("profileName")!!.length); assertEquals(listOf(100.0, 0.0), listOf("lineLength", "opacity").map { k -> it.obj("primary").obj("innerLines").prim(k)!!.content.toDouble() }); assertEquals("the color stays", 255, it.obj("primary").obj("color").int("g")) }
+
+        // an account that never saved a crosshair, and one that never opened the game
+        riot.game = JsonObject(riot.game + ("stringSettings" to JsonArray(emptyList()))); assertEquals("aim_none", error("aims")); assertEquals("aim_none", error("sendAim", "aim" to spec, "name" to "x", "at" to -1))
+        // each account has its own permission
+        runBlocking { app.call("account.add", obj("service" to "valorant")) }
+        assertEquals("aim_consent", runCatching { runBlocking { app.call("valorant.aims", obj("account" to "2")) } }.exceptionOrNull()?.message)
     }
 
     @Test fun `an account Riot asks to sign in again says so`() {

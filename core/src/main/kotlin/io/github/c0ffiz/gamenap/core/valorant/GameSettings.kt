@@ -88,13 +88,16 @@ internal object GameSettings {
     private val COLORS = listOf("FFFFFF", "00FF00", "7FFF00", "DFFF00", "FFFF00", "00FFFF", "FF00FF", "FF0000")
     private const val CUSTOM = 8
 
+    /** The game writes the same number in its own way: 2 or 2.0, 0.8 or 0.80000001192. */
+    private fun number(v: JsonPrimitive): JsonPrimitive = v.content.toDoubleOrNull()?.let { Math.round(it * 1000) / 1000.0 }?.let { if (it % 1.0 == 0.0) JsonPrimitive(it.toLong()) else JsonPrimitive(it) } ?: v
+
     private fun hex(color: JsonElement?) = listOf("r", "g", "b").joinToString("") { "%02X".format((color.int(it) ?: 0).coerceIn(0, 255)) }
     private fun color(hex: String, alpha: Int = 255) = obj("r" to hex.substring(0, 2).toInt(16), "g" to hex.substring(2, 4).toInt(16), "b" to hex.substring(4, 6).toInt(16), "a" to alpha)
     private fun safeHex(e: JsonElement?, key: String) = e.str(key)?.uppercase()?.takeIf { Regex("[0-9A-F]{6}([0-9A-F]{2})?").matches(it) }
 
     /** A crosshair of the game as the app's editor knows it: every key with its value, and the outlines' colors, which codes don't carry. */
     fun read(aim: JsonElement): JsonObject {
-        fun some(from: JsonElement?, fields: Map<String, String>, before: String = "") = fields.mapNotNull { (key, name) -> from.prim(name)?.let { v -> before + key to (from.bool(name)?.let { if (it) JsonPrimitive(1) else JsonPrimitive(0) } ?: v) } }
+        fun some(from: JsonElement?, fields: Map<String, String>, before: String = "") = fields.mapNotNull { (key, name) -> from.prim(name)?.let { v -> before + key to (from.bool(name)?.let { if (it) JsonPrimitive(1) else JsonPrimitive(0) } ?: number(v)) } }
         fun paint(from: JsonElement?, plain: String, custom: String, on: String, key: String): List<Pair<String, JsonElement>> {
             val preset = if (from.bool(on) == true) -1 else COLORS.indexOf(hex(from.obj(plain)))
             return if (preset >= 0) listOf("c" to JsonPrimitive(preset)) else listOf("c" to JsonPrimitive(CUSTOM), key to JsonPrimitive(hex(from.obj(if (from.bool(on) == true) custom else plain)) + "FF"))

@@ -152,11 +152,17 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, va
 
     /** A request to the game's settings; null: Riot wants the account to sign in again. */
     suspend fun settings(method: String, path: String, body: String? = null): HttpResponse? {
-        val pass = gamePass() ?: return null
-        val headers = mapOf("Authorization" to "Bearer ${pass.access}", "X-Riot-Entitlements-JWT" to pass.entitlement, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
-        val answer = host.http.request(method, urls.server(GameSettings.SERVER) + path, headers, body, maxTries = 3, once = method != "GET")
-        if (!answer.ok) game = null
-        return answer
+        for (again in listOf(true, false)) {
+            val kept = game
+            val pass = gamePass() ?: return null
+            val headers = mapOf("Authorization" to "Bearer ${pass.access}", "X-Riot-Entitlements-JWT" to pass.entitlement, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
+            val answer = host.http.request(method, urls.server(GameSettings.SERVER) + path, headers, body, maxTries = 3, once = method != "GET")
+            if (answer.status !in 400..403) return answer
+            game = null
+            // a pass from before may have died with another sign-in; a refusal of a new one is Riot's word
+            if (!again || pass !== kept) return answer
+        }
+        return null
     }
 
     /** One of Riot's player endpoints; [path] may use `{me}`. */

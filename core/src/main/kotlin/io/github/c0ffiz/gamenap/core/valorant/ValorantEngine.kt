@@ -61,7 +61,7 @@ data class ValorantState(
     /** The game's crosshairs before the app's last change to them, as Riot keeps them. */
     val aimBefore: String = "",
     /** And as that change left them: once the game has others, undoing would lose what was done there. */
-    val aimAfter: String = "",
+    val aimAfter: String = "", val aimSaved: Long = 0,
     /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
     val mapPresets: Map<String, String> = emptyMap(),
     /** Riot's messages to the account that weren't deleted. */
@@ -530,22 +530,30 @@ class ValorantEngine internal constructor(
     private val aiming = Mutex()
 
     /** The player's settings as Riot keeps them, packed. Only with the owner's permission ([ValorantSettings.aim]). */
-    private suspend fun gameSettings(): String {
+    private suspend fun gameSettings(): Packed {
         if (!host.settings.valorant.aim) throw IllegalStateException("aim_consent")
         val answer = riot.settings("GET", GameSettings.READ) ?: throw IllegalStateException("aim_login")
         if (!answer.ok) throw IOException("HTTP ${answer.status} from the game's settings")
-        return json.parseToJsonElement(answer.body).str("data") ?: throw IllegalStateException("aim_none")
+        val all = json.parseToJsonElement(answer.body)
+        return Packed(all.str("data") ?: throw IllegalStateException("aim_none"), (all.long("modified") ?: 0).let { if (it in 1..99_999_999_999) it * 1000 else it })
     }
 
-    private fun showAims(aims: JsonObject) = obj("room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to (state.aimBefore.isNotEmpty() && sameAims(aims, text(state.aimAfter))), "list" to aims.arr("profiles").map(GameSettings::read))
+    /** [saved]: when Riot last got them, from us or from the game. */
+    private class Packed(val data: String, val saved: Long)
+
+    private fun showAims(aims: JsonObject, saved: Long) = obj(
+        "saved" to saved, "ours" to (saved > 0 && saved == state.aimSaved),
+        "room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to (state.aimBefore.isNotEmpty() && sameAims(aims, text(state.aimAfter))),
+        // the game keeps its own copy while open and may write it over ours
+        "lost" to (state.aimAfter != state.aimBefore && sameAims(aims, text(state.aimBefore))), "list" to aims.arr("profiles").map(GameSettings::read))
     private fun sameAims(a: JsonObject?, b: JsonObject?) = a != null && b != null && a.int("currentProfile") == b.int("currentProfile") && a.arr("profiles").map(GameSettings::read) == b.arr("profiles").map(GameSettings::read)
     private fun text(aims: String) = runCatching { json.parseToJsonElement(aims) as? JsonObject }.getOrNull()
 
-    suspend fun aims(): JsonElement = showAims(GameSettings.aims(GameSettings.open(gameSettings())) ?: throw IllegalStateException("aim_none"))
+    suspend fun aims(): JsonElement = gameSettings().let { showAims(GameSettings.aims(GameSettings.open(it.data)) ?: throw IllegalStateException("aim_none"), it.saved) }
 
     /**
      * Puts a crosshair of the editor in the game: in place of the one at [at], which is still called [was], or as a new one (-1).
-     * With the game open it would be lost, because the game writes its own copy when it closes.
+     * With the game open too, but it only looks at them when it starts, and may write its own over them: `open` says when that may be.
      */
     suspend fun sendAim(spec: JsonObject, name: String, at: Int, was: String): JsonElement = changeAims("sent") { aims ->
         val list = aims.arr("profiles")
@@ -565,12 +573,11 @@ class ValorantEngine internal constructor(
 
     private suspend fun changeAims(what: String, edit: (JsonObject) -> JsonObject): JsonElement = aiming.withLock {
         val packed = gameSettings()
-        if (live.running()) throw IllegalStateException("aim_open")
-        val settings = GameSettings.open(packed)
+        val settings = GameSettings.open(packed.data)
         val before = GameSettings.aims(settings) ?: throw IllegalStateException("aim_none")
         val after = edit(before)
         val next = GameSettings.withAims(settings, after, after.arr("profiles").getOrNull(after.int("currentProfile") ?: 0))
-        File(dataDir, "game-settings.bak").writeText(packed) // everything, as it was: stays on the phone
+        File(dataDir, "game-settings.bak").writeText(packed.data) // everything, as it was: stays on the phone
         val was = state.aimBefore to state.aimAfter
         // written down first: if the app dies in the middle, the way back is still there
         change { it.copy(aimBefore = before.toString(), aimAfter = after.toString()) }
@@ -580,10 +587,12 @@ class ValorantEngine internal constructor(
             change { it.copy(aimBefore = was.first, aimAfter = was.second) }
             throw IllegalStateException("aim_refused")
         }
-        val stayed = sameAims(GameSettings.aims(GameSettings.open(gameSettings())), after)
+        val kept = gameSettings()
+        val stayed = sameAims(GameSettings.aims(GameSettings.open(kept.data)), after)
+        change { it.copy(aimSaved = kept.saved) }
         log.info("valorant", "crosshair: $what${if (stayed) "" else ", but Riot kept something else"}")
         if (!stayed) throw IllegalStateException("aim_refused")
-        showAims(after)
+        JsonObject(showAims(after, kept.saved) + ("open" to toJson(runCatching { live.running() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false))))
     }
 
     /** One thing of the loadout: `weapon` with `skin`, `level`, `chroma` and/or `buddy` (empty: none); `slot` with `item`; `card`; `title`. */
@@ -821,10 +830,11 @@ class ValorantEngine internal constructor(
             Triple("mail", "{cluster}.pp.sgp.pvp.net", "/mailbox/v1/{me}/product/valorant"), Triple("party", "glz-{region}-1.{shard}.a.pvp.net", "/parties/v1/players/{me}"),
             Triple("chat", "riot-geo.pas.si.riotgames.com", "/pas/v1/service/chat"), Triple("penalties", "pd.{shard}.a.pvp.net", Penalties.PATH),
         )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + (if (name == "penalties") "; ${Penalties.shape(riot.call("GET", path))}" else "") + if (name == "settings") "; with more permissions: ${riot.probe(server, path, MORE)}" else "" }
+        d.check("Valorant session") { if (!signedIn) throw Skip("not signed in"); live.session() }
         d.check("Valorant friends") { if (!signedIn) throw Skip("not signed in"); friends.test() }
         if (host.settings.valorant.aim) d.check("Valorant crosshair access") {
             if (!signedIn) throw Skip("not signed in")
-            GameSettings.shape(GameSettings.open(gameSettings()))
+            gameSettings().let { p -> "saved ${if (p.saved > 0) Instant.ofEpochMilli(p.saved) else "?"}${if (p.saved > 0 && p.saved == state.aimSaved) " by the app" else ""}; " + GameSettings.shape(GameSettings.open(p.data)) }
         }
         d.check("Valorant reach: ban") { if (!signedIn) throw Skip("not signed in"); riot.banned(MORE) }
         d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }

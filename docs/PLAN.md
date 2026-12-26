@@ -35,6 +35,10 @@ RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a 
 - [x] Enviar direto para a conta, com a cor da mira e a do contorno (que o código não leva). O token da web recebe 403; o pedido como
       `client_id=riot-client`, com os mesmos cookies, recebe 200 (celular, conta 1, 26/12: a conta tinha 15 miras). Só com a permissão do dono da conta
       (`Settings.valorant.aim`). Substitui ou adiciona, abre as do jogo no editor, desfaz. [ ] Conferir no celular a gravação e, no jogo, as duas cores.
+      Casos a ver com o jogo de verdade (a janela mostra quem gravou por último, o app ou o jogo): fechado; aberto no menu, com Configurações fechada
+      e depois aberta (o usuário acha que o jogo busca as miras ali); com Configurações já aberta; em partida; fechar o jogo depois de enviar. O ValorantCC
+      manda reiniciar o jogo. Simulados e passando: sessão antiga, conexão cortada, recusa, passe vencido, jogo gravando por cima ou com outros números,
+      documento sem lista ou sem a cor do contorno, 15 miras, outra conta.
 
 Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar crédito):
 - `GET/PUT https://player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings` e `…/savePreference`

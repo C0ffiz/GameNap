@@ -144,12 +144,13 @@ Valorant
   A buddy is a copy (`InstanceID`): one copy, one gun. Path v3; v2 is gone. Tests on a real account must be undone right after.
 - The web sign-in's token does mail, party, chat and penalties, but gets 403 from the game's settings. Those answer to a token asked as `client_id=riot-client` with the
   same cookies (`RiotSession.settings`, checked on a phone): only for accounts whose owner allowed it (`Settings.valorant.aim`), and only for the crosshairs.
-  `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed; the game must be
-  closed (it writes its own copy on exit). 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
+  `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed. Sending with the game open is
+  allowed, but it reads them only when it starts and may write its own over ours (`lost`). 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
 - Chat: the token goes only to a `*.riotgames.com` server whose certificate matches (`endpointIdentificationAlgorithm`). While connected, friends see the account online.
 - `CatalogData.NOW` goes up whenever the catalogue keeps something new, or phones keep the old file.
 - Buying, the loadout, the party, friends, crosshairs and deleting mail are the only writes, each from a tap. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
   matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
+- Riot goes on telling of a session (`/session/v1/sessions`) with the game closed: a party (`/parties/v1/players`) is what says it is open.
 - Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.
 - Renewal needs "Stay signed in" ticked, and the `Set-Cookie` of every renewal written back, or the next one fails.
 - A stale token is 400 `BAD_CLAIMS`, not 401. Several requests may see it at once: only the first drops the token.
