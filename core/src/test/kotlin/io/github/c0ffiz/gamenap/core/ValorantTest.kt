@@ -317,7 +317,7 @@ class ValorantTest {
     private val browser = Browser(riot)
     private val platform = object : FakePlatform(MemorySecrets()) { override val pages: Pages = browser }
     private val app = MinerApp(tempDir(), platform, "test", riotEndpoints = riot.endpoints, claimSecond = 5)
-    private val v get() = app.snapshot("valorant")
+    private val v get() = app.look("valorant")
 
     private fun signIn() = runBlocking {
         app.start()
@@ -378,7 +378,7 @@ class ValorantTest {
         runBlocking { app.call("valorant.wish", obj("id" to "bud-l1", "on" to true)) }
         signIn()
         val second = runBlocking { app.call("account.add", obj("service" to "valorant")) }.toString().trim('"')
-        assertEquals("a new account wants the same", v.arr("wishlist"), app.snapshot("valorant@$second").arr("wishlist"))
+        assertEquals("a new account wants the same", v.arr("wishlist"), app.look("valorant@$second").arr("wishlist"))
         waitFor("told") { platform.events.any { it.kind == "wish" } }
         assertEquals(listOf("Buddy", "3500 KC"), platform.events.first { it.kind == "wish" }.let { listOf(it.title, it.detail) })
         assertTrue(v.obj("shop").arr("accessories").single().bool("wished")!!)
@@ -464,7 +464,7 @@ class ValorantTest {
         val done = buy("a", 2475).getOrThrow()
         assertEquals(2475 to 525, done.int("paid") to done.int("left"))
         assertTrue("shown as owned at once", v.obj("shop").arr("daily").first { it.str("id") == "a" }.bool("owned") == true)
-        assertEquals("Skin a", app.snapshot("history").arr("events").first { it.str("kind") == "bought" }.str("title"))
+        assertEquals("Skin a", app.look("history").arr("events").first { it.str("kind") == "bought" }.str("title"))
         assertEquals("accessories cost Kingdom Credits", 3500, buy("bud-l1", 3500, ValorantEngine.KC).getOrThrow().int("paid"))
         riot.wallet[ValorantEngine.VP] = 4000
         assertEquals("the night market's own order number, or it would cost the full price", 3465, buy("k", 3465).getOrThrow().int("paid"))
@@ -571,7 +571,7 @@ class ValorantTest {
         val ana = { friends().arr("list").first { it.str("id") == "ana" } }
         assertEquals("nobody is looking: no connection", 0, riot.chat.visits); assertEquals("", friends().str("phase"))
         ask("friends", "on" to true)
-        runCatching { waitFor("friends") { friends().str("phase") == "on" } }.onFailure { throw AssertionError("${app.snapshot("log").toString().takeLast(700)} ${riot.chat.heard.toString().takeLast(900)}") }
+        runCatching { waitFor("friends") { friends().str("phase") == "on" } }.onFailure { throw AssertionError("${app.look("log").toString().takeLast(700)} ${riot.chat.heard.toString().takeLast(900)}") }
         assertEquals("the server Riot named", "br.chat.si.riotgames.com:5223", riot.chatServer)
         assertEquals(listOf("Ana & Lú", "BR1", "duo", "off"), listOf("name", "tag", "note", "state").map { ana().str(it) }); assertEquals(Instant.parse("2026-11-27T16:50:44.360Z").toEpochMilli(), ana().long("last"))
         assertEquals(listOf("Caio" to true), friends().arr("asks").map { it.str("name") to it.bool("incoming") })
@@ -608,7 +608,7 @@ class ValorantTest {
         app.visibilityChanged(true); ask("friends", "on" to false); assertEquals("on", friends().str("phase"))
         runBlocking { app.call("settings.set", obj("valorant" to obj("friends" to false))) }
         waitFor("hangs up") { friends().str("phase") == "" }
-        assertTrue("hanging up is no problem", app.snapshot("log").toString().let { "Socket closed" !in it && "connection abort" !in it })
+        assertTrue("hanging up is no problem", app.look("log").toString().let { "Socket closed" !in it && "connection abort" !in it })
 
         // the self-test connects without friends seeing it
         val seen = riot.chat.heard.count { "<presence" in it }
@@ -660,11 +660,16 @@ class ValorantTest {
         assertEquals(listOf("Main", "Ranked", "Two colors"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
         ask("undoAim"); assertEquals(aims, GameSettings.aims(riot.game)); ask("undoAim"); assertEquals(0, GameSettings.aims(riot.game)!!.int("currentProfile"))
 
+        // somebody changed a crosshair in the game after us: undoing would lose it
+        assertEquals("true", ask("aims").str("undo"))
+        riot.game = riot.settingsWith(riot.aims("Main", "Changed in the game")); assertEquals("false", ask("aims").str("undo")); assertEquals("aim_moved", error("undoAim"))
+        assertEquals(listOf("Main", "Changed in the game"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
+
         val saves = riot.saves
         riot.loop = "MENUS"; assertEquals("the game would write over it", "aim_open", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); riot.loop = ""
         riot.game = riot.settingsWith(riot.aims(*Array(15) { "Aim $it" })); assertEquals("aim_full", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); assertEquals(saves, riot.saves)
         riot.keepsAims = false; assertEquals("Riot said yes but kept the old one", "aim_refused", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Aim 0"))
-        assertFalse("nothing of the settings in what the screens get or in the log", listOf("MouseSensitivity", "SpaceBar", "Bearer").any { it in v.toString() || it in app.snapshot("log").toString() })
+        assertFalse("nothing of the settings in what the screens get or in the log", listOf("MouseSensitivity", "SpaceBar", "Bearer").any { it in v.toString() || it in app.look("log").toString() })
         assertEquals("one pass for all of it", 1, riot.asGame)
     }
 
@@ -800,7 +805,7 @@ class ValorantTest {
         assertEquals("2", id)
         val again = runCatching { runBlocking { app.signIn("valorant@2", "https://playvalorant.com/opt_in#access_token=token-1&id_token=id&expires_in=3600", "") } }
         assertTrue(again.exceptionOrNull() is SameAccount)
-        assertEquals(false, app.snapshot("valorant@2").bool("loggedIn")); assertEquals(true, v.bool("loggedIn"))
+        assertEquals(false, app.look("valorant@2").bool("loggedIn")); assertEquals(true, v.bool("loggedIn"))
     }
 
     @Test fun `renews the session with the browser's cookies and keeps the new ones`() {

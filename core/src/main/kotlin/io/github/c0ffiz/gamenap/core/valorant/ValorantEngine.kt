@@ -60,6 +60,8 @@ data class ValorantState(
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
     /** The game's crosshairs before the app's last change to them, as Riot keeps them. */
     val aimBefore: String = "",
+    /** And as that change left them: once the game has others, undoing would lose what was done there. */
+    val aimAfter: String = "",
     /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
     val mapPresets: Map<String, String> = emptyMap(),
     /** Riot's messages to the account that weren't deleted. */
@@ -95,7 +97,7 @@ class ValorantEngine internal constructor(
     private var loop: Job? = null
     private var nextCheck = 0L
     private var problem: String? = null
-    private val busy: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet() // also looked at from other threads
+    private val busy = LinkedHashSet<String>()
     private val readAt = HashMap<String, Long>()
     private val details = LinkedHashMap<String, JsonElement>()
     /** Matches Riot didn't give: not asked for again until the app restarts. */
@@ -535,7 +537,9 @@ class ValorantEngine internal constructor(
         return json.parseToJsonElement(answer.body).str("data") ?: throw IllegalStateException("aim_none")
     }
 
-    private fun showAims(aims: JsonObject) = obj("room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to state.aimBefore.isNotEmpty(), "list" to aims.arr("profiles").map(GameSettings::read))
+    private fun showAims(aims: JsonObject) = obj("room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to (state.aimBefore.isNotEmpty() && sameAims(aims, text(state.aimAfter))), "list" to aims.arr("profiles").map(GameSettings::read))
+    private fun sameAims(a: JsonObject?, b: JsonObject?) = a != null && b != null && a.int("currentProfile") == b.int("currentProfile") && a.arr("profiles").map(GameSettings::read) == b.arr("profiles").map(GameSettings::read)
+    private fun text(aims: String) = runCatching { json.parseToJsonElement(aims) as? JsonObject }.getOrNull()
 
     suspend fun aims(): JsonElement = showAims(GameSettings.aims(GameSettings.open(gameSettings())) ?: throw IllegalStateException("aim_none"))
 
@@ -553,8 +557,11 @@ class ValorantEngine internal constructor(
         JsonObject(aims + ("profiles" to JsonArray(if (at < 0) list + aim else list.mapIndexed { i, old -> if (i == at) aim else old })) + ("currentProfile" to JsonPrimitive(place)))
     }
 
-    /** The crosshairs as they were before the last change; again: that change once more. */
-    suspend fun undoAim(): JsonElement = changeAims("put back") { state.aimBefore.takeIf { it.isNotEmpty() }?.let { json.parseToJsonElement(it) as JsonObject } ?: throw IllegalStateException("aim_none") }
+    /** The crosshairs as they were before the last change; again: that change once more. Only while nobody else changed them. */
+    suspend fun undoAim(): JsonElement = changeAims("put back") { now ->
+        if (!sameAims(now, text(state.aimAfter))) throw IllegalStateException("aim_moved")
+        text(state.aimBefore) ?: throw IllegalStateException("aim_none")
+    }
 
     private suspend fun changeAims(what: String, edit: (JsonObject) -> JsonObject): JsonElement = aiming.withLock {
         val packed = gameSettings()
@@ -564,11 +571,16 @@ class ValorantEngine internal constructor(
         val after = edit(before)
         val next = GameSettings.withAims(settings, after, after.arr("profiles").getOrNull(after.int("currentProfile") ?: 0))
         File(dataDir, "game-settings.bak").writeText(packed) // everything, as it was: stays on the phone
-        change { it.copy(aimBefore = before.toString()) }
+        val was = state.aimBefore to state.aimAfter
+        // written down first: if the app dies in the middle, the way back is still there
+        change { it.copy(aimBefore = before.toString(), aimAfter = after.toString()) }
         val answer = riot.settings("PUT", GameSettings.WRITE, obj("type" to GameSettings.TYPE, "data" to GameSettings.close(next)).toString()) ?: throw IllegalStateException("aim_login")
-        if (!answer.ok) { log.warn("valorant", "crosshair: HTTP ${answer.status}"); throw IllegalStateException("aim_refused") }
-        val kept = GameSettings.aims(GameSettings.open(gameSettings()))
-        val stayed = kept != null && showAims(kept).let { it.arr("list") to it.int("current") } == showAims(after).let { it.arr("list") to it.int("current") }
+        if (!answer.ok) {
+            log.warn("valorant", "crosshair: HTTP ${answer.status}")
+            change { it.copy(aimBefore = was.first, aimAfter = was.second) }
+            throw IllegalStateException("aim_refused")
+        }
+        val stayed = sameAims(GameSettings.aims(GameSettings.open(gameSettings())), after)
         log.info("valorant", "crosshair: $what${if (stayed) "" else ", but Riot kept something else"}")
         if (!stayed) throw IllegalStateException("aim_refused")
         showAims(after)

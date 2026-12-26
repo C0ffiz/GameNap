@@ -29,15 +29,15 @@ class AccountsTest {
         assertEquals("an empty place is used before another is made", id, app.add("twitch"))
         assertEquals("same_account", runCatching { app.ask("twitch.token", "account" to id, "token" to "abc") }.exceptionOrNull()?.message)
         app.ask("twitch.token", "account" to id, "token" to "def")
-        waitFor("both watch") { listOf("twitch", "twitch@2").all { app.snapshot(it).obj("status").str("code") == "watching" } }
-        assertEquals(listOf("tester", "second"), listOf("twitch", "twitch@2").map { app.snapshot(it).str("user") })
+        waitFor("both watch") { listOf("twitch", "twitch@2").all { app.look(it).obj("status").str("code") == "watching" } }
+        assertEquals(listOf("tester", "second"), listOf("twitch", "twitch@2").map { app.look(it).str("user") })
         waitFor("a socket for each") { twitch.topics.containsAll(listOf("user-drop-events.123", "user-drop-events.456")) }
 
         app.ask("settings.set", "account" to id, "twitch" to obj("exclude" to listOf("Test Game")))
-        waitFor("only the second stops") { app.snapshot("twitch@2").obj("status").str("code") == "idle" }
-        assertEquals("watching", app.snapshot("twitch").obj("status").str("code"))
+        waitFor("only the second stops") { app.look("twitch@2").obj("status").str("code") == "idle" }
+        assertEquals("watching", app.look("twitch").obj("status").str("code"))
         assertEquals(emptyList<String>(), app.settings.twitch.exclude)
-        assertEquals("[\"Test Game\"]", app.snapshot("settings").obj("own").obj("twitch@2").obj("twitch")!!["exclude"].toString())
+        assertEquals("[\"Test Game\"]", app.look("settings").obj("own").obj("twitch@2").obj("twitch")!!["exclude"].toString())
         app.ask("settings.spread", "account" to id)
         assertEquals(listOf("Test Game"), app.settings.twitch.exclude)
         assertTrue("on or off isn't copied", app.settings.twitch.enabled)
@@ -49,12 +49,12 @@ class AccountsTest {
 
         // everything is still there after a restart
         val again = MinerApp(dir, platform, "test", twitchEndpoints = twitchUrls, client = offline)
-        assertEquals("second", again.snapshot("twitch@2").str("user"))
+        assertEquals("second", again.look("twitch@2").str("user"))
         app.ask("twitch.logout", "account" to id)
         assertFalse("twitch@2" in app.topics())
         assertNull(platform.secrets.get("twitch@2.twitch.token"))
         assertFalse(File(dir, "accounts/twitch-2").exists())
-        assertEquals("the other goes on", "watching", app.snapshot("twitch").obj("status").str("code"))
+        assertEquals("the other goes on", "watching", app.look("twitch").obj("status").str("code"))
         app.ask("twitch.logout")
     }
 
@@ -65,8 +65,8 @@ class AccountsTest {
         val app = MinerApp(dir, platform, "test", client = offline)
         app.start()
         app.ask("settings.set", "account" to "2", "dst" to obj("enabled" to true))
-        waitFor("gifts of the second") { app.snapshot("dst@2").bool("running") == true }
-        assertEquals(false, app.snapshot("dst").bool("running"))
+        waitFor("gifts of the second") { app.look("dst@2").bool("running") == true }
+        assertEquals(false, app.look("dst").bool("running"))
         assertFalse(app.settings.dst.enabled)
         assertTrue("one is enough to keep the app awake", app.isActive())
         app.ask("steam.password", "user" to "someone", "password" to "x") // a user name is not an account of ours
@@ -96,7 +96,7 @@ class AccountsTest {
         assertEquals("told whose it is", setOf("Segunda"), claims().filter { it.seat == "2" }.map { it.account }.toSet())
         assertEquals(listOf("epic", "epic"), claims().map { it.service })
         assertTrue("$pages.seats", pages.seats.containsAll(listOf("epic", "epic@2")))
-        val shops = app.snapshot("stores").arr("shops")
+        val shops = app.look("stores").arr("shops")
         assertEquals(listOf("epic", "epic@2", "gog"), shops.map { it.str("id") })
         assertEquals(listOf("acc@example.com", "other@example.com", ""), shops.map { it.str("email") })
         assertFalse("addresses stay out of the log", app.log.snapshot().any { "example.com" in it.text })
@@ -106,12 +106,12 @@ class AccountsTest {
         assertTrue(back, back.startsWith("https://www.epicgames.com/id/api/redirect?clientId="))
         for (still in listOf("https://www.epicgames.com/id/login/mfa?x=1", back, "https://accounts.google.com/o")) assertNull(still, app.strayed("epic@2", still))
         app.ask("ui.open", "key" to "home:epic", "on" to true)
-        assertEquals(true, app.snapshot("settings").obj("open").bool("home:epic"))
+        assertEquals(true, app.look("settings").obj("open").bool("home:epic"))
         app.ask("settings.set", "stores" to obj("epic@2" to obj("autoClaim" to false)))
-        assertEquals(listOf(true, false), app.snapshot("stores").arr("shops").take(2).map { it.bool("auto") })
-        assertEquals(setOf("epic", "epic@2"), app.snapshot("storeLibrary").let { it as kotlinx.serialization.json.JsonArray }.map { it.str("shop") }.toSet())
+        assertEquals(listOf(true, false), app.look("stores").arr("shops").take(2).map { it.bool("auto") })
+        assertEquals(setOf("epic", "epic@2"), app.look("storeLibrary").let { it as kotlinx.serialization.json.JsonArray }.map { it.str("shop") }.toSet())
         app.ask("stores.logout", "shop" to "epic@2")
-        assertEquals(listOf("epic", "gog"), app.snapshot("stores").arr("shops").map { it.str("id") })
+        assertEquals(listOf("epic", "gog"), app.look("stores").arr("shops").map { it.str("id") })
         assertTrue("the first stays", app.stores.shops.first().loggedIn)
     }
 

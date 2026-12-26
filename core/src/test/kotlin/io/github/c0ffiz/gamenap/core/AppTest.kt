@@ -74,7 +74,7 @@ class AppTest {
                 if (k !in have) missing += "$path.$k" else compare("$path.$k", v, have[k])
             }
         }
-        for ((topic, value) in expected) if (value !is JsonArray) compare(topic, value, app.snapshot(topic))
+        for ((topic, value) in expected) if (value !is JsonArray) compare(topic, value, app.look(topic))
         assertEquals(emptyList<String>(), missing.filterNot { it.startsWith("history.secondsByDay") || it.startsWith("valorant.tiers") })
     }
 }

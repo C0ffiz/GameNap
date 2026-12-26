@@ -161,7 +161,7 @@ class StoresTest {
         val pages = FakePages { FakePage("press:get", "done") }
         val (_, app) = app(pages)
         app.start(); app.signIn()
-        fun state(id: String) = app.snapshot("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "shared:$id" }.str("state")
+        fun state(id: String) = app.look("stores").arr("shops").first().arr("offers").firstOrNull { it.str("id") == "shared:$id" }.str("state")
         waitFor("claim") { state("today") == "claimed" }
         assertEquals("upcoming", state("tomorrow"))
         val urls = app.stores.state("epic").offers.associate { it.id to it.url }
@@ -212,7 +212,7 @@ class StoresTest {
         val pages = FakePages { FakePage("wait", "press:claim", "done") }
         val (platform, app) = app(pages)
         app.start()
-        fun offer() = app.snapshot("stores").arr("shops").first { it.str("id") == "gog" }.arr("offers").firstOrNull()
+        fun offer() = app.look("stores").arr("shops").first { it.str("id") == "gog" }.arr("offers").firstOrNull()
         runBlocking {
             assertFalse(app.signIn("gog", "https://login.gog.com/auth?code=abc", ""))
             assertTrue(app.signIn("gog", "https://embed.gog.com/on_login_success?origin=client&code=" + "aB3_-".repeat(9), ""))

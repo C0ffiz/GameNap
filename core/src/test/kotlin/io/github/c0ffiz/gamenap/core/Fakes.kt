@@ -1,5 +1,8 @@
 package io.github.c0ffiz.gamenap.core
 
+import kotlin.coroutines.ContinuationInterceptor
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -29,6 +32,9 @@ open class FakePlatform(override val secrets: SecretStore) : Platform {
 }
 
 fun tempDir(): File = Files.createTempDirectory("gamenap-test").toFile().apply { deleteOnExit() }
+
+/** What the screens get, read where the engines run, as the app does: from the test's thread it could catch them in the middle of a change. */
+fun MinerApp.look(topic: String): JsonElement = runBlocking { withContext(scope.coroutineContext[ContinuationInterceptor]!!) { snapshot(topic) } }
 
 /** Polls until [what] is true; the engines run on real threads and real (local) sockets. */
 fun waitFor(what: String, seconds: Int = 8, check: () -> Boolean) {

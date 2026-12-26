@@ -43,23 +43,23 @@ class UpdatesTest {
     @Test fun `finds, downloads, verifies and opens the installer`() {
         val app = app("2.9.0")
         app.visibilityChanged(true)
-        waitFor("found when the app opens") { app.snapshot("update").bool("show") == true }
-        val s = app.snapshot("update")
+        waitFor("found when the app opens") { app.look("update").bool("show") == true }
+        val s = app.look("update")
         assertEquals("2.10.0", s.str("version"))
         assertEquals("[\"Checks for updates\",\"Store icons, see here\"]", s.arr("notes").toString())
         app.updateSettings { it.copy(language = "pt-BR") }
-        assertEquals("[\"Procura atualizações\"]", app.snapshot("update").arr("notes").toString())
+        assertEquals("[\"Procura atualizações\"]", app.look("update").arr("notes").toString())
 
         served = ByteArray(300_000)
         runBlocking { app.call("update.download", obj()) }
-        waitFor("damaged download refused") { app.snapshot("update").str("phase") == "error" }
+        waitFor("damaged download refused") { app.look("update").str("phase") == "error" }
         assertTrue(installed.isEmpty())
         served = apk
         runBlocking { app.call("update.download", obj()) }
         waitFor("installer") { installed.size == 1 }
         assertArrayEquals(apk, installed[0].readBytes())
         app.updates.failed("") // the user said no
-        assertEquals("ready", app.snapshot("update").str("phase"))
+        assertEquals("ready", app.look("update").str("phase"))
         runBlocking { app.call("update.download", obj()) }
         waitFor("installer again") { installed.size == 2 }
         assertEquals("not downloaded again", 2, downloads)
@@ -70,10 +70,10 @@ class UpdatesTest {
         val app = app("2.9.0", dir)
         assertEquals("true", app.check())
         runBlocking { app.call("update.close", obj()) }
-        assertEquals(false, app.snapshot("update").bool("show"))
-        assertEquals("2.10.0", app.snapshot("update").str("version"))
+        assertEquals(false, app.look("update").bool("show"))
+        assertEquals("2.10.0", app.look("update").str("version"))
         assertEquals("true", app.check())
-        assertEquals(true, app.snapshot("update").bool("show"))
+        assertEquals(true, app.look("update").bool("show"))
         assertEquals("false", app("2.10.0", dir).check())
         assertEquals("a computer has nothing to install", "false", app("1.0.0", on = FakePlatform(MemorySecrets())).check())
     }
@@ -82,7 +82,7 @@ class UpdatesTest {
         hasApk = false
         val app = app("2.9.0")
         assertEquals("false", app.check())
-        assertEquals(false, app.snapshot("update").bool("show"))
+        assertEquals(false, app.look("update").bool("show"))
         hasApk = true
         assertEquals("true", app.check())
     }
