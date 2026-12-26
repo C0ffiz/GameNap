@@ -6,7 +6,7 @@ const Aim = (() => {
   /** Section "" is the profile; P the crosshair, A aiming down sights, S the sniper's dot. */
   const LINE = (n, t, l, o, a, m) => ({ [n + "b"]: 1, [n + "t"]: t, [n + "l"]: l, [n + "v"]: l, [n + "g"]: 0, [n + "o"]: o, [n + "a"]: a, [n + "m"]: m, [n + "s"]: 1, [n + "f"]: 1, [n + "e"]: 1 });
   const MAIN = { c: 0, u: "FFFFFFFF", h: 1, t: 1, o: 0.5, d: 0, z: 2, a: 1, f: 1, m: 0, ...LINE(0, 2, 6, 3, 0.8, 0), ...LINE(1, 2, 2, 10, 0.35, 1) };
-  const DEFAULTS = { "": { s: 0, p: 1 }, P: MAIN, A: MAIN, S: { d: 1, c: 7, t: "FF0000FF", s: 1, o: 0.8 } };
+  const DEFAULTS = { "": { s: 0, p: 1 }, P: MAIN, A: MAIN, S: { d: 1, c: 7, t: "FF0000FF", s: 1, o: 0.75 } };
   const COLORS = ["FFFFFF", "00FF00", "7FFF00", "DFFF00", "FFFF00", "00FFFF", "FF00FF", "FF0000"];
   const TEXT_KEYS = { P: "u", A: "u", S: "t" };
 

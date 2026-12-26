@@ -4,8 +4,7 @@ Pedido do usuário em 25/12/2026: **fazer tudo o que falta do Statics** (lista a
 **criar a mira no app e mandar para o VALORANT**, como o [ValorantCC](https://github.com/weedeej/ValorantCC). As outras ideias (jogos grátis da
 Steam, widget geral) ficaram de fora por escolha dele.
 
-**Onde parou (26/12):** etapas 0 a 10 prontas e juntas na main como 2.5.0. Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, importar no
-jogo um código de mira, abrir uma conversa com amigo, a janela do sorteio e os widgets (a sessão do PC só faz os três últimos com o ok dele).
+**Onde parou (26/12):** etapas 0 a 10 prontas e juntas na main como 2.5.0. Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, abrir uma conversa com amigo, a janela do sorteio e os widgets (a sessão do PC só faz os três últimos com o ok dele).
 Depois disso veio a 2.6.0: mira enviada direto (etapa 2). O resto está nas caixas vazias.
 
 Como trabalhar: uma etapa por vez, na ordem. Cada uma termina com testes (`tools/dev.sh test`), capturas olhadas, commit e push no branch de
@@ -34,11 +33,10 @@ RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a 
 - [ ] Conferir no jogo um código feito no app (principal, ADS e sniper): o formato veio de outro projeto.
 - [x] Enviar direto para a conta, com a cor da mira e a do contorno (que o código não leva). O token da web recebe 403; o pedido como
       `client_id=riot-client`, com os mesmos cookies, recebe 200 (celular, conta 1, 26/12: a conta tinha 15 miras). Só com a permissão do dono da conta
-      (`Settings.valorant.aim`). Substitui ou adiciona, abre as do jogo no editor, desfaz. [ ] Conferir no celular a gravação e, no jogo, as duas cores.
-      Casos a ver com o jogo de verdade (a janela mostra quem gravou por último, o app ou o jogo): fechado; aberto no menu, com Configurações fechada
-      e depois aberta (o usuário acha que o jogo busca as miras ali); com Configurações já aberta; em partida; fechar o jogo depois de enviar. O ValorantCC
-      manda reiniciar o jogo. Simulados e passando: sessão antiga, conexão cortada, recusa, passe vencido, jogo gravando por cima ou com outros números,
-      documento sem lista ou sem a cor do contorno, 15 miras, outra conta.
+      (`Settings.valorant.aim`). Substitui ou adiciona, abre as do jogo no editor, desfaz. Provado no jogo em 26/12 (conta 5): as duas
+      cores aparecem na tela de Retícula, e o jogo regrava os 68 campos soltos iguais. O jogo só lê ao abrir e grava a cópia dele ao fechar as
+      Configurações: com ele aberto, o app vigia e devolve a mira até o jogo fechar (também provado, até reabrindo o jogo logo em seguida). Os cliques
+      automáticos do Windows quase não pegam na tela de Retícula (só abas e botões grandes): não insistir nem contornar.
 
 Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar crédito):
 - `GET/PUT https://player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings` e `…/savePreference`
