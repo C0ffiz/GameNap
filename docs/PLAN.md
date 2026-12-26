@@ -70,9 +70,9 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 ## 5. Loja
 
-- [ ] Histórico dos acessórios; busca e contagem nas lojas antigas; valor por arma.
-- [ ] Compartilhar como imagem: loja, partida, patente e arsenal.
-- [ ] Total gasto: só existe na página de compras da Riot (login próprio); ver se vale a pena.
+- [x] Histórico dos acessórios; busca e contagem nas lojas antigas; valor por arma.
+- [x] Compartilhar como imagem (o Android fotografa o cartão: `Native.share`; a mídia da Riot não deixa usar canvas): loja, partida, patente e arsenal.
+- [ ] Total gasto: só existe na página de compras da Riot (login próprio). Deixado para o fim, se o usuário ainda quiser.
 
 ## 6. Fora do app
 

@@ -8,6 +8,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -23,8 +25,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.core.content.FileProvider
 import io.github.c0ffiz.gamenap.core.json
 import io.github.c0ffiz.gamenap.core.obj
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -245,6 +249,20 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun copy(text: String) = runOnUiThread {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("log", text))
+        }
+
+        /** A part of the page (in its own pixels) as a picture, handed to the app the user picks. */
+        @JavascriptInterface
+        fun share(x: Double, y: Double, width: Double, height: Double) = runOnUiThread {
+            val scale = resources.displayMetrics.density.toDouble()
+            if (width * scale < 1 || height * scale < 1 || width * scale > 4096 || height * scale > 4096) return@runOnUiThread
+            val picture = Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.ARGB_8888)
+            Canvas(picture).apply { translate((-x * scale).toFloat() - web.scrollX, (-y * scale).toFloat() - web.scrollY) }.let(web::draw)
+            val file = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }.let { File(it, "GameNap.png") }
+            file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.share", file)
+            val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) }
+            startActivity(Intent.createChooser(send, null))
         }
 
         @SuppressLint("BatteryLife")

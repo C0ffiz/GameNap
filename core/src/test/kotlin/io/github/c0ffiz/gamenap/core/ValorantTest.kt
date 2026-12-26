@@ -363,6 +363,18 @@ class ValorantTest {
         assertEquals("one order per tap", 3, riot.orders.size)
     }
 
+    @Test fun `keeps every shop it saw`() {
+        signIn()
+        riot.seconds = 90_000 // the next day
+        app.valorant.refresh(force = true)
+        waitFor("two days") { v.int("days") == 2 && v.arr("busy").isEmpty() }
+        val past = ask("past")
+        assertEquals(listOf(listOf("Skin a", "Skin b"), listOf("Skin a", "Skin b")), past.arr("days").map { it.arr("items").map { x -> x.str("name") } })
+        assertEquals("newest first", past.arr("days").map { it.str("day")!! }.sortedDescending(), past.arr("days").map { it.str("day") })
+        assertEquals("one week, looked at twice", listOf("Buddy"), past.arr("weeks").single().arr("items").map { it.str("name") })
+        assertEquals(listOf(2, 2), past.arr("skins").map { it.int("times") }); assertEquals(past.arr("days").first().str("day"), past.arr("skins").first().str("last"))
+    }
+
     @Test fun `adds up the career and reads a match round by round`() {
         signIn()
         val all = ask("stats", "queue" to "")
@@ -458,7 +470,7 @@ class ValorantTest {
         waitFor("signed out") { v.bool("loggedIn") == false }
         browser.signedIn = true; riot.tokens = 8
         assertTrue(runBlocking { app.signIn("valorant", "https://playvalorant.com/opt_in#access_token=token-8&id_token=id&expires_in=3600", "") })
-        assertEquals("Ranked", preset().str("name")); assertEquals(1, v.arr("days").size)
+        assertEquals("Ranked", preset().str("name")); assertEquals(1, v.int("days"))
         ask("renamePreset", "id" to id, "name" to "Fun"); assertEquals("Fun", preset().str("name"))
         ask("deletePreset", "id" to id); assertEquals(0, v.obj("loadout").arr("presets").size)
     }

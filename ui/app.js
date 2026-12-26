@@ -28,9 +28,9 @@ engine.call = (method, args = {}) => {
   const id = scope[OWNER[method === "settings.set" ? Object.keys(args)[0] : method.split(".")[0]]];
   return plainCall(method, id && args.account === undefined ? { ...args, account: id } : args);
 };
-const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null };
+const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null, share: "", shareName: true };
 /** What each account's part of a page remembers: several can be open at once, each on its own tab. */
-const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, valDays: 8, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
+const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, past: null, pastBy: "days", valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
 const own = {}, box = () => own[here] || (own[here] = OWN());
 for (const field of Object.keys(OWN())) Object.defineProperty(ui, field, { get: () => box()[field], set: v => { box()[field] = v; } });
 
@@ -460,19 +460,45 @@ function valorantPage() {
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
 }
-const timed = (title, ends) => html`<div class="row"><h2 class="grow">${title}</h2><span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
+const shareButton = kind => html`<button class="icon-btn" data-act="share" data-arg="${kind}" aria-label="${t("share")}">${icon("share", "sm")}</button>`;
+const timed = (title, ends, right = "") => html`<div class="row"><h2 class="grow">${title}</h2>${right}<span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
 function valShop() {
   const v = S.valorant, shop = v.shop, s = S.settings.valorant;
+  if (ui.past) return valPast();
   if (!shop) return empty("bag", t(v.busy.includes("shop") ? "loading" : "shop_error"));
-  return html`<section class="stack">${timed(t("v_daily"), shop.dailyEnds)}${shop.daily.length ? html`<div class="skins">${shop.daily.map(saleCard)}</div>` : empty("refresh", t("loading"))}</section>
-    ${shop.night.length > 0 && html`<section class="stack">${timed(t("v_night"), shop.nightEnds)}<div class="skins">${shop.night.map(saleCard)}</div></section>`}
+  return html`<section class="stack">${timed(t("v_daily"), shop.dailyEnds, shop.daily.length > 0 && shareButton("shop"))}${shop.daily.length ? html`<div class="skins">${shop.daily.map(saleCard)}</div>` : empty("refresh", t("loading"))}</section>
+    ${shop.night.length > 0 && html`<section class="stack">${timed(t("v_night"), shop.nightEnds, shareButton("night"))}<div class="skins">${shop.night.map(saleCard)}</div></section>`}
     ${shop.bundles.map(b => html`<section class="card stack" data-key="b${b.id}">${timed(b.name, b.ends)}${b.image && html`<img class="bundle" src="${b.image}" alt="" loading="lazy">`}
       <div class="vp num">${vicon("vp")}${b.was > b.cost && html`<span class="old muted">${fmt.number(b.was)}</span>`}<b>${fmt.number(b.cost)}</b></div>
       ${ui.bundle === b.id ? html`<div class="skins">${b.items.map(saleCard)}</div>` : html`<button class="btn slim" data-act="bundle" data-arg="${b.id}">${t("v_items", b.items.length)}</button>`}</section>`)}
     ${shop.accessories.length > 0 && html`<section class="stack">${timed(t("v_accessories"), shop.accessoriesEnd)}<div class="skins">${shop.accessories.map(saleCard)}</div></section>`}
     <section class="card flush list">${[["wishlist", "v_tell_wish"], ["daily", "v_tell_daily"], ["night", "v_tell_night"]].map(([k, label]) => setting(t(label), "", toggle(s[k], "set", t(label), "valorant." + k)))}</section>
-    ${v.days.length > 1 && html`<section class="stack"><h2>${t("v_history")}</h2><div class="card flush list">${v.days.slice(1, ui.valDays).map(d => html`<div class="stack tight" data-key="d${d.day}"><div class="muted small">${new Date(d.day + "T12:00").toLocaleDateString(lang(), { weekday: "short", day: "2-digit", month: "short" })}</div><div class="small">${d.skins.map(x => x.name).join(" · ")}</div></div>`)}</div>
-      ${v.days.length > ui.valDays && html`<button class="btn wide" data-act="valDays">${t("show_more", Math.min(30, v.days.length - ui.valDays))}</button>`}</section>`}`;
+    ${v.days > 0 && html`<button class="btn wide" data-act="past">${icon("clock", "sm")}${t("v_history")}</button>`}`;
+}
+/** Every shop seen on this phone, by day, by week or by skin. */
+function valPast() {
+  const x = ui.past, q = ui.query.trim().toLowerCase(), day = d => new Date(d + "T12:00").toLocaleDateString(lang(), { weekday: "short", day: "2-digit", month: "short" }), has = i => !q || i.name.toLowerCase().includes(q);
+  const back = html`<div class="row"><button class="icon-btn" data-act="closePast" aria-label="${t("back")}">${icon("back")}</button><h2 class="grow">${t("v_history")}</h2></div>${seg("pastBy", ui.pastBy, [["days", t("h9_days")], ["skins", t("h9_skins")], ["weeks", t("v_accessories")]])}`;
+  if (!x.days) return html`${back}${empty("refresh", t("loading"))}`;
+  const list = ui.pastBy === "skins" ? x.skins.filter(has) : x[ui.pastBy].map(d => ({ ...d, items: d.items.filter(has) })).filter(d => d.items.length);
+  const item = i => html`<div class="row small" data-key="i${i.id}" ${tierStyle(i.tier)}>${i.image ? html`<img class="cover" style="background:none;object-fit:contain" src="${i.image}" alt="" loading="lazy">` : html`<span class="frame cover"></span>`}<b class="grow clip2">${i.name}</b>${i.times ? html`<span class="num" style="text-align:right"><b>${i.times}×</b><span class="muted small" style="display:block">${day(i.last)}</span></span>` : ""}</div>`;
+  return html`${back}<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.query}" data-input="query" data-keep></div>
+    ${!list.length ? empty("search", t("no_match")) : ui.pastBy === "skins" ? html`<section class="card flush list">${list.slice(0, ui.shown).map(item)}</section>` : list.slice(0, ui.shown).map(d => html`<section class="stack" data-key="d${d.day}"><div class="muted small">${ui.pastBy === "weeks" ? t("h9_until", day(d.day)) : day(d.day)}</div><div class="card flush list">${d.items.map(item)}</div></section>`)}
+    ${list.length > ui.shown && html`<div data-more></div>`}`;
+}
+/** A picture to send: what is on it, made to fit the screen because the phone photographs it. */
+function shareSheet() {
+  const v = S.valorant, kind = ui.share, r = v.rank, m = ui.match, head = (title, sub) => html`<div class="row"><div class="grow"><b style="font-size:19px">${title}</b><div class="small dim2">${sub}</div></div><span class="mark">GameNap</span></div>`;
+  const mine = ui.shareName ? `${v.name}#${v.tag}` : "", today = new Date().toLocaleDateString(lang(), { day: "2-digit", month: "long" }), under = extra => [mine, extra].filter(Boolean).join(" · ");
+  const tile = (x, foot) => html`<div class="skin" ${tierStyle(x.tier)}>${x.image && html`<img src="${x.image}" alt="">`}<b class="clip2 small">${x.name}</b>${foot && html`<span class="small num vp">${foot}</span>`}</div>`;
+  const guns = () => { const all = v.loadout.guns, own = all.filter(g => g.tier); return [...own, ...all.filter(g => !g.tier)].slice(0, 9); };
+  const card = { shop: () => html`${head(t("s9_shop"), under(today))}<div class="skins two">${v.shop.daily.map(x => tile(x, html`${vicon(x.currency)}${fmt.number(x.cost)}`))}</div>`,
+    night: () => html`${head(t("v_night"), under(today))}<div class="skins two">${v.shop.night.map(x => tile(x, html`${vicon(x.currency)}<span class="old">${fmt.number(x.was)}</span> ${fmt.number(x.cost)}`))}</div>`,
+    rank: () => html`${head(r.now.name || t("v_unranked"), under(`${r.rr} RR`))}<div class="row" style="justify-content:center;gap:26px"><img class="big" src="${r.now.icon}" alt="">${r.acts[0] ? actTriangle(r.acts[0].colors) : ""}</div><div class="card stats num">${[[`${r.wins}/${r.games}`, "v_winrate"], [r.games ? Math.round(r.wins * 100 / r.games) + "%" : "–", "s9_rate"], [r.peak.name || "–", "v_peak"]].map(([x, k]) => html`<div><b style="font-size:17px">${x}</b><span class="small dim2">${t(k)}</span></div>`)}</div>`,
+    gear: () => html`${head(t("v_gear"), under(v.title))}<div class="skins three">${guns().map(g => tile(g))}</div>`,
+    match: () => { const me = m.teams.flatMap(x => x.players).find(p => p.me), us = m.teams.find(x => x.mine) || m.teams[0], them = m.teams.find(x => !x.mine); return html`${head(`${m.map}${them ? ` · ${us.rounds}–${them.rounds}` : ""}`, under(`${queue(m.queue)} · ${fmt.date(m.start)}`))}<div class="row"><img class="big" src="${me.agentImage}" alt=""><div class="grow"><b style="font-size:26px" class="num">${me.kills}/${me.deaths}/${me.assists}</b><div class="${us.won ? "good" : "bad"}">${them ? t(us.won ? "s9_won" : "s9_lost") : ""}</div></div></div><div class="card stats num">${[[me.score, "c_acs"], [me.damage, "c_adr"], [me.headshots + "%", "v_hs"]].map(([x, k]) => html`<div><b>${x}</b><span class="small dim2">${t(k)}</span></div>`)}</div>`; } }[kind];
+  return html`<div role="dialog" aria-label="${t("share")}"><div class="row"><h2 class="grow">${t("share")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="sharecard stack">${card()}</div>
+    ${setting(t("s9_name"), "", toggle(ui.shareName, "shareName", t("s9_name")))}<button class="btn primary wide" data-act="sendCard">${t("share")}</button></div>`;
 }
 /** The hour only matters for today's matches. */
 const shortAgo = ms => Date.now() - ms < 86_400_000 ? fmt.ago(ms) : new Date(ms).toLocaleDateString(lang(), { day: "2-digit", month: "2-digit" });
@@ -509,10 +535,10 @@ function valCareer() {
   const v = S.valorant, r = v.rank;
   if (ui.match) return valMatch();
   const p = r ? r.points : [], low = Math.min(...p), high = Math.max(...p), span = Math.max(20, high - low), c = careerStats();
-  return html`${r ? html`<section class="card stack"><div class="row">${r.now.icon ? html`<img class="art" style="background:none;object-fit:contain" src="${r.now.icon}" alt="">` : ""}<div class="grow"><h2>${r.now.name || t("v_unranked")}</h2><div class="muted small num">${r.rr} RR${r.games > 0 && ` · ${t("v_wins", `${r.wins}/${r.games}`)}`}</div></div>
-      ${r.peak.name && html`<div style="text-align:right;max-width:44%"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small clip">${r.peakSeason}</div></div>`}</div>
+  return html`${r ? html`<section class="card stack"><div class="row">${r.now.icon ? html`<img class="art" style="background:none;object-fit:contain" src="${r.now.icon}" alt="">` : ""}<div class="grow"><h2 class="clip">${r.now.name || t("v_unranked")}</h2><div class="muted small num">${r.rr} RR${r.games > 0 && ` · ${t("v_wins", `${r.wins}/${r.games}`)}`}</div></div>
+      ${r.peak.name && html`<div style="text-align:right;max-width:36%"><div class="muted small">${t("v_peak")}</div><b class="small">${r.peak.name}</b><div class="muted small clip">${r.peakSeason}</div></div>`}</div>
       ${p.length > 1 && html`<svg class="chart" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="RR"><polyline points="${p.map((y, i) => `${(i * 100 / (p.length - 1)).toFixed(1)},${(38 - (y - low) * 36 / span).toFixed(1)}`).join(" ")}"/></svg><div class="muted small">${t("v_chart", p.length)}</div>`}</section>` : empty("trophy", t(v.busy.includes("career") ? "loading" : "shop_error"))}
-    ${r && r.acts.length > 0 && html`<section class="stack"><h2>${t("c_acts")}</h2><div class="acts line">${r.acts.map(a => html`<div class="card" data-key="t${a.name}">${actTriangle(a.colors)}<b class="small clip">${a.rank.name || t("v_unranked")}</b><div class="muted small clip">${a.name}</div><div class="muted small num clip">${a.wins}/${a.games} · ${a.games ? Math.round(a.wins * 100 / a.games) : 0}%${a.place > 0 && ` · #${a.place}`}</div></div>`)}</div></section>`}
+    ${r && r.acts.length > 0 && html`<section class="stack"><div class="row"><h2 class="grow">${t("c_acts")}</h2>${shareButton("rank")}</div><div class="acts line">${r.acts.map(a => html`<div class="card" data-key="t${a.name}">${actTriangle(a.colors)}<b class="small clip">${a.rank.name || t("v_unranked")}</b><div class="muted small clip">${a.name}</div><div class="muted small num clip">${a.wins}/${a.games} · ${a.games ? Math.round(a.wins * 100 / a.games) : 0}%${a.place > 0 && ` · #${a.place}`}</div></div>`)}</div></section>`}
     ${c && c.queues.length > 1 && html`<div class="chips line">${["", ...c.queues].map(q => html`<button class="chip ${ui.valQueue === q ? "on" : ""}" aria-pressed="${ui.valQueue === q}" data-act="valQueue" data-arg="${q}">${q ? queue(q) : t("all")}</button>`)}</div>`}
     ${c && c.games > 0 && html`<section class="card stats num">${[[winRate(c), "v_winrate"], [ratio(c.kd), "v_kd"], [c.headshots + "%", "v_hs"], [c.score, "c_acs"], [c.damage, "c_adr"], [`${c.firsts}/${c.firstDeaths}`, "c_firsts"]].map(([x, k]) => html`<div><b>${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>
       <section class="card flush list">${[["c_streak", c.streak ? html`<b class="${c.winning ? "good" : "bad"}">${t(c.winning ? "c_winning" : "c_losing", c.streak)}</b>` : "–"], ["c_kda", `${fmt.number(c.kills)}/${fmt.number(c.deaths)}/${fmt.number(c.assists)}`], ["c_best", `${t("c_kills", c.best.kills)}${c.best.round > 2 ? ` · ${c.best.round >= 5 ? "Ace" : t("c_round", c.best.round)}` : ""}`], ["c_time", `${fmt.hours(c.minutes / 60)} h · ${t("c_week", fmt.hours(c.week / 60) + " h")}`]].map(([k, x]) => html`<div class="row small"><span class="grow">${t(k)}</span><span class="num">${x}</span></div>`)}</section>
@@ -546,7 +572,7 @@ function valRound(m, people) {
     <section class="card flush list">${r.events.map((x, i) => html`<button class="row small event ${i === step ? "on" : ""}" style="width:100%" data-act="toStep" data-arg="${i}"><span class="muted num">${clock(x.t)}</span>${x.victim >= 0 ? html`${who(people[x.killer])}<span class="muted grow clip" style="text-align:center">${meansName(x.with)}</span>${who(people[x.victim])}` : html`${who(people[x.planter >= 0 ? x.planter : x.defuser])}<span class="grow">${t(x.planter >= 0 ? "c_planted" : "c_defused")}</span>`}</button>`)}</section>`;
 }
 function valMatch() {
-  const m = ui.match, back = html`<div class="row"><button class="icon-btn" data-act="closeMatch" aria-label="${t("v_matches")}">${icon("back")}</button><h2 class="grow clip">${m.map || t("loading")}</h2></div>`;
+  const m = ui.match, back = html`<div class="row"><button class="icon-btn" data-act="closeMatch" aria-label="${t("v_matches")}">${icon("back")}</button><h2 class="grow clip">${m.map || t("loading")}</h2>${m.teams && shareButton("match")}</div>`;
   if (m.error) return html`${back}${empty("alert", m.error)}`;
   if (!m.teams) return html`${back}${empty("refresh", t("loading"))}`;
   const people = []; m.teams.forEach(team => team.players.forEach(p => { people[p.i] = p; }));
@@ -601,7 +627,7 @@ function valGear() {
   const v = S.valorant, l = v.loadout;
   if (!l) return empty("list", t(v.busy.includes("gear") || v.busy.includes("profile") ? "loading" : "shop_error"));
   const place = (label, x, arg) => html`<button class="row" style="width:100%" data-act="gear" data-arg="${arg}">${x.image && img(x.image, "thumb")}<span class="grow"><span class="muted small">${label}</span><b class="clip">${x.name || t("v_none")}</b></span>${icon("chevron", "sm")}</button>`;
-  return html`<section class="stack"><div class="row"><h2 class="grow">${t("v_presets")}</h2>${l.canUndo && html`<button class="btn slim" data-act="gearUndo">${t("undo")}</button>`}</div>
+  return html`<section class="stack"><div class="row"><h2 class="grow">${t("v_presets")}</h2>${shareButton("gear")}${l.canUndo && html`<button class="btn slim" data-act="gearUndo">${t("undo")}</button>`}</div>
       <div class="chips line">${l.presets.map(p => html`<button class="chip ${p.on ? "on" : ""}" data-act="preset" data-arg="${p.id}"><span class="clip">${p.name}</span></button>`)}<button class="chip" data-act="preset">${icon("plus", "sm")}${t("v_preset_new")}</button></div>
       <button class="btn wide" data-act="gearShuffle">${icon("refresh", "sm")}${t("v_shuffle")}</button></section>
     <section class="card flush list">${place(t("v_card"), l.card, "card")}${place(t("v_title"), l.title, "title")}<button class="row" style="width:100%" data-act="aim"><span class="aims one"><span class="dark">${Aim.picture(Aim.parse(((S.settings.crosshairs || [])[0] || { code: "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0" }).code), "P", 2.4)}</span></span><span class="grow"><b>${t("a_title")}</b><span class="muted small">${t("a_pitch")}</span></span>${icon("chevron", "sm")}</button></section>
@@ -655,10 +681,12 @@ function valSkins() {
   const owned = new Set(v.owned), wished = new Set(v.wishlist), q = ui.query.trim().toLowerCase();
   const weapons = allSkins ? [...new Set(allSkins.map(x => x.weapon))].sort((a, b) => a.localeCompare(b)) : [];
   const list = (allSkins || []).filter(x => (ui.valOnly !== "owned" || owned.has(x.id)) && (ui.valOnly !== "wished" || wished.has(x.id)) && (!ui.valWeapon || x.weapon === ui.valWeapon) && (!q || x.name.toLowerCase().includes(q)));
+  const worth = {}; if (ui.valOnly === "owned") for (const x of list) worth[x.weapon] = (worth[x.weapon] || 0) + x.price;
   return html`${kinds}<section class="card stats num">${[[fmt.number(owned.size), "v_owned"], [fmt.number(wished.size), "v_wished"], [html`≈ ${fmt.number(v.value)}`, "v_value"]].map(([x, k]) => html`<div><b style="font-size:18px">${x}</b><span class="muted small">${t(k)}</span></div>`)}</section>
     <div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("v_search")}" value="${ui.query}" data-input="query" data-keep></div>
     <div class="chips line">${[["", t("all")], ["owned", t("v_owned")], ["wished", t("v_wished")]].map(([id, name]) => html`<button class="chip ${ui.valOnly === id ? "on" : ""}" aria-pressed="${ui.valOnly === id}" data-act="valOnly" data-arg="${id}">${name}</button>`)}</div>
     <div class="chips line">${weapons.map(w => html`<button class="chip ${ui.valWeapon === w ? "on" : ""}" aria-pressed="${ui.valWeapon === w}" data-act="valWeapon" data-arg="${w}">${w}</button>`)}</div>
+    ${Object.keys(worth).length > 1 && html`<section class="card flush list">${Object.entries(worth).sort((a, b) => b[1] - a[1]).map(([w, n]) => html`<div class="row small"><span class="grow">${w}</span><span class="num">≈ ${fmt.number(n)} VP</span></div>`)}</section>`}
     ${!allSkins ? empty("refresh", t("loading")) : list.length ? html`<div class="skins">${list.slice(0, ui.shown).map(x => saleCard({ ...x, kind: "skin", owned: owned.has(x.id), cost: 0, was: 0 }))}</div>` : empty("search", t("no_match"))}
     ${list.length > ui.shown && html`<div data-more></div>`}`;
 }
@@ -743,6 +771,7 @@ function sheetView() {
   if (ui.sheet === "skin") return skinSheet();
   if (ui.sheet === "buy") return buySheet();
   if (ui.sheet === "gear") return gearSheet();
+  if (ui.sheet === "share") return shareSheet();
   if (ui.sheet === "preset") return presetSheet();
   if (ui.sheet === "aim" || ui.sheet === "aimSave") { const save = ui.sheet === "aimSave"; return html`<div role="dialog" aria-label="${t(save ? "save" : "a_paste")}"><div class="row"><h2 class="grow">${t(save ? "a_save" : "a_paste")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <form class="stack" data-submit="${save ? "aimSave" : "aimPaste"}"><label class="stack tight"><span>${t(save ? "name" : "a_code")}</span><input class="field" name="label" maxlength="${save ? 24 : 600}" placeholder="${save ? "" : "0;P;c;5;h;0;…"}" autocomplete="off" autocapitalize="off" data-keep></label><button class="btn primary wide">${t(save ? "save" : "a_use")}</button></form>
@@ -863,7 +892,7 @@ const ACTIONS = {
   },
   valTab(v) { ui.val = v; ui.query = ""; ui.shown = 30; ui.match = null; return engine.call("valorant.refresh", v === "gear" ? { gear: true } : {}); },
   valOnly(v) { ui.valOnly = v; ui.shown = 30; }, valWeapon(w) { ui.valWeapon = ui.valWeapon === w ? "" : w; ui.shown = 30; },
-  valDays() { ui.valDays = ui.valDays + 30; }, valMatches() { ui.valMatches = ui.valMatches + 15; }, bundle(id) { ui.bundle = id; },
+  valMatches() { ui.valMatches = ui.valMatches + 15; }, bundle(id) { ui.bundle = id; },
   valKind(k) { ui.valKind = k; ui.query = ""; ui.valOnly = ""; ui.shown = 30; },
   /** One list for every account. */
   wish(id) { const on = !S.valorant.wishlist.includes(id); for (const a of accounts("valorant")) within(a.key, () => { S.valorant.wishlist = flip(S.valorant.wishlist, id); }); return engine.call("valorant.wish", { id, on }); },
@@ -882,6 +911,15 @@ const ACTIONS = {
   async valOlder() { const again = keep(); ui.older = true; render(); try { const n = await engine.call("valorant.older"); again(() => { ui.valMatches += n; }); if (!n) toast(t("c_no_older")); } finally { again(() => { ui.older = false; }); } },
   closeMatch() { ui.match = null; },
   async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
+  async past() { ui.past = {}; ui.query = ""; ui.shown = 30; const again = keep(); render(); show(`fold-valorant:${scope.valorant}`); const x = await engine.call("valorant.past"); again(() => { if (ui.past) ui.past = x; }); },
+  closePast() { ui.past = null; ui.query = ""; }, pastBy(v) { ui.pastBy = v; ui.shown = 30; },
+  share(kind) { ui.share = kind; openSheet("share"); }, shareName(on) { ui.shareName = on; },
+  async sendCard() {
+    const card = document.querySelector(".sharecard"), pictures = [...card.querySelectorAll("img")];
+    await Promise.race([Promise.all(pictures.map(i => i.complete || new Promise(done => { i.onload = i.onerror = done; }))), new Promise(done => setTimeout(done, 5000))]);
+    const r = card.getBoundingClientRect();
+    if (engine.native && engine.native.share) engine.native.share(r.x, r.y, r.width, r.height); else toast(t("s9_phone"));
+  },
   aim() { const first = (S.settings.crosshairs || [])[0]; ui.aim = Aim.parse(first ? first.code : "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },
   closeAim() { ui.aim = null; }, aimAt(v) { ui.aimAt = v; },
   aimSet(on, arg) { const [section, key] = arg.split("|"); if (section === "S" || section === "A") ui.aim[""].s = 1; ui.aim[section][key] = +on; },
@@ -1007,8 +1045,8 @@ window.openPage = key => {
   if (ALL.settings) run(...(page === "valorant" && accounts(page).length ? ["account", `valorant|${idOf(key)}`] : ["go", page]));
 };
 window.goBack = () => {
-  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim);
-  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { inside.ach = inside.match = inside.aim = null; inside.picked.clear(); }
+  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim || mine.past);
+  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { inside.ach = inside.match = inside.aim = inside.past = null; inside.picked.clear(); }
   else if (ui.adding) ACTIONS.stopAdding(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };

@@ -67,6 +67,15 @@
                 android:value="Keeps the user's chosen farming sessions (Twitch drops, Steam) connected while the app is in the background." />
         </service>
 
+        <!-- pictures made by the app, readable only by the app the user picks -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared" />
+        </provider>
+
         <receiver android:name=".InstallReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="false">

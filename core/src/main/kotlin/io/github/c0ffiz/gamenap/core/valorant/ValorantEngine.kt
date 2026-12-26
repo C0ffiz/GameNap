@@ -50,6 +50,8 @@ data class ValorantState(
     val wishlist: Set<String> = emptySet(),
     /** Skins of each day's shop that was read, by ISO date. */
     val days: Map<String, List<String>> = emptyMap(),
+    /** Accessories of each week, by the date they left. */
+    val weeks: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
     val penalties: List<Penalty> = emptyList(), /** Over, newest first. */ val served: List<Penalty> = emptyList(),
@@ -203,7 +205,11 @@ class ValorantEngine internal constructor(
         change { s ->
             val days = (s.days + (day to shop.daily.mapNotNull { data.skin(it.item)?.id })).toSortedMap()
             while (days.size > 400) days.remove(days.firstKey())
-            s.copy(shop = shop, wallet = wallet, days = days)
+            // rounded: the end moves some seconds at every look
+            val week = Instant.ofEpochMilli(shop.accessoriesEnd + HOUR).atZone(ZoneOffset.UTC).toLocalDate().toString()
+            val weeks = (if (shop.accessories.isEmpty()) s.weeks else s.weeks + (week to shop.accessories.map { it.item })).toSortedMap()
+            while (weeks.size > 60) weeks.remove(weeks.firstKey())
+            s.copy(shop = shop, wallet = wallet, days = days, weeks = weeks)
         }
         if (shop.dailyEnds > shop.at) nextCheck = shop.dailyEnds + Random.nextLong(2 * MINUTE, 12 * MINUTE) // not with everybody else at midnight
         if (alerts) nextAt(nextCheck)
@@ -569,6 +575,18 @@ class ValorantEngine internal constructor(
         })
     }
 
+    /** Every shop this phone has seen, newest first: by day, by week (accessories), and each skin with how often it came. */
+    suspend fun past(): JsonElement {
+        val data = catalog.ready()
+        fun skin(id: String) = data.skins[id]?.let { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }
+        val times = state.days.values.flatten().groupingBy { it }.eachCount()
+        return obj(
+            "days" to state.days.entries.reversed().map { (day, ids) -> obj("day" to day, "items" to ids.mapNotNull(::skin)) },
+            "weeks" to state.weeks.entries.reversed().map { (day, ids) -> obj("day" to day, "items" to ids.mapNotNull { id -> data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "tier" to "") } }) },
+            "skins" to times.entries.sortedByDescending { it.value }.mapNotNull { (id, n) -> skin(id)?.let { JsonObject(it + obj("times" to n, "last" to state.days.entries.last { d -> id in d.value }.key)) } },
+        )
+    }
+
     /** Every `spray`, `card`, `buddy`, `title` or `flex` of the game. */
     suspend fun things(kind: String): JsonElement {
         val items = items()
@@ -634,7 +652,7 @@ class ValorantEngine internal constructor(
             "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
             "penalties" to s.penalties.filter { it.active(now) }.map { show(it, now) }, "served" to s.served.map { show(it, now) },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
-            "days" to s.days.entries.reversed().take(60).map { (day, ids) -> obj("day" to day, "skins" to ids.mapNotNull { data.skins[it] }.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "tier" to it.tier) }) },
+            "days" to s.days.size,
         )
     }
 

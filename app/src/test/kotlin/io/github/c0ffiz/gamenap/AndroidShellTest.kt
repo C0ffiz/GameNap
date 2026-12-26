@@ -196,6 +196,27 @@ class AndroidShellTest {
         screen.pause().stop().destroy()
     }
 
+    @Test fun `a picture of the page goes to the app the user picks`() {
+        val screen = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val web = (screen.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
+        val bridge = shadowOf(web).getJavascriptInterface("Native") as MainActivity.Bridge
+        bridge.share(10.0, 20.0, 300.0, 200.0)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val chooser = shadowOf(screen.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        @Suppress("DEPRECATION") val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+        @Suppress("DEPRECATION") val uri = send.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)!!
+        assertEquals("image/png" to "${screen.get().packageName}.share", send.type to uri.authority)
+        val density = screen.get().resources.displayMetrics.density
+        val picture = android.graphics.BitmapFactory.decodeFile(java.io.File(screen.get().cacheDir, "share/GameNap.png").path)
+        assertEquals((300 * density).toInt() to (200 * density).toInt(), picture.width to picture.height)
+        bridge.share(0.0, 0.0, 0.0, 0.0); bridge.share(0.0, 0.0, 99_999.0, 10.0)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val later = generateSequence { shadowOf(screen.get()).nextStartedActivity }.map { it.action }.toList()
+        assertFalse("nothing to photograph", Intent.ACTION_CHOOSER in later)
+        screen.pause().stop().destroy()
+    }
+
     @Test fun `Riot's answer is caught while the page passes through it`() {
         val controller = Robolectric.buildActivity(StoreActivity::class.java, Intent().putExtra(StoreActivity.SHOP, "valorant")).setup()
         val root = controller.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
