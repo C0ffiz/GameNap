@@ -40,6 +40,8 @@ data class CatalogData(
     /** In the order of the game's own shop. */
     val weapons: List<Weapon> = emptyList(),
 ) {
+    /** The act being played: episodes and years last longer. */
+    fun act(now: Long) = seasons.entries.filter { now in it.value.start until it.value.end }.minByOrNull { it.value.end - it.value.start }?.key
     fun skin(id: String?) = skins[id] ?: skins[levels[id]]
 
     companion object { const val NOW = 2 }
@@ -149,6 +151,37 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
             missions = list("missions").associate { it.str("uuid")!! to Mission(it.str("title").orEmpty(), it.int("progressToComplete") ?: 1, it.int("xpGrant") ?: 0, it.str("type").orEmpty().endsWith("Weekly")) },
             seasons = seasons, weapons = weapons,
         )
+    }
+
+    private var guide: JsonElement? = null
+    private var guideOf = ""
+
+    /** Agents, maps, weapons and ranks to read about; kept in memory until the game or the language changes. */
+    suspend fun guide(): JsonElement {
+        val now = ready().let { "${it.version} ${it.language}" }
+        guide?.takeIf { guideOf == now }?.let { return it }
+        suspend fun list(path: String) = fetch("$path${if ('?' in path) "&" else "?"}language=$language").arr("data")
+        fun plain(text: String?) = text.orEmpty().replace(Regex("<[^>]*>"), "").replace(Regex("\\s+"), " ").trim()
+        fun stats(w: JsonElement?) = w.arr("damageRanges").map { listOf(it.int("rangeStartMeters") ?: 0, it.int("rangeEndMeters") ?: 0, Math.round(it.prim("headDamage")?.content?.toDoubleOrNull() ?: 0.0).toInt(), it.int("bodyDamage") ?: 0, it.int("legDamage") ?: 0) }
+        val fresh = obj(
+            "agent" to list("agents?isPlayableCharacter=true").map { a ->
+                obj("id" to a.str("uuid"), "name" to a.str("displayName"), "image" to a.str("displayIcon"), "text" to plain(a.str("description")), "note" to a.obj("role").str("displayName").orEmpty(),
+                    "parts" to a.arr("abilities").filter { it.str("displayIcon") != null }.map { obj("name" to it.str("displayName").orEmpty().trim(), "image" to it.str("displayIcon"), "text" to plain(it.str("description"))) })
+            }.sortedBy { it.str("name") },
+            "map" to list("maps").filter { it.str("tacticalDescription") != null && it.str("displayIcon") != null }.map { m ->
+                val scale = data.maps[m.str("mapUrl")]
+                obj("id" to m.str("uuid"), "name" to m.str("displayName"), "image" to m.str("listViewIcon"), "note" to m.str("tacticalDescription"), "mini" to m.str("displayIcon"),
+                    "places" to m.arr("callouts").mapNotNull { c -> Career.spot(c.obj("location"), scale)?.let { listOf("${c.str("superRegionName").orEmpty()} ${c.str("regionName").orEmpty()}".trim()) + it } })
+            }.sortedBy { it.str("name") },
+            "gun" to list("weapons").sortedWith(compareBy({ KINDS.indexOf(kind(it)) }, { it.obj("shopData").int("cost") ?: 0 })).map { w ->
+                val s = w.obj("weaponStats")
+                obj("id" to w.str("uuid"), "name" to w.str("displayName"), "image" to w.str("displayIcon"), "kind" to kind(w), "cost" to (w.obj("shopData").int("cost") ?: 0), "rate" to s.prim("fireRate")?.content?.toDoubleOrNull(), "magazine" to s.int("magazineSize"), "reload" to s.prim("reloadTimeSeconds")?.content?.toDoubleOrNull(),
+                    "wall" to s.str("wallPenetration").orEmpty().substringAfterLast(':').lowercase(), "damage" to stats(s))
+            },
+            "rank" to data.ranks.entries.filter { it.key == 0 || it.key > 2 }.sortedBy { it.key }.map { (n, r) -> obj("id" to "$n", "name" to r.name, "image" to r.icon) },
+        )
+        guide = fresh; guideOf = now
+        return fresh
     }
 
     private fun kind(weapon: JsonElement) = weapon.str("category").orEmpty().substringAfterLast(':')

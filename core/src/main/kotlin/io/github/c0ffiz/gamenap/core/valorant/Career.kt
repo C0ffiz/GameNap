@@ -136,7 +136,7 @@ internal object Career {
     // ---------------------------------------------------------------- one match
 
     /** Riot's coordinates to a part (0–1) of the map's picture, whose axes are the other way around. */
-    private fun spot(place: JsonElement?, map: Place?): List<Double>? {
+    fun spot(place: JsonElement?, map: Place?): List<Double>? {
         val s = map?.scale?.takeIf { it.size == 4 } ?: return null
         val x = place.long("x") ?: return null
         val y = place.long("y") ?: return null
@@ -155,13 +155,14 @@ internal object Career {
         val order = groups.entries.sortedByDescending { it.key == mine }
         val seats = order.flatMap { it.value }.map { it.str("subject") }
         val kills = kills(match)
+        // "id" leads to the profile: only of who shows the name
         fun people(id: String?, players: List<JsonElement>) = players.map { p ->
             val who = p.str("subject").orEmpty()
             val s = p.obj("stats")
             val hits = shots[who] ?: IntArray(3)
             val agent = data.agents[p.str("characterId").orEmpty().lowercase()]
             obj(
-                "i" to seats.indexOf(who), "name" to names[who].orEmpty(), "me" to (who == me), "mine" to (id == mine), "agent" to agent?.name.orEmpty(), "agentImage" to agent?.image.orEmpty(), "rank" to data.ranks[p.int("competitiveTier") ?: 0]?.icon.orEmpty(),
+                "i" to seats.indexOf(who), "id" to who.takeIf { !names[who].isNullOrEmpty() && who != me }.orEmpty(), "name" to names[who].orEmpty(), "me" to (who == me), "mine" to (id == mine), "agent" to agent?.name.orEmpty(), "agentImage" to agent?.image.orEmpty(), "rank" to data.ranks[p.int("competitiveTier") ?: 0]?.icon.orEmpty(),
                 "party" to parties.indexOf(p.str("partyId")) + 1, "kills" to (s.int("kills") ?: 0), "deaths" to (s.int("deaths") ?: 0), "assists" to (s.int("assists") ?: 0), "score" to (s.int("score") ?: 0) / rounds, "damage" to hits[2] / rounds, "headshots" to percent(hits[0], hits[1]),
             )
         }.sortedByDescending { it.int("score") }

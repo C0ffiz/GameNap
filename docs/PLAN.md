@@ -87,8 +87,8 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 ## 8. Consulta
 
-- [ ] Agentes (habilidades, falas), mapas, armas, patentes; ranking (`mmr/v1/leaderboards/affinity/{região}/queue/competitive/season/{ato}`);
-      perfil público de quem não esconde o nome; notícias.
+- [x] Agentes (habilidades), mapas (com os nomes dos lugares), armas (dano por distância), patentes: em Itens. Ranking da região e perfil de quem
+      não esconde o nome: em Carreira. Sem falas (são de terceiros) e sem notícias (o site da Riot já faz isso).
 
 ## 9. Partida ao vivo (conexão constante, gasta bateria: só enquanto ligado pelo usuário)
 

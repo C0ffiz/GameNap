@@ -159,6 +159,11 @@ private class FakeRiot : Dispatcher() {
             path == "/na/mmr/v1/players/$ME" -> MockResponse(body = obj("LatestCompetitiveUpdate" to obj("SeasonID" to "act", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63),
                 "QueueSkills" to obj("competitive" to obj("SeasonalInfoBySeasonID" to obj("act" to obj("NumberOfWins" to 31, "NumberOfGames" to 58, "WinsByTier" to obj("16" to 9)), "old" to obj("WinsByTier" to obj("21" to 2)))))).toString())
             path == "/na/mmr/v1/players/$ME/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "m1", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 63, "RankedRatingEarned" to 21), obj("MatchID" to "m0", "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 42, "RankedRatingEarned" to -12), obj("MatchID" to "lost", "MapID" to "/Game/Maps/Ascent/Ascent", "MatchStartTime" to now - 900 * 3_600_000L, "TierAfterUpdate" to 16, "RankedRatingAfterUpdate" to 54, "RankedRatingEarned" to 9))).toString())
+            path == "/na/mmr/v1/leaderboards/affinity/br/queue/competitive/season/act" -> MockResponse(body = obj("totalPlayers" to 9, "Players" to listOf(
+                obj("puuid" to "top-1", "gameName" to "Best", "tagLine" to "1", "leaderboardRank" to 1, "rankedRating" to 900, "numberOfWins" to 80, "competitiveTier" to 24, "IsAnonymized" to false),
+                obj("puuid" to "secret-2", "gameName" to "Secret", "tagLine" to "2", "leaderboardRank" to 2, "rankedRating" to 800, "competitiveTier" to 24, "IsAnonymized" to true))).toString())
+            path == "/na/mmr/v1/players/rival" -> MockResponse(body = obj("LatestCompetitiveUpdate" to obj("SeasonID" to "act", "TierAfterUpdate" to 24, "RankedRatingAfterUpdate" to 12), "QueueSkills" to obj("competitive" to obj("SeasonalInfoBySeasonID" to obj("act" to obj("NumberOfWins" to 5, "NumberOfGames" to 9, "WinsByTier" to obj("24" to 5)))))).toString())
+            path == "/na/mmr/v1/players/rival/competitiveupdates" -> MockResponse(body = obj("Matches" to listOf(obj("MatchID" to "r1", "MapID" to "/Game/Maps/Ascent/Ascent", "MatchStartTime" to now, "TierAfterUpdate" to 24, "RankedRatingAfterUpdate" to 12, "RankedRatingEarned" to 18))).toString())
             path == "/na/match-history/v1/history/$ME" -> when (request.url.queryParameter("startIndex")) {
                 "0" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "m1"), obj("MatchID" to "broken"))).toString())
                 "20" -> MockResponse(body = obj("History" to listOf(obj("MatchID" to "older"))).toString())
@@ -361,6 +366,20 @@ class ValorantTest {
         riot.orderGoes = "lost"
         assertEquals(2475, buy("a", 2475).getOrThrow().int("paid"))
         assertEquals("one order per tap", 3, riot.orders.size)
+    }
+
+    @Test fun `shows the region's best and players who show their name, nobody else`() {
+        signIn()
+        val board = ask("leaderboard", "from" to 0)
+        assertEquals(listOf("Best#1" to "top-1", "" to ""), board.arr("players").map { it.str("name") to it.str("id") })
+        assertFalse("not even in the data", "Secret" in board.toString() || "secret-2" in board.toString())
+        val players = ask("match", "id" to "m1").arr("teams").flatMap { it.arr("players") }
+        assertEquals("me, a hidden friend, and one who can be looked at", listOf("", "", "rival"), players.map { it.str("id") })
+        val rival = ask("profile", "id" to "rival")
+        assertEquals(listOf("Rival", "IMORTAL 1", "12"), listOf(rival.str("name"), rival.obj("rank").obj("now").str("name"), rival.obj("rank").str("rr")))
+        assertEquals(listOf("Ascent" to 18), rival.arr("matches").map { it.str("map") to it.int("rr") })
+        assertEquals("hidden_player", runCatching { ask("profile", "id" to "friend") }.exceptionOrNull()?.message)
+        assertTrue(runCatching { ask("profile", "id" to "../x") }.isFailure)
     }
 
     @Test fun `keeps every shop it saw`() {

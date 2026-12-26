@@ -336,12 +336,13 @@ class ValorantEngine internal constructor(
         val known = state.matches.filter { !it.partial && it.format == Played.NOW }.map { it.id }.toSet() + gone
         // the history may be shorter than the list of ranked games (seen: 1 against 20)
         details((history + updates.mapNotNull { it.str("MatchID") }).distinct().filter { it !in known })
-        val rest = updates.mapNotNull { u ->
-            Played(u.str("MatchID") ?: return@mapNotNull null, "competitive", u.str("MapID").orEmpty(), "", false, 0, 0, false, 0, 0, 0, 0, 0, u.long("MatchStartTime") ?: return@mapNotNull null, u.int("RankedRatingEarned"), partial = true)
-        }
+        val rest = updates.mapNotNull(::ranked)
         change { s -> s.copy(matches = (s.matches + rest).distinctBy { it.id }.sortedByDescending { it.start }.take(KEPT)) }
         change { s -> s.copy(matches = s.matches.map { m -> gained[m.id]?.let { m.copy(rr = it) } ?: m }) }
     }
+
+    /** What the ranked updates alone say of a match. */
+    private fun ranked(u: JsonElement): Played? = Played(u.str("MatchID") ?: return null, "competitive", u.str("MapID").orEmpty(), "", false, 0, 0, false, 0, 0, 0, 0, 0, u.long("MatchStartTime") ?: return null, u.int("RankedRatingEarned"), partial = true)
 
     private suspend fun details(ids: List<String>) {
         for (part in ids.chunked(4)) coroutineScope { // shown as they arrive
@@ -361,6 +362,31 @@ class ValorantEngine internal constructor(
         details(ids.filter { it !in known })
         change { it.copy(depth = if (ids.isEmpty()) from else from + 20) }
         return state.matches.size - before
+    }
+
+    suspend fun guide() = catalog.guide()
+
+    /** The region's best in this act, a hundred at a time, or whose name starts with [query]. */
+    suspend fun leaderboard(from: Int, query: String): JsonElement {
+        val data = catalog.ready()
+        val act = data.act(System.currentTimeMillis()) ?: throw IOException("no act")
+        val answer = riot.call("GET", "/mmr/v1/leaderboards/affinity/${riot.region}/queue/competitive/season/$act?startIndex=$from&size=100" + if (query.isBlank()) "" else "&query=${java.net.URLEncoder.encode(query.trim(), "UTF-8")}")
+        return obj("act" to data.seasons[act]?.name.orEmpty(), "total" to (answer.int("totalPlayers") ?: 0), "players" to answer.arr("Players").map { p ->
+            val hidden = p.bool("IsAnonymized") == true || p.str("gameName").isNullOrEmpty()
+            obj("id" to if (hidden) "" else p.str("puuid"), "name" to if (hidden) "" else "${p.str("gameName")}#${p.str("tagLine")}", "place" to p.int("leaderboardRank"), "rr" to p.int("rankedRating"), "wins" to p.int("numberOfWins"),
+                "rank" to data.ranks[p.int("competitiveTier") ?: 0]?.icon.orEmpty(), "face" to if (hidden) "" else data.things[p.str("PlayerCardID")]?.image.orEmpty(), "me" to (p.str("puuid") == riot.puuid))
+        })
+    }
+
+    /** What anybody can see of a player who shows their name: rank, acts and ranked games. Whoever hides it stays hidden. */
+    suspend fun profile(id: String): JsonElement {
+        require(Regex("[0-9a-zA-Z-]{1,60}").matches(id)) { "not a player" }
+        val data = catalog.ready()
+        val name = (riot.call("PUT", "/name-service/v2/players", toJson(listOf(id)).toString()) as? List<*>).orEmpty().map { it as JsonElement }.firstOrNull { it.str("Subject") == id }
+        if (name.str("GameName").isNullOrEmpty()) throw IllegalStateException("hidden_player")
+        val updates = maybe { riot.call("GET", "/mmr/v1/players/$id/competitiveupdates?startIndex=0&endIndex=20&queue=competitive") }.arr("Matches")
+        val rank = Career.rank(riot.call("GET", "/mmr/v1/players/$id"), updates, data)
+        return obj("id" to id, "name" to name.str("GameName"), "tag" to name.str("TagLine").orEmpty(), "rank" to show(rank, data), "matches" to updates.mapNotNull(::ranked).map { Career.show(it, data) })
     }
 
     suspend fun stats(queue: String): JsonElement = Career.summary(state.matches, queue, catalog.ready(), System.currentTimeMillis())
@@ -553,6 +579,12 @@ class ValorantEngine internal constructor(
         })
     }
 
+    private fun show(r: RankState, data: CatalogData): JsonObject {
+        fun rank(tier: Int) = data.ranks[tier].let { obj("name" to it?.name.orEmpty(), "icon" to it?.icon.orEmpty(), "color" to it?.color.orEmpty()) }
+        return obj("now" to rank(r.tier), "tier" to r.tier, "rr" to r.rr, "peak" to rank(r.peak), "peakSeason" to r.peakSeason, "wins" to r.wins, "games" to r.games, "points" to r.points,
+            "acts" to r.acts.map { a -> obj("name" to a.name, "rank" to rank(a.byTier.keys.maxOrNull() ?: a.tier), "end" to rank(a.tier), "rr" to a.rr, "wins" to a.wins, "games" to a.games, "place" to a.place, "colors" to a.byTier.entries.sortedByDescending { it.key }.flatMap { (tier, n) -> List(minOf(n, 49)) { data.ranks[tier]?.color.orEmpty() } }.take(49)) })
+    }
+
     private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to p.kind, "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "queues" to p.queues, "blocks" to p.blocks, "since" to p.since)
 
     private fun showLoadout(loadout: JsonObject, data: CatalogData): JsonObject {
@@ -646,11 +678,7 @@ class ValorantEngine internal constructor(
                     },
                 )
             },
-            "rank" to s.rank?.let { r ->
-                fun rank(tier: Int) = data.ranks[tier].let { obj("name" to it?.name.orEmpty(), "icon" to it?.icon.orEmpty(), "color" to it?.color.orEmpty()) }
-                obj("now" to rank(r.tier), "tier" to r.tier, "rr" to r.rr, "peak" to rank(r.peak), "peakSeason" to r.peakSeason, "wins" to r.wins, "games" to r.games, "points" to r.points,
-                    "acts" to r.acts.map { a -> obj("name" to a.name, "rank" to rank(a.byTier.keys.maxOrNull() ?: a.tier), "end" to rank(a.tier), "rr" to a.rr, "wins" to a.wins, "games" to a.games, "place" to a.place, "colors" to a.byTier.entries.sortedByDescending { it.key }.flatMap { (tier, n) -> List(minOf(n, 49)) { data.ranks[tier]?.color.orEmpty() } }.take(49)) })
-            },
+            "rank" to s.rank?.let { show(it, data) },
             "matches" to s.matches.take(20).map { Career.show(it, data) }, "played" to s.matches.size,
             "pass" to s.pass?.takeIf { pass != null || it.missions.isNotEmpty() }?.let { p ->
                 obj(
