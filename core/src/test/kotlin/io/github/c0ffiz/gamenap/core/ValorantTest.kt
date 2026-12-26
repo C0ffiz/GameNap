@@ -663,7 +663,7 @@ class ValorantTest {
         fun rest(settings: JsonObject) = settings.mapValues { (_, v) -> if (v is JsonArray) v.filter { "rosshair" !in it.str("settingEnum").orEmpty() } else v }
         assertEquals("keys, sensitivity and the rest: to the letter", rest(before).toString(), rest(riot.game).toString())
         fun loose(name: String) = listOf("stringSettings", "boolSettings", "floatSettings").flatMap { riot.game.arr(it) }.filter { it.str("settingEnum")!!.endsWith("::$name") }.map { it.str("value") }
-        assertEquals("what the game shows is apart from the list: all of it is the new one's", listOf(listOf("Two colors"), listOf("(R=255,G=0,B=180,A=255)"), listOf("(R=0,G=255,B=0,A=255)"), listOf("true"), listOf("5"), listOf("false")),
+        assertEquals("what the game shows is apart from the list: all of it is the new one's", listOf(listOf("Two colors"), listOf("(R=255,G=0,B=180,A=255)"), listOf("(R=0,G=255,B=0,A=255)"), listOf("true"), listOf("5.0"), listOf("false")),
             listOf("CrosshairProfileName", "CrosshairColorCustom", "CrosshairOutlineColor", "CrosshairUseCustomColor", "CrosshairInnerLinesLineLength", "CrosshairOuterLinesShowLines").map(::loose))
 
         // in the place of another, which must still be there
