@@ -162,8 +162,8 @@ private class FakeRiot : Dispatcher() {
                 obj("uuid" to "knife", "displayName" to "Melee", "category" to "EEquippableCategory::Melee", "defaultSkinUuid" to "x", "skins" to listOf(skin("x", null), skin("k", "ult"))),
             )
             path == "/catalog/buddies" -> list(obj("uuid" to "bud", "displayName" to "Buddy", "levels" to listOf(obj("uuid" to "bud-l1", "displayIcon" to "https://x/b.png"))))
-            path == "/catalog/sprays" -> list(obj("uuid" to "spr-1", "displayName" to "Spray 1"), obj("uuid" to "spr-2", "displayName" to "Spray 2"))
-            path == "/catalog/playercards" -> list(obj("uuid" to "card-1", "displayName" to "Card 1", "wideArt" to "https://x/wide.png"), obj("uuid" to "card-2", "displayName" to "Card 2"))
+            path == "/catalog/sprays" -> list(obj("uuid" to "spr-1", "displayName" to "Spray 1"), obj("uuid" to "spr-2", "displayName" to "Spray 2", "displayIcon" to "https://x/s2.png", "animationGif" to "https://x/s2.gif"))
+            path == "/catalog/playercards" -> list(obj("uuid" to "card-1", "displayName" to "Card 1", "wideArt" to "https://x/wide.png"), obj("uuid" to "card-2", "displayName" to "Card 2"), obj("uuid" to "card-3", "displayName" to "Card 3", "smallArt" to "https://x/c3.png"))
             path == "/catalog/playertitles" -> list(obj("uuid" to "title-0", "displayName" to null, "titleText" to null), obj("uuid" to "title-1", "displayName" to "Title 1", "titleText" to "Clutch"))
             path == "/catalog/seasons" -> list(obj("uuid" to "act", "displayName" to "ATO VI", "title" to "2026 // ATO VI", "startTime" to at(-100), "endTime" to at(300)), obj("uuid" to "old", "displayName" to "ATO I", "startTime" to "2021-01-01T00:00:00Z", "endTime" to "2021-03-01T00:00:00Z"))
             path == "/catalog/competitivetiers" -> list(obj("tiers" to listOf(16 to "PLATINA 2", 24 to "IMORTAL 1").map { (n, name) -> obj("tier" to n, "tierName" to name, "color" to "59a9b6ff", "largeIcon" to "https://x/$n.png") }))
@@ -171,7 +171,10 @@ private class FakeRiot : Dispatcher() {
             path == "/catalog/agents" -> list(obj("uuid" to "agent-1", "displayName" to "Jett"), obj("uuid" to "agent-2", "displayName" to "Omen"))
             path == "/catalog/contracts" -> list(obj("uuid" to "bp", "displayName" to "Passe VI", "content" to obj("relationType" to "Season", "relationUuid" to "act", "chapters" to listOf(obj("levels" to listOf(
                 obj("xp" to 0, "reward" to obj("type" to "EquippableSkinLevel", "uuid" to "b-l1")), obj("xp" to 2000, "reward" to obj("type" to "EquippableCharmLevel", "uuid" to "bud-l1")))),
-                obj("isEpilogue" to true, "levels" to listOf(obj("xp" to 9000, "reward" to obj("type" to "Currency", "uuid" to "x"))))))))
+                obj("isEpilogue" to true, "levels" to listOf(obj("xp" to 9000, "reward" to obj("type" to "Currency", "uuid" to "x"))))))),
+                obj("uuid" to "ev", "displayName" to "Passe Arcano", "content" to obj("relationType" to "Event", "relationUuid" to "party", "chapters" to listOf(obj("levels" to listOf(obj("xp" to 4000, "reward" to obj("type" to "Title", "uuid" to "title-1")), obj("xp" to 4500, "reward" to obj("type" to "PlayerCard", "uuid" to "card-2"))))))),
+                obj("uuid" to "gone", "displayName" to "Old", "content" to obj("relationType" to "Event", "relationUuid" to "past", "chapters" to emptyList<Any>())))
+            path == "/catalog/events" -> list(obj("uuid" to "party", "startTime" to at(-5), "endTime" to at(50)), obj("uuid" to "past", "startTime" to at(-90), "endTime" to at(-50)))
             path == "/catalog/missions" -> list(obj("uuid" to "mis", "title" to "Cause dano", "type" to "EAresMissionType::Weekly", "xpGrant" to 16200, "progressToComplete" to 8000))
             path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" -> if (authorization == "Bearer wide" && wider == "wide") MockResponse(body = "{\"data\":\"secret...\"}".take(20)) else MockResponse(code = 403, body = "denied")
             path.startsWith("/catalog/") -> MockResponse(body = """{"data":[]}""")
@@ -214,7 +217,7 @@ private class FakeRiot : Dispatcher() {
             path == "/na/match-details/v1/matches/older" -> MockResponse(body = match("older", 500).toString())
             path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
             path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""), obj("Subject" to "mate", "GameName" to "Friend", "TagLine" to "Y"))).toString())
-            path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
+            path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500), obj("ContractDefinitionID" to "ev", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 900)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
             path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to (listOf("b-l1", "b-l2", "x") + (if (night) emptyList() else listOf("k-l1")) + bought).map { obj("ItemID" to it) }).toString())
             else -> MockResponse(code = 404, body = "{}")
         }
@@ -569,6 +572,20 @@ class ValorantTest {
         waitFor("hangs up") { friends().str("phase") == "" }
     }
 
+    @Test fun `an event's pass comes beside the act's`() {
+        signIn()
+        val pass = v.obj("pass"); assertEquals("Passe VI", pass.str("name"))
+        assertEquals(listOf("Passe Arcano", "1", "2", "900", "4500", "Card 2"), pass.arr("events").single().let { listOf(it.str("name"), it.str("level"), it.str("levels"), it.str("xp"), it.str("need"), it.arr("next").single().str("name")) })
+    }
+
+    @Test fun `the pickers show what the account lacks only when asked`() {
+        signIn()
+        fun names(place: String, all: Boolean) = ask("gear", "place" to place, "all" to all).let { it as JsonArray }.map { "${it.str("name")} ${it.bool("own")}" }
+        assertTrue(names("card", false).all { it.endsWith("true") }); assertTrue(names("card", true).size > names("card", false).size); assertTrue(names("card", true).last().endsWith("false"))
+        assertTrue(names("vandal-gun", true).any { it.endsWith("false") }); assertTrue(names("vandal-gun", false).none { it.endsWith("false") })
+        assertEquals("https://x/s2.gif", (ask("gear", "place" to "expression", "all" to true) as JsonArray).first { it.str("name") == "Spray 2" }.str("moving"))
+    }
+
     @Test fun `the guide has the places of each map`() {
         signIn()
         val guide = ask("guide")
@@ -677,6 +694,7 @@ class ValorantTest {
         val now = Arsenal.identity(Arsenal.skin(riot.loadout, "vandal-gun", "std", "std-l1", "std-c1"), "PlayerCardID", "card-2")
         val rest = Arsenal.restore(now, riot.loadout, Items(buddies = mapOf("copy-1" to "bud-l1"), cards = setOf("card-1")), setOf("std-l1", "std-c1"))
         assertEquals(listOf("std", "card-1"), listOf(rest.arr("Guns")[0].str("SkinID"), rest.obj("Identity").str("PlayerCardID")))
+        assertEquals("nothing of that rarity", "equip_none", runCatching { ask("shuffle", "tiers" to listOf("none")) }.exceptionOrNull()?.message)
         ask("shuffle")
         assertEquals("only weapons with owned skins change", listOf("b", "gstd", "k"), riot.loadout.arr("Guns").map { it.str("SkinID") })
         browser.signedIn = false; riot.tokens = 7; app.valorant.refresh(force = true)

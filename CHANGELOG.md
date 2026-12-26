@@ -5,19 +5,19 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 
 ## 2.5.0
 
-- VALORANT: a full career: acts, modes, agents, maps, weapons, duels, and each round replayed on the map
-- VALORANT: one wish list for every account, now with buddies, sprays, cards and titles
-- VALORANT: a crosshair editor with live preview, whose code the game imports
-- VALORANT: penalties of each account, with the reason, how long they last and a notice when one starts or ends
-- VALORANT: the pass tells how much XP a day is missing to finish in time
+- VALORANT live: party, queue and agent select, everybody's rank, and a notice when a match is found or ends
+- VALORANT friends: who is online and doing what, messages, requests and invites
+- VALORANT career: acts, agents, maps, weapons, each round on the map, region leaderboard and penalties
+- VALORANT shop: one wish list for all accounts, past shops, pass pace, and pictures to share
+- VALORANT: crosshair editor, in-game mail, agents and weapons guide, home screen widgets and shortcuts
 
 **Português**
 
-- VALORANT: carreira completa: atos, modos, agentes, mapas, armas, duelos e cada rodada no mapa
-- VALORANT: uma lista de desejos para todas as contas, agora com chaveiros, sprays, cartões e títulos
-- VALORANT: editor de mira com prévia ao vivo, com o código que o jogo importa
-- VALORANT: punições de cada conta, com motivo, tempo restante e aviso quando uma começa ou acaba
-- VALORANT: o passe diz quanto XP por dia falta para terminar a tempo
+- VALORANT ao vivo: grupo, fila, seleção de agentes, patente de todos e aviso de partida encontrada ou encerrada
+- Amigos do VALORANT: quem está online e fazendo o quê, mensagens, pedidos e convites
+- Carreira: atos, agentes, mapas, armas, cada rodada no mapa, ranking da região e punições
+- Loja: uma lista de desejos para todas as contas, lojas passadas, ritmo do passe e imagens para compartilhar
+- Editor de mira, correio do jogo, guia de agentes e armas, widgets e atalhos na tela inicial
 
 ## 2.4.0
 

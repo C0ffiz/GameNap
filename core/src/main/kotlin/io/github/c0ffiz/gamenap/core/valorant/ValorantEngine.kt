@@ -38,7 +38,8 @@ import kotlin.random.Random
 )
 @Serializable data class Letter(val id: String, val kind: String, val title: String, val text: String, val at: Long, val new: Boolean)
 @Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
-@Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>)
+@Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>, val events: List<EventState> = emptyList())
+@Serializable data class EventState(val id: String, val level: Int, val xp: Int)
 
 @Serializable
 data class ValorantState(
@@ -455,6 +456,9 @@ class ValorantEngine internal constructor(
         change { s ->
             s.copy(pass = PassState(pass?.id.orEmpty(), mine.int("ProgressionLevelReached") ?: 0, mine.int("ProgressionTowardsNextLevel") ?: 0, answer.arr("Missions").map { m ->
                 MissionState(m.str("ID").orEmpty(), m.obj("Objectives").orEmpty().values.sumOf { it.toString().toIntOrNull() ?: 0 }, m.bool("Complete") == true, time(m.str("ExpirationTime")))
+            }, catalog.data.passes.filter { it.event && now in it.start until it.end }.map { e ->
+                val mine = answer.arr("Contracts").firstOrNull { it.str("ContractDefinitionID") == e.id }
+                EventState(e.id, mine.int("ProgressionLevelReached") ?: 0, mine.int("ProgressionTowardsNextLevel") ?: 0)
             }))
         }
     }
@@ -548,12 +552,12 @@ class ValorantEngine internal constructor(
         dress(name.joinToString(" + ")) { edits.fold(it) { all, edit -> edit(all) } }
     }
 
-    /** Any owned skin on each weapon, at its best level; buddies, sprays and card stay. */
-    suspend fun shuffle(random: Random = Random) {
+    /** Any owned skin on each weapon, at its best level; buddies, sprays and card stay. With [tiers], only skins of them: other weapons stay too. */
+    suspend fun shuffle(tiers: Set<String> = emptySet(), random: Random = Random) {
         val items = items()
         val data = catalog.data
         val picks = data.weapons.mapNotNull { w ->
-            val skin = data.skins.values.filter { it.weapon == w.name && it.id in state.owned }.randomOrNull(random) ?: return@mapNotNull null
+            val skin = data.skins.values.filter { it.weapon == w.name && it.id in state.owned && (tiers.isEmpty() || it.tier in tiers) }.randomOrNull(random) ?: return@mapNotNull null
             val chroma = skin.chromas.filterIndexed { i, c -> i == 0 || c.id in items.chromas }.randomOrNull(random) ?: return@mapNotNull null
             Triple(w.id, skin, (skin.levels.lastOrNull { it.id in items.levels } ?: return@mapNotNull null).id to chroma.id)
         }
@@ -586,24 +590,26 @@ class ValorantEngine internal constructor(
     suspend fun usePreset(id: String) = state.presets.first { it.id == id }.let { restore("preset", it.loadout) }
 
     /** What can go on one place: a weapon's id, or `buddy`, `expression`, `card`, `title`. */
-    suspend fun gear(place: String): JsonElement {
+    /** What fits in a [place] of the loadout; with [all], also what the account doesn't have. */
+    suspend fun gear(place: String, all: Boolean = false): JsonElement {
         val items = items()
         val data = catalog.data
         val worn = Arsenal.worn(state.loadout)
-        fun things(ids: Collection<String>) = ids.mapNotNull { id -> data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind) } }
+        fun things(ids: Collection<String>) = ids.mapNotNull { id -> data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind, "moving" to it.moving, "own" to true) } }
+        fun others(vararg kinds: String, mine: Collection<String>) = if (!all) emptyList() else data.things.filter { it.value.kind in kinds && it.key !in mine && it.value.name.isNotEmpty() && (it.value.image.isNotEmpty() || it.value.kind == "title") }.map { (id, x) -> obj("id" to id, "name" to x.name, "image" to x.image, "kind" to x.kind, "moving" to x.moving, "own" to false) }.sortedBy { it.str("name") }
         val on = state.loadout.arr("Guns").mapNotNull { it.str("CharmInstanceID") }.toSet()
         return toJson(when (place) {
             "buddy" -> items.buddies.entries.groupBy({ it.value }, { it.key }).mapNotNull { (id, copies) ->
-                data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind, "copies" to copies.size, "free" to copies.count { c -> c !in on }) }
-            }
-            "expression" -> things(items.sprays + items.flex + worn.filter { data.things[it]?.kind in setOf("spray", "flex") })
-            "card", "title" -> things((if (place == "card") items.cards else items.titles) + worn.filter { data.things[it]?.kind == place })
+                data.things[id]?.let { obj("id" to id, "name" to it.name, "image" to it.image, "kind" to it.kind, "copies" to copies.size, "free" to copies.count { c -> c !in on }, "own" to true) }
+            } + others("buddy", mine = items.buddies.values.toSet())
+            "expression" -> (items.sprays + items.flex + worn.filter { data.things[it]?.kind in setOf("spray", "flex") }).let { things(it) + others("spray", "flex", mine = it) }
+            "card", "title" -> ((if (place == "card") items.cards else items.titles) + worn.filter { data.things[it]?.kind == place }).let { things(it) + others(place, mine = it) }
             else -> {
                 val weapon = data.weapons.first { it.id == place }
                 val free = free(data)
-                (listOf(weapon.standard) + data.skins.values.filter { it.weapon == weapon.name && it.id in state.owned }.sortedByDescending { data.tiers[it.tier]?.rank ?: -1 }).map { s ->
+                (listOf(weapon.standard) + data.skins.values.filter { it.weapon == weapon.name && (all || it.id in state.owned) }.sortedWith(compareBy({ it.id !in state.owned }, { -(data.tiers[it.tier]?.rank ?: -1) }))).map { s ->
                     obj(
-                        "id" to s.id, "name" to s.name, "image" to s.image, "tier" to s.tier,
+                        "own" to (s === weapon.standard || s.id in state.owned), "id" to s.id, "name" to s.name, "image" to s.image, "tier" to s.tier,
                         "levels" to s.levels.map { obj("id" to it.id, "kind" to it.kind, "own" to (it.id in items.levels || it.id in free || it.id in worn)) },
                         "chromas" to s.chromas.map { obj("id" to it.id, "name" to it.name, "image" to it.image, "swatch" to it.swatch, "own" to (it.id in items.chromas || it.id in free || it.id in worn)) },
                     )
@@ -700,6 +706,7 @@ class ValorantEngine internal constructor(
             "card" to data.things[s.card]?.wide.orEmpty(), "face" to data.things[s.card]?.image.orEmpty(), "title" to data.things[s.title]?.name.orEmpty(),
             "wallet" to obj("vp" to (s.wallet[VP] ?: 0), "rp" to (s.wallet[RP] ?: 0), "kc" to (s.wallet[KC] ?: 0)),
             "icons" to obj("vp" to data.things[VP]?.image, "rp" to data.things[RP]?.image, "kc" to data.things[KC]?.image),
+            "tiersOwned" to s.owned.mapNotNull { data.skins[it]?.tier?.ifEmpty { null } }.distinct(),
             "tiers" to data.tiers.mapValues { (_, t) -> obj("name" to t.name, "color" to t.color, "icon" to t.icon, "rank" to t.rank) },
             "shop" to s.shop?.let { shop ->
                 obj(
@@ -718,6 +725,7 @@ class ValorantEngine internal constructor(
                     "name" to pass?.name.orEmpty(), "ends" to (pass?.end ?: 0), "level" to p.level, "levels" to (pass?.levels?.size ?: 0), "xp" to p.xp, "need" to (pass?.levels?.getOrNull(p.level)?.xp ?: 0),
                     "next" to (pass?.levels?.drop(p.level)?.take(5)?.map(::reward) ?: emptyList()),
                     "pace" to pass?.let { pace(it, p, now) },
+                    "events" to p.events.mapNotNull { e -> data.passes.firstOrNull { it.id == e.id && it.end > now }?.let { x -> obj("name" to x.name, "ends" to x.end, "level" to e.level, "levels" to x.levels.size, "xp" to e.xp, "need" to (x.levels.getOrNull(e.level)?.xp ?: 0), "next" to x.levels.drop(e.level).take(3).map(::reward)) } },
                     "missions" to p.missions.mapNotNull { m -> data.missions[m.id]?.let { obj("title" to it.title, "done" to (if (m.complete) it.goal else m.done), "goal" to it.goal, "xp" to it.xp, "weekly" to it.weekly, "complete" to m.complete, "ends" to m.ends) } },
                 )
             },

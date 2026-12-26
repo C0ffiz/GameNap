@@ -25,7 +25,7 @@ Formerly TwitchDropsMiner for Android.
 
 **Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing.
 
-**VALORANT**: your daily shop, night market, bundles, accessories and wallet; rank with its chart, matches with the full scoreboard, battle pass, missions and skins. Wish for a skin and get a notification the day it shows up. You can buy from the shop with your balance: nothing is ordered before you confirm the price. No agent locking, no hidden names, nothing faked.
+**VALORANT**: your daily shop, night market, bundles, accessories and wallet; a full career with every round on the map, the region's leaderboard, battle pass, loadout with presets, a crosshair editor, in-game mail and penalties. Wish for an item and get a notification the day it shows up on any of your accounts. You can buy from the shop with your balance: nothing is ordered before you confirm the price. With the game open on the PC, follow the party, the queue and the match, and talk to friends. No agent locking, no hidden names, nothing faked.
 
 **Epic Games Store and GOG**: claims the free games for you and shows your library. The app opens the game's page out of sight, presses the buttons and confirms the order only when the store itself says it is free. If the store asks for a captcha, new terms or your age, you get a notification and finish on its own page. Needs no permanent service: it wakes up a few times a day.
 
@@ -64,6 +64,6 @@ tools/dev.sh apk          # debug APK in dist/
 
 ## Credits
 
-VALORANT session and formats learned from [ValoStax](https://github.com/sapph1rer/ValoStax) and [valorant-api-docs](https://github.com/techchrism/valorant-api-docs) (MIT); item names and pictures from [valorant-api.com](https://valorant-api.com). GameNap isn't endorsed by Riot Games.
+VALORANT session and formats learned from [ValoStax](https://github.com/sapph1rer/ValoStax) and [valorant-api-docs](https://github.com/techchrism/valorant-api-docs) (MIT); crosshair codes and friends' chat from [ValoUtils](https://github.com/windowsedd/ValoUtils) and [valorant-api](https://github.com/windowsedd/valorant-api) (MIT); item names and pictures from [valorant-api.com](https://valorant-api.com). GameNap isn't endorsed by Riot Games.
 
 Twitch engine ported from [DevilXD/TwitchDropsMiner](https://github.com/DevilXD/TwitchDropsMiner) (MIT). Steam through [JavaSteam](https://github.com/Longi94/JavaSteam) (MIT), a port of [SteamKit](https://github.com/SteamRE/SteamKit). DST protocol documented by [oddstab/dst-gift-bot](https://github.com/oddstab/dst-gift-bot) (MIT). Ideas from [NextSAM](https://github.com/wn0t/NextSAM), [Achievement Labs](https://github.com/Achievement-Labs/achievement-labs) and [Idle Daddy](https://github.com/LossyDragon/UpdogFarmer). How Epic works was learned from [Legendary](https://github.com/legendary-gl/legendary), [free-games-claimer](https://github.com/vogler/free-games-claimer), [epic-free-games-claim](https://github.com/spin311/epic-free-games-claim) and [epicgames-freegames-node](https://github.com/claabs/epicgames-freegames-node). Store logos from [Simple Icons](https://simpleicons.org) (CC0); the brands belong to their owners.

@@ -461,7 +461,7 @@ function valorantPage() {
     ${S.valorant.penalties.map(penaltyCard)}
     ${S.valorant.mail.some(m => m.new) && html`<button class="card row" style="width:100%" data-act="mail">${icon("mail")}<b class="grow">${t("m_new", S.valorant.mail.filter(m => m.new).length)}</b>${icon("chevron", "sm")}</button>`}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
-    ${ui.friends ? valFriends() : ui.live ? ui.who ? valWho() : valLive() : html`<div class="pair">${doorway("live", "play", t("e_title"), LOUD.includes(S.valorant.live.phase) ? livePhase() : t("e_pitch"), LOUD.includes(S.valorant.live.phase))}${doorway("friends", "users", t("f_title"), S.valorant.friends.unread ? t("f_unread", S.valorant.friends.unread) : S.valorant.friends.phase === "on" ? t("f_online", S.valorant.friends.list.filter(present).length) : t("f_pitch"), S.valorant.friends.unread > 0)}</div>
+    ${ui.friends ? valFriends() : ui.live ? ui.who ? valWho() : valLive() : html`<div class="doors">${doorway("live", "play", t("e_title"), LOUD.includes(S.valorant.live.phase) ? livePhase() : t("e_pitch"), LOUD.includes(S.valorant.live.phase))}${doorway("friends", "users", t("f_title"), S.valorant.friends.unread ? t("f_unread", S.valorant.friends.unread) : S.valorant.friends.phase === "on" ? t("f_online", S.valorant.friends.list.filter(present).length) : t("f_pitch"), S.valorant.friends.unread > 0)}</div>
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}`}` }))}${addButton("addAccount", "valorant")}`;
 }
 const shareButton = kind => html`<button class="icon-btn" data-act="share" data-arg="${kind}" aria-label="${t("share")}">${icon("share", "sm")}</button>`;
@@ -607,6 +607,7 @@ function valPass() {
         <div class="muted small">${t("v_pace_left", fmt.number(pace.left))} · ${t("v_pace_days", pace.days)}${pace.goal === p.levels ? "" : ` · ${t("v_pace_goal", pace.goal)}`}</div>
         <div class="small ${pace.reach >= pace.goal ? "good" : ""}">${t("v_pace_now", fmt.number(pace.average))}: ${pace.reach >= pace.goal ? t("v_pace_ok") : t("v_pace_slow", pace.reach)}</div>
         ${open.xp > 0 && html`<div class="muted small">${t("v_pace_missions", fmt.number(open.xp))}</div>`}` : html`<div class="row"><span class="tick on">${icon("check", "sm")}</span><b>${t("v_pace_done")}</b></div>`}</section>`}
+    ${p.events.map(e => html`<section class="card stack" data-key="e${e.name}"><div class="row"><div class="grow"><h2 class="clip">${e.name}</h2><div class="muted small">${t("ends", fmt.date(e.ends))}</div></div><b class="num">${e.level}/${e.levels}</b></div>${bar(e.levels ? e.level / e.levels : 0)}${e.next.length > 0 && html`<div class="list">${e.next.map(x => html`<div class="row small">${x.image ? html`<img class="thumb" style="object-fit:contain" src="${x.image}" alt="" loading="lazy">` : html`<span class="frame thumb"></span>`}<span class="grow clip2">${x.name}</span></div>`)}</div>`}</section>`)}
     ${p.missions.length > 0 ? html`<section class="stack"><h2>${t("v_missions")}</h2><div class="card flush list">${p.missions.map(m => html`<div class="stack tight"><div class="row"><span class="grow">${m.title}</span><span class="tick ${m.complete ? "on" : ""}">${icon("check", "sm")}</span></div>${bar(m.goal ? Math.min(1, m.done / m.goal) : 0, m.complete ? "done" : "")}<div class="row muted small num"><span class="grow">${fmt.number(m.done)}/${fmt.number(m.goal)}</span><span>${fmt.number(m.xp)} XP</span></div></div>`)}</div></section>` : empty("check", t("v_no_missions"))}`;
 }
 // ---------------------------------------------------------------- Valorant: what is worn
@@ -641,7 +642,7 @@ function valGear() {
   const place = (label, x, arg) => html`<button class="row" style="width:100%" data-act="gear" data-arg="${arg}">${x.image && img(x.image, "thumb")}<span class="grow"><span class="muted small">${label}</span><b class="clip">${x.name || t("v_none")}</b></span>${icon("chevron", "sm")}</button>`;
   return html`<section class="stack"><div class="row"><h2 class="grow">${t("v_presets")}</h2>${shareButton("gear")}${l.canUndo && html`<button class="btn slim" data-act="gearUndo">${t("undo")}</button>`}</div>
       <div class="chips line">${l.presets.map(p => html`<button class="chip ${p.on ? "on" : ""}" data-act="preset" data-arg="${p.id}"><span class="clip">${p.name}</span></button>`)}<button class="chip" data-act="preset">${icon("plus", "sm")}${t("v_preset_new")}</button></div>
-      <button class="btn wide" data-act="gearShuffle">${icon("refresh", "sm")}${t("v_shuffle")}</button></section>
+      <button class="btn wide" data-act="shuffleSheet">${icon("refresh", "sm")}${t("v_shuffle")}</button></section>
     <section class="card flush list">${place(t("v_card"), l.card, "card")}${place(t("v_title"), l.title, "title")}<button class="row" style="width:100%" data-act="aim"><span class="aims one"><span class="dark">${Aim.picture(Aim.parse(((S.settings.crosshairs || [])[0] || { code: "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0" }).code), "P", 2.4)}</span></span><span class="grow"><b>${t("a_title")}</b><span class="muted small">${t("a_pitch")}</span></span>${icon("chevron", "sm")}</button></section>
     <section class="stack"><h2>${t("v_wheel")}</h2><div class="wheel">${l.wheel.map((x, i) => html`<button data-act="gear" data-arg="expression|${i}" aria-label="${t("v_wheel")} ${i + 1}: ${x.name}">${x.image && html`<img src="${x.image}" alt="" loading="lazy">`}</button>`)}</div></section>
     ${[...new Set(l.guns.map(g => g.kind))].map(kind => html`<section class="stack" data-key="k${kind}"><h2>${TEXT["g_" + kind] ? t("g_" + kind) : kind}</h2><div class="skins">${l.guns.filter(g => g.kind === kind).map(g => html`<button class="skin" ${tierStyle(g.tier)} data-key="g${g.id}" data-act="gear" data-arg="${g.id}">
@@ -656,24 +657,32 @@ function gearChange() {
   const now = gunOf(g.place), look = g.skin !== now.skin || g.level !== now.level || g.chroma !== now.chroma, buddy = g.buddy !== (now.buddy ? now.buddy.id : "");
   return look || buddy ? { weapon: g.place, ...look && { skin: g.skin, level: g.level, chroma: g.chroma }, ...buddy && { buddy: g.buddy } } : null;
 }
-const mini = (x, on, act, extra = "") => html`<button class="mini ${on ? "on" : ""}" ${x.tier ? tierStyle(x.tier) : ""} data-key="i${x.id}" data-act="${act}" data-arg="${x.id}" aria-pressed="${!!on}">${x.image ? html`<img src="${x.image}" alt="" loading="lazy">` : ""}<span class="clip2">${x.name || t("v_none")}</span>${extra}</button>`;
+/** Something to wear; what the account lacks can only be wished for. */
+const mini = (x, on, act, extra = "") => html`<button class="mini ${on ? "on" : ""} ${x.own === false ? "lacks" : ""}" ${x.tier ? tierStyle(x.tier) : ""} data-key="i${x.id}" data-act="${x.own === false ? "wish" : act}" data-arg="${x.id}" aria-pressed="${x.own === false ? S.valorant.wishlist.includes(x.id) : !!on}">${x.own === false && html`<span class="heart ${S.valorant.wishlist.includes(x.id) ? "on" : ""}">${icon("heart", "sm")}</span>`}${x.image ? html`<img src="${on && x.moving || x.image}" alt="" loading="lazy">` : ""}<span class="clip2">${x.name || t("v_none")}</span>${extra}</button>`;
 function gearSheet() {
   const g = ui.gear, gun = g.slot === undefined && g.place !== "card" && g.place !== "title" && gunOf(g.place), q = ui.sheetQuery.trim().toLowerCase();
   const title = gun ? g.buddies ? t("v_buddy") : gun.weapon : t({ card: "v_card", title: "v_title" }[g.place] || "v_wheel");
   const head = html`<div class="row">${g.buddies && html`<button class="icon-btn" data-act="gearBuddies" aria-label="${t("back")}">${icon("back")}</button>`}<h2 class="grow clip">${title}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>`;
   const list = g.buddies ? g.buddyList : g.list, button = html`<button class="btn primary wide" data-act="equip" ${raw(g.busy || !gearChange() ? "disabled" : "")}>${g.busy ? `${t("equipping")}…` : t(gearChange() ? "equip" : "equipped")}</button>`;
   if (!list) return html`<div role="dialog" aria-label="${title}">${head}${empty("refresh", t("loading"))}</div>`;
-  const search = html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.sheetQuery}" data-input="sheetQuery" data-keep></div>`;
+  const search = html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.sheetQuery}" data-input="sheetQuery" data-keep></div>`, lacks = html`<button class="btn wide" data-act="gearAll" ${raw(g.asking ? "disabled" : "")}>${t(g.asking ? "loading" : g.all ? "v_only_mine" : "v_all_too")}</button>`;
   const found = list.filter(x => !q || x.name.toLowerCase().includes(q)), grid = (act, pick, extra) => found.length ? html`<div class="minis ${g.place === "title" ? "names" : ""}">${found.map(x => mini(x, x.id === pick, act, extra && extra(x)))}</div>` : empty("search", t("no_match"));
-  if (g.buddies) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearBuddy", g.buddy, x => x.free < x.copies ? html`<span class="muted small num">${x.free ? t("v_copies", `${x.free}/${x.copies}`) : t("v_in_use")}</span>` : "")}</div></div>`;
-  if (!gun) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearPick", g.pick)}</div>${button}</div>`;
+  if (g.buddies) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearBuddy", g.buddy, x => x.free < x.copies ? html`<span class="muted small num">${x.free ? t("v_copies", `${x.free}/${x.copies}`) : t("v_in_use")}</span>` : "")}${lacks}</div></div>`;
+  if (!gun) return html`<div role="dialog" aria-label="${title}">${head}${search}<div class="scroll">${grid("gearPick", g.pick)}${lacks}</div>${button}</div>`;
   const skin = list.find(x => x.id === g.skin), chroma = skin && skin.chromas.find(c => c.id === g.chroma), buddy = g.buddy && ((g.buddyList || []).find(x => x.id === g.buddy) || gun.buddy);
   return html`<div role="dialog" aria-label="${title}">${head}<img class="worn" src="${chroma && chroma.image || (skin || gun).image}" alt=""><div class="small"><b class="clip">${skin ? skin.name : gun.name}</b></div>
     ${skin && skin.chromas.length > 1 && html`<div class="looks">${skin.chromas.map((c, i) => html`<button class="${c.id === g.chroma ? "on" : ""}" data-act="gearChroma" data-arg="${c.id}" aria-label="${c.name.replace(/\s+/g, " ")}" ${raw(c.own ? "" : "disabled")}><img src="${c.swatch || c.image}" alt="" style="object-fit:${c.swatch ? "cover" : "contain"}"></button>`)}</div>`}
     ${skin && skin.levels.length > 1 && html`<div class="chips line">${skin.levels.map((l, i) => html`<button class="chip ${l.id === g.level ? "on" : ""}" data-act="gearLevel" data-arg="${l.id}" ${raw(l.own ? "" : "disabled")}>${i + 1}${l.kind && ` · ${TEXT["l_" + l.kind] ? t("l_" + l.kind) : l.kind}`}</button>`)}</div>`}
-    <div class="scroll"><div class="minis">${list.map(x => mini(x, x.id === g.skin, "gearSkin"))}</div></div>
+    <div class="scroll"><div class="minis">${list.map(x => mini(x, x.id === g.skin, "gearSkin"))}</div>${lacks}</div>
     ${gun.kind !== "Melee" && html`<div class="row"><button class="row grow" data-act="gearBuddies">${img(buddy && buddy.image, "thumb fit")}<span class="grow"><span class="muted small">${t("v_buddy")}</span><b class="clip">${buddy ? buddy.name : t("v_none")}</b></span></button>${g.buddy ? html`<button class="btn slim" data-act="gearBuddy" data-arg="">${t("remove")}</button>` : icon("chevron", "sm")}</div>`}
     ${button}</div>`;
+}
+/** Shuffles everything, or only among some rarities. */
+function shuffleSheet() {
+  const v = S.valorant, have = Object.entries(v.tiers).filter(([id]) => v.tiersOwned.includes(id)).sort((a, b) => a[1].rank - b[1].rank);
+  return html`<div role="dialog" aria-label="${t("v_shuffle")}"><div class="row"><h2 class="grow">${t("v_shuffle")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="muted small">${t("v_shuffle_hint")}</div>
+    <div class="chips"><button class="chip ${ui.shuffle.size ? "" : "on"}" aria-pressed="${!ui.shuffle.size}" data-act="shuffleTier" data-arg="">${t("all")}</button>${have.map(([id, x]) => html`<button class="chip ${ui.shuffle.has(id) ? "on" : ""}" aria-pressed="${ui.shuffle.has(id)}" data-act="shuffleTier" data-arg="${id}">${x.icon && html`<img class="tier" src="${x.icon}" alt="">`}${x.name}</button>`)}</div>
+    <button class="btn primary wide" data-act="gearShuffle" ${raw(ui.dressing ? "disabled" : "")}>${ui.dressing ? `${t("equipping")}…` : t("v_shuffle_do")}</button></div>`;
 }
 function presetSheet() {
   const p = S.valorant.loadout.presets.find(x => x.id === ui.preset);
@@ -902,6 +911,7 @@ function sheetView() {
   if (ui.sheet === "guide") return guideSheet();
   if (ui.sheet === "mail") return mailSheet();
   if (ui.sheet === "live") return liveSheet();
+  if (ui.sheet === "shuffle") return shuffleSheet();
   if (ui.sheet === "map") return mapSheet();
   if (ui.sheet === "preset") return presetSheet();
   if (ui.sheet === "aim" || ui.sheet === "aimSave") { const save = ui.sheet === "aimSave"; return html`<div role="dialog" aria-label="${t(save ? "save" : "a_paste")}"><div class="row"><h2 class="grow">${t(save ? "a_save" : "a_paste")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
@@ -1115,7 +1125,9 @@ const ACTIONS = {
     g.busy = true; render();
     try { await engine.call("valorant.equip", change); if (ui.gear === g && ui.sheet === "gear") ACTIONS.sheet(); toast(t("equipped")); } finally { g.busy = false; }
   },
-  async gearShuffle() { if (ui.dressing) return; ui.dressing = true; try { await engine.call("valorant.shuffle"); toast(t("equipped")); } finally { ui.dressing = false; } },
+  shuffleSheet() { ui.shuffle = ui.shuffle || new Set(); openSheet("shuffle"); }, shuffleTier(id) { if (!id) ui.shuffle.clear(); else if (!ui.shuffle.delete(id)) ui.shuffle.add(id); },
+  async gearAll() { const g = ui.gear; g.all = !g.all; g.asking = true; render(); try { const list = await engine.call("valorant.gear", { place: g.buddies ? "buddy" : g.slot === undefined ? g.place : "expression", all: g.all }); if (g.buddies) g.buddyList = list; else g.list = list; } finally { g.asking = false; } },
+  async gearShuffle() { if (ui.dressing) return; ui.dressing = true; render(); try { await engine.call("valorant.shuffle", { tiers: [...ui.shuffle] }); ACTIONS.sheet(); toast(t("equipped")); } finally { ui.dressing = false; } },
   async gearUndo() { await engine.call("valorant.undo"); toast(t("undone")); },
   preset(id) { ui.preset = id || null; openSheet("preset"); },
   async usePreset() { ui.dressing = true; render(); try { await engine.call("valorant.usePreset", { id: ui.preset }); ACTIONS.sheet(); toast(t("equipped")); } finally { ui.dressing = false; } },

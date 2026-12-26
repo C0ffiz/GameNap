@@ -14,14 +14,14 @@ import java.time.Instant
 @Serializable data class Skin(val id: String, val name: String, val image: String, val weapon: String, val melee: Boolean, val tier: String, val levels: List<Look>, val chromas: List<Look>)
 
 /** Anything else an account can own: buddy, spray, card, title, flex, currency. */
-@Serializable data class Thing(val name: String, val image: String, val kind: String, val wide: String = "", /** The buddy this level is of. */ val of: String = "")
+@Serializable data class Thing(val name: String, val image: String, val kind: String, val wide: String = "", /** The buddy this level is of. */ val of: String = "", /** A spray that moves. */ val moving: String = "")
 /** [standard] is the look everybody has; [random]: the game picks one of the favorites. */
 @Serializable data class Weapon(val id: String, val name: String, val kind: String, val standard: Skin, val random: Skin? = null)
 @Serializable data class Rank(val name: String, val icon: String, val color: String)
 /** [mini]: a map seen from above; [scale]: x and y multipliers and offsets of the game's coordinates on it. */
 @Serializable data class Place(val name: String, val image: String, val mini: String = "", val scale: List<Double> = emptyList())
 @Serializable data class PassLevel(val xp: Int, val type: String, val item: String)
-@Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>, /** Levels before the epilogue, which is extra. */ val main: Int = levels.size)
+@Serializable data class Pass(val id: String, val name: String, val start: Long, val end: Long, val levels: List<PassLevel>, /** Levels before the epilogue, which is extra. */ val main: Int = levels.size, /** Of an event, beside the act's. */ val event: Boolean = false)
 @Serializable data class Mission(val title: String, val goal: Int, val xp: Int, val weekly: Boolean)
 @Serializable data class Season(val name: String, val start: Long, val end: Long)
 
@@ -44,7 +44,7 @@ data class CatalogData(
     fun act(now: Long) = seasons.entries.filter { now in it.value.start until it.value.end }.minByOrNull { it.value.end - it.value.start }?.key
     fun skin(id: String?) = skins[id] ?: skins[levels[id]]
 
-    companion object { const val NOW = 2 }
+    companion object { const val NOW = 3 }
 }
 
 internal class ValorantCatalog(private val host: Host, private val dataDir: File, private val url: String) {
@@ -124,7 +124,7 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
         }
         val things = HashMap<String, Thing>()
         for (b in list("buddies")) for (x in b.arr("levels")) things[x.str("uuid")!!] = Thing(b.str("displayName").orEmpty(), x.str("displayIcon") ?: b.str("displayIcon").orEmpty(), "buddy", of = b.str("uuid")!!)
-        for (x in list("sprays")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("fullTransparentIcon") ?: x.str("displayIcon").orEmpty(), "spray")
+        for (x in list("sprays")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("fullTransparentIcon") ?: x.str("displayIcon").orEmpty(), "spray", moving = x.str("animationGif").orEmpty())
         for (x in list("playercards")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("smallArt") ?: x.str("displayIcon").orEmpty(), "card", x.str("wideArt").orEmpty())
         for (x in list("playertitles")) things[x.str("uuid")!!] = Thing(x.str("titleText") ?: x.str("displayName").orEmpty(), "", "title")
         for (x in list("flex")) things[x.str("uuid")!!] = Thing(x.str("displayName").orEmpty(), x.str("displayIcon").orEmpty(), "flex")
@@ -132,6 +132,7 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
         val seasons = list("seasons").associate { s ->
             s.str("uuid")!! to Season(s.str("title") ?: s.str("displayName").orEmpty(), time(s.str("startTime")), time(s.str("endTime")))
         }
+        val events = list("events").associate { it.str("uuid")!! to Season("", time(it.str("startTime")), time(it.str("endTime"))) }
         return CatalogData(
             version, l, CatalogData.NOW, tiers, skins, levels, things,
             bundles = list("bundles").associate { it.str("uuid")!! to Place(it.str("displayName").orEmpty(), it.str("displayIcon") ?: it.str("displayIcon2").orEmpty()) },
@@ -141,12 +142,13 @@ internal class ValorantCatalog(private val host: Host, private val dataDir: File
             ) },
             agents = list("agents?isPlayableCharacter=true").associate { it.str("uuid")!!.lowercase() to Place(it.str("displayName").orEmpty(), it.str("displayIcon").orEmpty()) },
             ranks = list("competitivetiers").lastOrNull().arr("tiers").associate { (it.int("tier") ?: 0) to Rank(it.str("tierName").orEmpty(), it.str("largeIcon") ?: it.str("smallIcon").orEmpty(), "#" + it.str("color").orEmpty().take(6)) },
-            passes = list("contracts").filter { it.obj("content").str("relationType") == "Season" }.mapNotNull { c ->
-                val season = seasons[c.obj("content").str("relationUuid")] ?: return@mapNotNull null
+            passes = list("contracts").filter { it.obj("content").str("relationType") in setOf("Season", "Event") }.mapNotNull { c ->
+                val of = c.obj("content").str("relationUuid")
+                val season = seasons[of] ?: events[of] ?: return@mapNotNull null
                 val chapters = c.obj("content").arr("chapters")
                 Pass(c.str("uuid")!!, c.str("displayName").orEmpty(), season.start, season.end, chapters.flatMap { it.arr("levels") }.map { x ->
                     PassLevel(x.int("xp") ?: 0, x.obj("reward").str("type").orEmpty(), x.obj("reward").str("uuid").orEmpty())
-                }, main = chapters.filter { it.bool("isEpilogue") != true }.sumOf { it.arr("levels").size })
+                }, main = chapters.filter { it.bool("isEpilogue") != true }.sumOf { it.arr("levels").size }, event = of in events)
             },
             missions = list("missions").associate { it.str("uuid")!! to Mission(it.str("title").orEmpty(), it.int("progressToComplete") ?: 1, it.int("xpGrant") ?: 0, it.str("type").orEmpty().endsWith("Weekly")) },
             seasons = seasons, weapons = weapons,

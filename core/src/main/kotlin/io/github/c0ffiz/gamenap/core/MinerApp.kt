@@ -430,9 +430,9 @@ class MinerApp(
             "valorant.logout" -> { removeAccount("valorant", id); JsonNull }
             "valorant.buy" -> valorant.buy(args.str("item")!!, args.int("cost")!!, args.str("currency")!!)
             "valorant.wish" -> { valorant.wish(args.str("id")!!, args.bool("on") == true); JsonNull }
-            "valorant.gear" -> valorant.gear(args.str("place")!!)
+            "valorant.gear" -> valorant.gear(args.str("place")!!, args.bool("all") == true)
             "valorant.equip" -> { valorant.equip(args); JsonNull }
-            "valorant.shuffle" -> { valorant.shuffle(); JsonNull }
+            "valorant.shuffle" -> { valorant.shuffle(args.arr("tiers").map { it.toString().trim('"') }.toSet()); JsonNull }
             "valorant.undo" -> { valorant.undo(); JsonNull }
             "valorant.savePreset" -> { valorant.savePreset(args.str("id"), args.str("name").orEmpty()); JsonNull }
             "valorant.renamePreset" -> { valorant.renamePreset(args.str("id")!!, args.str("name").orEmpty()); JsonNull }
