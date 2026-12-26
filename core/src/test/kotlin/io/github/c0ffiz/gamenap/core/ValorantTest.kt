@@ -91,6 +91,7 @@ private class FakeRiot : Dispatcher() {
     /** In seconds since 1970, as Riot says it. */
     @Volatile var modified = 1_798_000_000L
     @Volatile var oldPass = false
+    @Volatile var saysWhen = ""
     /** "" (accepts), "500" or "cut" (saves, but the answer never arrives). */
     @Volatile var putFails = ""
     fun aim(name: String, outline: Boolean = true): JsonObject {
@@ -208,7 +209,7 @@ private class FakeRiot : Dispatcher() {
                 obj("uuid" to "gone", "displayName" to "Old", "content" to obj("relationType" to "Event", "relationUuid" to "past", "chapters" to emptyList<Any>())))
             path == "/catalog/events" -> list(obj("uuid" to "party", "startTime" to at(-5), "endTime" to at(50)), obj("uuid" to "past", "startTime" to at(-90), "endTime" to at(-50)))
             path == "/catalog/missions" -> list(obj("uuid" to "mis", "title" to "Cause dano", "type" to "EAresMissionType::Weekly", "xpGrant" to 16200, "progressToComplete" to 8000))
-            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" && authorization == "Bearer game${asGame.takeIf { it > 1 } ?: ""}" -> { reads++; if (oldPass) { oldPass = false; MockResponse(code = 401, body = "{}") } else MockResponse(body = obj("type" to "Ares.PlayerSettings", "data" to GameSettings.close(game), "modified" to modified).toString()) }
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" && authorization == "Bearer game${asGame.takeIf { it > 1 } ?: ""}" -> { reads++; if (oldPass) { oldPass = false; MockResponse(code = 401, body = "{}") } else MockResponse(body = obj("type" to "Ares.PlayerSettings", "data" to GameSettings.close(game), "modified" to when (saysWhen) { "text" -> Instant.ofEpochSecond(modified).toString(); "nothing" -> 0; else -> modified }).toString()) }
             path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/savePreference" && authorization.startsWith("Bearer game") && request.method == "PUT" -> {
                 val sent = json.parseToJsonElement(request.body!!.utf8()); assertEquals("Ares.PlayerSettings", sent.str("type"))
                 saves++; if (keepsAims) { game = GameSettings.open(sent.str("data")!!); modified++ }
@@ -697,9 +698,9 @@ class ValorantTest {
         fun names() = GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") }
 
         // who saved last: the app, and then the game, which writes the same crosshairs in its own way
-        assertEquals(listOf("true", "1798000001000"), send("Mine").let { listOf(it.str("ours"), it.str("saved")) })
+        assertEquals(listOf("app", "1798000001000"), send("Mine").let { listOf(it.str("last"), it.str("saved")) })
         riot.game = riot.settingsWith(json.parseToJsonElement(GameSettings.aims(riot.game).toString().replace("\"lineLength\":6,", "\"lineLength\":6.0,").replace(":0.8,", ":0.80000001192092896,")) as JsonObject); riot.modified += 60
-        assertEquals("the same crosshairs are the same", listOf("false", "true", "false"), ask("aims").let { listOf(it.str("ours"), it.str("undo"), it.str("lost")) })
+        assertEquals("the same crosshairs are the same", listOf("game", "true", "false"), ask("aims").let { listOf(it.str("last"), it.str("undo"), it.str("lost")) })
 
         // Riot refuses: nothing to undo but what there was
         riot.keepsAims = false; riot.putFails = "500"; assertEquals("aim_refused", error("sendAim", "aim" to spec, "name" to "Refused", "at" to -1)); assertEquals("true", ask("aims").str("undo"))
@@ -712,14 +713,18 @@ class ValorantTest {
         // a pass that died is asked for again, once
         riot.oldPass = true; assertEquals("3", ask("aims").arr("list").size.toString()); assertEquals(2, riot.asGame)
 
+        // Riot may say when it was saved as text, or not at all: who saved is known without it
+        riot.saysWhen = "text"; assertEquals(riot.modified * 1000, ask("aims").long("saved")); riot.saysWhen = "nothing"; assertEquals(listOf("0", "app"), send("Again", 2, "Mine").let { listOf(it.str("saved"), it.str("last")) }); ask("undoAim"); riot.saysWhen = ""
+        assertTrue("it checks the rest too", app.look("log").toString().contains("keys, sensitivity and the rest are as they were"))
+
         // odd documents: no outline color or aim sections, a current one that isn't there, names with anything in them
         val bare = JsonObject(riot.aim("Bare \"❤\" \\ \n x").let { it - "aDS" - "focusMode" + ("primary" to JsonObject(it.obj("primary")!! - "outlineColor" - "colorCustom")) })
         riot.game = riot.settingsWith(obj("currentProfile" to 9, "profiles" to listOf(bare)))
         val odd = ask("aims"); assertEquals("Bare \"❤\" \\ \n x", odd.arr("list").single().str("name")); assertEquals("000000", odd.arr("list").single().obj("k").str("P"))
         send("Over", 0, "Bare \"❤\" \\ \n x"); GameSettings.aims(riot.game)!!.arr("profiles").single().let { assertEquals("Over", it.str("profileName")); assertEquals(255, it.obj("primary").obj("outlineColor").int("r")) }
         // nonsense from a pasted code never becomes a broken document
-        ask("sendAim", "aim" to obj("" to obj(), "P" to obj("c" to 8, "u" to "javascript", "0l" to 1e300, "0a" to -4, "t" to "x"), "A" to obj(), "S" to obj(), "k" to obj("P" to "zz")), "name" to "x".repeat(200), "at" to 0, "was" to "Over")
-        GameSettings.aims(riot.game)!!.arr("profiles").single().let { assertEquals(32, it.str("profileName")!!.length); assertEquals(listOf(100.0, 0.0), listOf("lineLength", "opacity").map { k -> it.obj("primary").obj("innerLines").prim(k)!!.content.toDouble() }); assertEquals("the color stays", 255, it.obj("primary").obj("color").int("g")) }
+        ask("sendAim", "aim" to obj("" to obj(), "P" to obj("c" to 8, "u" to "javascript", "0l" to 1e300, "0a" to -4, "t" to "x"), "A" to obj(), "S" to obj(), "k" to obj("P" to "zz")), "name" to "x".repeat(200) /* the game itself makes names of 38 */, "at" to 0, "was" to "Over")
+        GameSettings.aims(riot.game)!!.arr("profiles").single().let { assertEquals(100, it.str("profileName")!!.length); assertEquals(listOf(100.0, 0.0), listOf("lineLength", "opacity").map { k -> it.obj("primary").obj("innerLines").prim(k)!!.content.toDouble() }); assertEquals("the color stays", 255, it.obj("primary").obj("color").int("g")) }
 
         // an account that never saved a crosshair, and one that never opened the game
         riot.game = JsonObject(riot.game + ("stringSettings" to JsonArray(emptyList()))); assertEquals("aim_none", error("aims")); assertEquals("aim_none", error("sendAim", "aim" to spec, "name" to "x", "at" to -1))

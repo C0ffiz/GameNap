@@ -74,6 +74,9 @@ internal object GameSettings {
         return JsonObject(settings + ("stringSettings" to swap("stringSettings", texts)) + ("boolSettings" to swap("boolSettings", switches)))
     }
 
+    /** Everything that isn't a crosshair, to check that it stayed as it was. */
+    fun rest(settings: JsonObject) = JsonObject(settings.mapValues { (_, list) -> if (list is JsonArray) JsonArray(list.filter { "::Crosshair" !in it.str("settingEnum").orEmpty() && it.str("settingEnum") != AIMS }) else list })
+
     /** The keys of the crosshair codes (`ui/crosshair.js`) → the game's fields. */
     private val WHOLE = mapOf("s" to "bUseAdvancedOptions", "p" to "bUsePrimaryCrosshairForADS")
     private val MAIN = mapOf(
