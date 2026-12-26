@@ -14,7 +14,7 @@ const Aim = (() => {
   function parse(code) {
     const parts = String(code).trim().split(";");
     if (parts[0] !== "0" || parts.length > 200) return null;
-    const aim = { "": {}, P: {}, A: {}, S: {} };
+    const aim = { "": {}, P: {}, A: {}, S: {}, k: {} };
     let section = "";
     for (let i = 1; i < parts.length; ) {
       if (/^[PAS]$/.test(parts[i])) { section = parts[i++]; continue; }
@@ -42,11 +42,25 @@ const Aim = (() => {
   /** `#RRGGBB` of a section. */
   const color = (aim, section) => { const c = get(aim, section, "c"); return "#" + (c === 8 ? get(aim, section, TEXT_KEYS[section]).slice(0, 6) : COLORS[c] || COLORS[0]); };
 
+  /** The outline's color: the game keeps one, but its codes don't carry it. */
+  const outline = (aim, section) => "#" + (aim.k[section] || "000000");
+  /** Every value of a crosshair, for the engine to put in the game. */
+  const full = aim => ({ ...Object.fromEntries(["", "P", "A", "S"].map(s => [s, Object.fromEntries([...new Set([...Object.keys(DEFAULTS[s]), ...Object.keys(aim[s])])].map(k => [k, get(aim, s, k)]))])), k: { P: outline(aim, "P").slice(1), A: outline(aim, "A").slice(1) } });
+  /** The other way: one that came from the game. */
+  function from(spec) {
+    const aim = { k: {} };
+    for (const s of ["", "P", "A", "S"]) aim[s] = Object.fromEntries(Object.entries(spec[s] || {}).map(([k, v]) => [k, typeof v === "number" ? Math.round(v * 1000) / 1000 : v]).filter(([k, v]) => v !== DEFAULTS[s][k]));
+    for (const s of ["P", "A"]) if (/^[0-9a-f]{6}$/i.test(spec.k[s]) && spec.k[s] !== "000000") aim.k[s] = spec.k[s].toUpperCase();
+    return aim;
+  }
+  /** Equal only if everything is, the outlines' colors too. */
+  const same = (a, b) => code(a) === code(b) && outline(a, "P") === outline(b, "P") && outline(a, "A") === outline(b, "A");
+
   /** The crosshair standing still, in the middle of a 100 × 100 picture; [zoom]: pixels of the game per unit. */
   function shapes(aim, section, zoom = 1) {
     const v = key => +get(aim, section, key), fill = color(aim, section), out = [];
     const box = (x, y, w, h, opacity, line) => {
-      if (line > 0) out.push({ x: x - line, y: y - line, w: w + 2 * line, h: h + 2 * line, fill: "#000", opacity: v("o"), hole: { x, y, w, h } });
+      if (line > 0) out.push({ x: x - line, y: y - line, w: w + 2 * line, h: h + 2 * line, fill: outline(aim, section), opacity: v("o"), hole: { x, y, w, h } });
       out.push({ x, y, w, h, fill, opacity });
     };
     if (section === "S") { if (v("d")) { const r = v("s") * 1.5; out.push({ dot: true, r, fill, opacity: v("o") }); } }
@@ -60,11 +74,11 @@ const Aim = (() => {
       }
     }
     return out.map(s => s.dot ? html`<circle cx="50" cy="50" r="${s.r * zoom}" fill="${s.fill}" opacity="${s.opacity}"/>`
-      : s.hole ? html`<path fill-rule="evenodd" fill="#000" opacity="${s.opacity}" d="${rect(s, zoom)}${rect(s.hole, zoom)}"/>`
+      : s.hole ? html`<path fill-rule="evenodd" fill="${s.fill}" opacity="${s.opacity}" d="${rect(s, zoom)}${rect(s.hole, zoom)}"/>`
       : html`<path fill="${s.fill}" opacity="${s.opacity}" d="${rect(s, zoom)}"/>`);
   }
   const rect = (s, z) => `M${50 + s.x * z} ${50 + s.y * z}h${s.w * z}v${s.h * z}h${-s.w * z}z`;
   const picture = (aim, section = "P", zoom = 2) => html`<svg viewBox="0 0 100 100" shape-rendering="crispEdges" aria-hidden="true">${shapes(aim, section, zoom)}</svg>`;
 
-  return { parse, code, get, color, picture, COLORS, DEFAULTS, TEXT_KEYS };
+  return { parse, code, get, color, outline, full, from, same, picture, COLORS, DEFAULTS, TEXT_KEYS };
 })();

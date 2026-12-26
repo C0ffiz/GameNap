@@ -80,6 +80,24 @@ private class FakeRiot : Dispatcher() {
         return MockResponse(body = loadout.toString())
     }
     private val items = mapOf(Arsenal.CHROMA to listOf("b-c2"), Arsenal.SPRAY to listOf("spr-1", "spr-2"), Arsenal.CARD to listOf("card-1", "card-2"), Arsenal.TITLE to listOf("title-0", "title-1")) // no answer about flex
+    /** The player's settings, in the shape the real ones had on 2026-12-26. */
+    @Volatile var asGame = 0
+    @Volatile var gameLogin = true
+    @Volatile var keepsAims = true
+    @Volatile var saves = 0
+    fun aim(name: String, outline: Boolean = true): JsonObject {
+        fun color(r: Int, g: Int, b: Int) = obj("b" to b, "g" to g, "r" to r, "a" to 255)
+        fun line(length: Int, offset: Int) = obj("lineThickness" to 2, "lineLength" to length, "lineLengthVertical" to length, "lineOffset" to offset, "bAllowVertScaling" to false, "bShowMovementError" to false, "bShowShootingError" to true, "bShowMinError" to true, "opacity" to 0.800000011920929, "bShowLines" to true, "firingErrorScale" to 1, "movementErrorScale" to 1)
+        val main = obj("color" to color(0, 255, 255), "colorCustom" to color(1, 2, 3), "bUseCustomColor" to false, "bHasOutline" to outline, "outlineThickness" to 1, "outlineColor" to color(0, 0, 0), "outlineOpacity" to 0.5, "centerDotSize" to 2, "centerDotOpacity" to 1, "bDisplayCenterDot" to false, "bFadeCrosshairWithFiringError" to true, "bShowSpectatedPlayerCrosshair" to true, "bHideCrosshair" to false, "bFixMinErrorAcrossWeapons" to false, "innerLines" to line(6, 3), "outerLines" to line(2, 10))
+        return obj("primary" to main, "aDS" to main, "focusMode" to main, "sniper" to obj("centerDotColor" to color(255, 0, 0), "centerDotColorCustom" to color(255, 0, 0), "centerDotSize" to 1, "centerDotOpacity" to 0.75, "bDisplayCenterDot" to true, "bUseCustomCenterDotColor" to false), "bUsePrimaryCrosshairForADS" to true, "bUsePrimaryCrosshairForFocusMode" to true, "bUseCustomCrosshairOnAllPrimary" to false, "bUseAdvancedOptions" to false, "bScaleToResolution" to false, "profileName" to name)
+    }
+    fun aims(vararg names: String) = obj("currentProfile" to 1, "profiles" to names.map { aim(it) })
+    @Volatile var game = settingsWith(aims("Main", "Ranked"))
+    fun settingsWith(aims: JsonObject) = obj(
+        "actionMappings" to listOf(obj("name" to "Jump", "key" to "SpaceBar", "bindIndex" to 0)), "axisMappings" to emptyList<Any>(), "boolSettings" to listOf(obj("settingEnum" to "EAresBoolSettingName::ShowBlood", "value" to false)),
+        "floatSettings" to listOf(obj("settingEnum" to "EAresFloatSettingName::MouseSensitivity", "value" to 0.23100000619888306)), "intSettings" to emptyList<Any>(), "roamingSetttingsVersion" to 13, "settingsProfileData" to emptyList<Any>(), "settingsProfiles" to listOf("Default"),
+        "stringSettings" to listOf(obj("settingEnum" to "EAresStringSettingName::CrosshairColor", "value" to "(R=0,G=255,B=255,A=255)"), obj("settingEnum" to "EAresStringSettingName::SavedCrosshairProfileData", "value" to aims.toString()), obj("settingEnum" to "EAresStringSettingName::VoiceDevice", "value" to "Fone \"é\" ❤")),
+    )
     val chat = FakeChat()
     val server = MockWebServer().apply { dispatcher = this@FakeRiot; start() }
     private val url = server.url("/").toString().trimEnd('/')
@@ -144,6 +162,10 @@ private class FakeRiot : Dispatcher() {
         return when {
             path == "/authorize" -> {
                 assertEquals(cookies, request.headers["Cookie"])
+                if (request.url.queryParameter("client_id") == "riot-client") {
+                    asGame++
+                    return MockResponse.Builder().code(303).addHeader("Location", if (gameLogin) "http://localhost/redirect#access_token=game&id_token=id&expires_in=3600" else "https://authenticate.riotgames.com/login?client_id=riot-client").build()
+                }
                 if ("lol_region" in request.url.queryParameter("scope").orEmpty()) {
                     wider = "wide"
                     return MockResponse.Builder().code(303).addHeader("Location", "https://playvalorant.com/opt_in#access_token=wide&id_token=id&expires_in=3600").build()
@@ -177,6 +199,12 @@ private class FakeRiot : Dispatcher() {
                 obj("uuid" to "gone", "displayName" to "Old", "content" to obj("relationType" to "Event", "relationUuid" to "past", "chapters" to emptyList<Any>())))
             path == "/catalog/events" -> list(obj("uuid" to "party", "startTime" to at(-5), "endTime" to at(50)), obj("uuid" to "past", "startTime" to at(-90), "endTime" to at(-50)))
             path == "/catalog/missions" -> list(obj("uuid" to "mis", "title" to "Cause dano", "type" to "EAresMissionType::Weekly", "xpGrant" to 16200, "progressToComplete" to 8000))
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" && authorization == "Bearer game" -> MockResponse(body = obj("type" to "Ares.PlayerSettings", "data" to GameSettings.close(game), "modified" to 1).toString())
+            path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/savePreference" && authorization == "Bearer game" && request.method == "PUT" -> {
+                val sent = json.parseToJsonElement(request.body!!.utf8()); assertEquals("Ares.PlayerSettings", sent.str("type"))
+                saves++; if (keepsAims) game = GameSettings.open(sent.str("data")!!)
+                MockResponse(body = """{"data":"ok"}""")
+            }
             path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" -> if (authorization == "Bearer wide" && wider == "wide") MockResponse(body = "{\"data\":\"secret...\"}".take(20)) else MockResponse(code = 403, body = "denied")
             path.startsWith("/catalog/") -> MockResponse(body = """{"data":[]}""")
             authorization != "Bearer token-$tokens" -> MockResponse(code = 400, body = """{"httpStatus":400,"errorCode":"BAD_CLAIMS"}""")
@@ -600,6 +628,50 @@ class ValorantTest {
         assertTrue(names("card", false).all { it.endsWith("true") }); assertTrue(names("card", true).size > names("card", false).size); assertTrue(names("card", true).last().endsWith("false"))
         assertTrue(names("vandal-gun", true).any { it.endsWith("false") }); assertTrue(names("vandal-gun", false).none { it.endsWith("false") })
         assertEquals("https://x/s2.gif", (ask("gear", "place" to "expression", "all" to true) as JsonArray).first { it.str("name") == "Spray 2" }.str("moving"))
+    }
+
+    @Test fun `puts a crosshair with two colors in the game and touches nothing else`() {
+        signIn()
+        fun error(method: String, vararg args: Pair<String, Any?>) = runCatching { ask(method, *args) }.exceptionOrNull()?.message
+        assertEquals("only with the owner's permission", "aim_consent", error("aims")); assertEquals(0, riot.asGame)
+        runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
+        val mine = ask("aims")
+        assertEquals(listOf("Main", "Ranked"), mine.arr("list").map { it.str("name") }); assertEquals(listOf("1", "true", "false"), listOf("current", "room", "undo").map { mine.str(it) })
+        val read = mine.arr("list")[0]
+        assertEquals(listOf("5", "6", "3", "1", "7", "000000"), listOf(read.obj("P").str("c"), read.obj("P").str("0l"), read.obj("P").str("0o"), read.obj("").str("p"), read.obj("S").str("c"), read.obj("k").str("P")))
+
+        val before = riot.game
+        val spec = obj("" to obj("s" to 0, "p" to 1), "P" to obj("c" to 8, "u" to "FF00B4FF", "h" to 1, "t" to 2, "o" to 1, "0b" to 1, "0l" to 5, "0a" to 7, "1b" to 0), "A" to obj("c" to 1), "S" to obj("d" to 0, "c" to 7), "k" to obj("P" to "00FF00", "A" to "000000"))
+        val after = ask("sendAim", "aim" to spec, "name" to "Two colors", "at" to -1)
+        assertEquals(listOf("2", "true"), listOf("current", "undo").map { after.str(it) })
+        val aims = GameSettings.aims(riot.game)!!
+        assertEquals(listOf("Main", "Ranked", "Two colors"), aims.arr("profiles").map { it.str("profileName") }); assertEquals("the others stay as they were", GameSettings.aims(before)!!.arr("profiles"), aims.arr("profiles").take(2))
+        val sent = aims.arr("profiles")[2]
+        assertEquals(listOf(255, 0, 180) to listOf(0, 255, 0), listOf("r", "g", "b").map { sent.obj("primary").obj("colorCustom").int(it) } to listOf("r", "g", "b").map { sent.obj("primary").obj("outlineColor").int(it) })
+        assertEquals(listOf(true, true, true), listOf(sent.obj("primary").bool("bUseCustomColor"), sent.bool("bUseAdvancedOptions"), sent.obj("primary").bool("bShowSpectatedPlayerCrosshair")))
+        assertEquals("opacity can't be more than all of it", 1.0, sent.obj("primary").obj("innerLines").prim("opacity")!!.content.toDouble(), 0.0); assertEquals(false, sent.obj("primary").obj("outerLines").bool("bShowLines")); assertEquals(false, sent.obj("sniper").bool("bDisplayCenterDot"))
+        fun rest(settings: JsonObject) = JsonObject(settings - "stringSettings") to settings.arr("stringSettings").filter { "rosshair" !in it.str("settingEnum")!! }
+        assertEquals("keys, sensitivity and the rest: to the letter", rest(before).toString(), rest(riot.game).toString())
+        assertEquals("the old color setting follows the one in use, and none is added", listOf("(R=255,G=0,B=180,A=255)", 3), listOf(riot.game.arr("stringSettings")[0].str("value"), riot.game.arr("stringSettings").size))
+
+        // in the place of another, which must still be there
+        assertEquals("aim_moved", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Other"))
+        ask("sendAim", "aim" to spec, "name" to "", "at" to 0, "was" to "Main")
+        assertEquals(listOf("Main", "Ranked", "Two colors"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
+        ask("undoAim"); assertEquals(aims, GameSettings.aims(riot.game)); ask("undoAim"); assertEquals(0, GameSettings.aims(riot.game)!!.int("currentProfile"))
+
+        val saves = riot.saves
+        riot.loop = "MENUS"; assertEquals("the game would write over it", "aim_open", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); riot.loop = ""
+        riot.game = riot.settingsWith(riot.aims(*Array(15) { "Aim $it" })); assertEquals("aim_full", error("sendAim", "aim" to spec, "name" to "x", "at" to -1)); assertEquals(saves, riot.saves)
+        riot.keepsAims = false; assertEquals("Riot said yes but kept the old one", "aim_refused", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Aim 0"))
+        assertFalse("nothing of the settings in what the screens get or in the log", listOf("MouseSensitivity", "SpaceBar", "Bearer").any { it in v.toString() || it in app.snapshot("log").toString() })
+        assertEquals("one pass for all of it", 1, riot.asGame)
+    }
+
+    @Test fun `an account Riot asks to sign in again says so`() {
+        signIn(); riot.gameLogin = false
+        runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
+        assertEquals("aim_login", runCatching { ask("aims") }.exceptionOrNull()?.message); assertTrue("the account stays", v.bool("loggedIn")!!)
     }
 
     @Test fun `the guide has the places of each map`() {

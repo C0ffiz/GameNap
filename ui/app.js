@@ -622,17 +622,34 @@ function aimLines(section, n) {
       ${aimSlider(section, n + "o", t("a_offset"), 0, n ? 40 : 20, 1)}${aimSlider(section, n + "a", t("a_opacity"), 0, 1, 0.05)}${aimSwitch(section, n + "m", t("a_moving"))}${aimSwitch(section, n + "f", t("a_firing"))}` : ""}</section>`;
 }
 /** Making a crosshair: the game takes its code, so this works without touching the account. */
+/** A kept crosshair: its code, plus the outline colors the code can't carry. */
+const aimOf = x => { const aim = Aim.parse(x.code); if (aim) for (const [k, v] of [["P", x.outline], ["A", x.ads]]) if (v) aim.k[k] = v; return aim; };
+/** The crosshairs in the game, and where this one goes. */
+function aimGameSheet() {
+  const g = ui.aimGame, close = html`<button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button>`, head = html`<div class="row"><div class="grow"><h2>${t("a_send")}</h2><div class="muted small clip">${S.valorant.name}#${S.valorant.tag}</div></div>${close}</div>`;
+  if (!S.settings.valorant.aim) return html`<div role="dialog" aria-label="${t("a_send")}">${head}<div class="scroll stack"><p>${t("a_allow_what")}</p><div class="note">${icon("alert", "sm")}<div>${t("a_allow_risk")}</div></div></div><button class="btn primary wide" data-act="aimAllow">${t("a_allow")}</button></div>`;
+  if (g.error) return html`<div role="dialog" aria-label="${t("a_send")}">${head}${empty("alert", g.error)}<button class="btn wide" data-act="aimGame">${t("a_again")}</button></div>`;
+  if (!g.list) return html`<div role="dialog" aria-label="${t("a_send")}">${head}${empty("refresh", t("loading"))}</div>`;
+  const row = (x, i) => html`<button class="row aim-row ${g.at === i ? "on" : ""}" style="width:100%" data-key="g${i}" data-act="aimPlace" data-arg="${i}" aria-pressed="${g.at === i}"><span class="aims one"><span class="dark">${Aim.picture(Aim.from(x), "P", 2.4)}</span></span><span class="grow"><b class="clip">${x.name || t("v_none")}</b>${i === g.current && html`<span class="muted small">${t("a_using")}</span>`}</span>${g.at === i && icon("check", "sm")}</button>`;
+  return html`<div role="dialog" aria-label="${t("a_send")}">${head}<div class="muted small">${t(g.room ? "a_where" : "a_full")}</div>
+    <div class="scroll"><div class="list">${g.room && html`<button class="row aim-row ${g.at === -1 ? "on" : ""}" style="width:100%" data-act="aimPlace" data-arg="-1" aria-pressed="${g.at === -1}"><span class="aims one"><span class="dark">${Aim.picture(ui.aim, "P", 2.4)}</span></span><b class="grow">${t("a_new")}</b>${g.at === -1 && icon("check", "sm")}</button>`}${g.list.map(row)}</div></div>
+    <form class="stack" data-submit="aimSend"><label class="stack tight"><span class="small">${t("name")}</span><input class="field" name="label" maxlength="32" value="${g.name}" autocomplete="off" data-keep data-key="n${g.at}"></label>
+      <button class="btn primary wide" ${raw(g.busy || g.at === null ? "disabled" : "")}>${g.busy ? `${t("a_sending")}…` : g.at === null ? t("a_choose") : g.at < 0 ? t("a_add") : t("a_replace", g.list[g.at].name || t("v_none"))}</button></form>
+    <div class="pair">${g.at !== null && g.at >= 0 ? html`<button class="btn" data-act="aimEdit" data-arg="${g.at}">${t("a_edit")}</button>` : ""}${g.undo && html`<button class="btn" data-act="aimUndo" ${raw(g.busy ? "disabled" : "")}>${t("a_undo")}</button>`}</div>
+    <div class="muted small">${t("a_send_note")}</div></div>`;
+}
 function valAim() {
-  const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
+  const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], line = Aim.outline(aim, at), two = ["P", "A"].some(x => Aim.outline(aim, x) !== "#000000"), custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
   return html`<div class="row"><button class="icon-btn" data-act="closeAim" aria-label="${t("back")}">${icon("back")}</button><h2 class="grow">${t("a_title")}</h2></div>
     <div class="aims stay">${["sky", "wall", "dark"].map(x => html`<span class="${x}">${Aim.picture(aim, at)}</span>`)}</div>
-    <section class="card stack"><code class="small">${code}</code><div class="pair"><button class="btn primary" data-act="aimCopy">${t("a_copy")}</button><button class="btn" data-act="sheet" data-arg="aim">${t("a_paste")}</button></div><div class="muted small">${t("a_how")}</div></section>
-    <div class="chips line">${saved.map((x, i) => { const a = Aim.parse(x.code); return a && html`<button class="chip aim ${x.code === code ? "on" : ""}" data-act="aimLoad" data-arg="${i}">${Aim.picture(a, "P", 2.4)}<span class="clip">${x.name}</span></button>`; })}<button class="chip" data-act="sheet" data-arg="aimSave">${icon("plus", "sm")}${t("save")}</button></div>
+    <button class="btn primary wide" data-act="aimGame">${icon("play", "sm")}${t("a_send")}</button>
+    <section class="card stack"><code class="small">${code}</code><div class="pair"><button class="btn" data-act="aimCopy">${t("a_copy")}</button><button class="btn" data-act="sheet" data-arg="aim">${t("a_paste")}</button></div><div class="muted small">${t(two ? "a_how_two" : "a_how")}</div></section>
+    <div class="chips line">${saved.map((x, i) => { const a = aimOf(x); return a && html`<button class="chip aim ${Aim.same(a, aim) ? "on" : ""}" data-act="aimLoad" data-arg="${i}">${Aim.picture(a, "P", 2.4)}<span class="clip">${x.name}</span></button>`; })}<button class="chip" data-act="sheet" data-arg="aimSave">${icon("plus", "sm")}${t("save")}</button></div>
     ${seg("aimAt", at, [["P", t("a_main")], ["A", t("a_ads")], ["S", t("a_sniper")]])}
     ${at !== "P" && html`<section class="card">${at === "A" ? setting(t("a_same"), "", toggle(Aim.get(aim, "", "p"), "aimSame", t("a_same"))) : aimSwitch("S", "d", t("a_dot"))}</section>`}
     ${own && html`<section class="card stack"><b>${t("a_color")}</b><div class="looks wrap">${Aim.COLORS.map((c, i) => html`<button class="${Aim.get(aim, at, "c") === i ? "on" : ""}" data-act="aimColor" data-arg="${i}" aria-label="#${c}" ${raw(`style="background:#${c}"`)}></button>`)}<label class="own ${custom ? "on" : ""}" aria-label="${t("a_custom")}"><input type="color" value="${Aim.color(aim, at).toLowerCase()}" data-aim="${at}|${Aim.TEXT_KEYS[at]}"></label></div>
       ${at === "S" ? html`${aimSlider("S", "s", t("a_size"), 0, 4, 0.1)}${aimSlider("S", "o", t("a_opacity"), 0, 1, 0.05)}` : ""}</section>
-    ${at !== "S" && html`<section class="card stack">${aimSwitch(at, "h", t("a_outline"))}${Aim.get(aim, at, "h") ? html`${aimSlider(at, "t", t("a_thickness"), 1, 6, 1)}${aimSlider(at, "o", t("a_opacity"), 0, 1, 0.05)}` : ""}</section>
+    ${at !== "S" && html`<section class="card stack">${aimSwitch(at, "h", t("a_outline"))}${Aim.get(aim, at, "h") ? html`<div class="looks wrap">${["000000", ...Aim.COLORS].map(c => html`<button class="${line === "#" + c ? "on" : ""}" data-act="aimLine" data-arg="${c}" aria-label="${t("a_outline")} #${c}" ${raw(`style="background:#${c}"`)}></button>`)}<label class="own ${["000000", ...Aim.COLORS].includes(line.slice(1)) ? "" : "on"}" aria-label="${t("a_outline")}: ${t("a_custom")}"><input type="color" value="${line.toLowerCase()}" data-aim="k|${at}"></label></div>${aimSlider(at, "t", t("a_thickness"), 1, 6, 1)}${aimSlider(at, "o", t("a_opacity"), 0, 1, 0.05)}` : ""}</section>
       <section class="card stack">${aimSwitch(at, "d", t("a_dot"))}${Aim.get(aim, at, "d") ? html`${aimSlider(at, "z", t("a_size"), 1, 6, 1)}${aimSlider(at, "a", t("a_opacity"), 0, 1, 0.05)}` : ""}</section>${aimLines(at, 0)}${aimLines(at, 1)}`}`}`;
 }
 function valGear() {
@@ -643,7 +660,7 @@ function valGear() {
   return html`<section class="stack"><div class="row"><h2 class="grow">${t("v_presets")}</h2>${shareButton("gear")}${l.canUndo && html`<button class="btn slim" data-act="gearUndo">${t("undo")}</button>`}</div>
       <div class="chips line">${l.presets.map(p => html`<button class="chip ${p.on ? "on" : ""}" data-act="preset" data-arg="${p.id}"><span class="clip">${p.name}</span></button>`)}<button class="chip" data-act="preset">${icon("plus", "sm")}${t("v_preset_new")}</button></div>
       <button class="btn wide" data-act="shuffleSheet">${icon("refresh", "sm")}${t("v_shuffle")}</button></section>
-    <section class="card flush list">${place(t("v_card"), l.card, "card")}${place(t("v_title"), l.title, "title")}<button class="row" style="width:100%" data-act="aim"><span class="aims one"><span class="dark">${Aim.picture(Aim.parse(((S.settings.crosshairs || [])[0] || { code: "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0" }).code), "P", 2.4)}</span></span><span class="grow"><b>${t("a_title")}</b><span class="muted small">${t("a_pitch")}</span></span>${icon("chevron", "sm")}</button></section>
+    <section class="card flush list">${place(t("v_card"), l.card, "card")}${place(t("v_title"), l.title, "title")}<button class="row" style="width:100%" data-act="aim"><span class="aims one"><span class="dark">${Aim.picture(aimOf((S.settings.crosshairs || [])[0] || {}) || Aim.parse("0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"), "P", 2.4)}</span></span><span class="grow"><b>${t("a_title")}</b><span class="muted small">${t("a_pitch")}</span></span>${icon("chevron", "sm")}</button></section>
     <section class="stack"><h2>${t("v_wheel")}</h2><div class="wheel">${l.wheel.map((x, i) => html`<button data-act="gear" data-arg="expression|${i}" aria-label="${t("v_wheel")} ${i + 1}: ${x.name}">${x.image && html`<img src="${x.image}" alt="" loading="lazy">`}</button>`)}</div></section>
     ${[...new Set(l.guns.map(g => g.kind))].map(kind => html`<section class="stack" data-key="k${kind}"><h2>${TEXT["g_" + kind] ? t("g_" + kind) : kind}</h2><div class="skins">${l.guns.filter(g => g.kind === kind).map(g => html`<button class="skin" ${tierStyle(g.tier)} data-key="g${g.id}" data-act="gear" data-arg="${g.id}">
       ${g.buddy && g.buddy.image && html`<img class="charm" src="${g.buddy.image}" alt="${g.buddy.name}" loading="lazy">`}<img src="${g.image}" alt="" loading="lazy"><b class="clip2 small">${g.name}</b>${!g.name.includes(g.weapon) && html`<span class="muted small">${g.weapon}</span>`}</button>`)}</div></section>`)}
@@ -926,9 +943,10 @@ function sheetView() {
   if (ui.sheet === "shuffle") return shuffleSheet();
   if (ui.sheet === "map") return mapSheet();
   if (ui.sheet === "preset") return presetSheet();
+  if (ui.sheet === "aimGame") return aimGameSheet();
   if (ui.sheet === "aim" || ui.sheet === "aimSave") { const save = ui.sheet === "aimSave"; return html`<div role="dialog" aria-label="${t(save ? "save" : "a_paste")}"><div class="row"><h2 class="grow">${t(save ? "a_save" : "a_paste")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <form class="stack" data-submit="${save ? "aimSave" : "aimPaste"}"><label class="stack tight"><span>${t(save ? "name" : "a_code")}</span><input class="field" name="label" maxlength="${save ? 24 : 600}" placeholder="${save ? "" : "0;P;c;5;h;0;…"}" autocomplete="off" autocapitalize="off" data-keep></label><button class="btn primary wide">${t(save ? "save" : "a_use")}</button></form>
-    ${save && (S.settings.crosshairs || []).some(x => x.code === Aim.code(ui.aim)) && html`<button class="btn wide danger" data-act="aimDelete">${t("a_delete")}</button>`}</div>`; }
+    ${save && (S.settings.crosshairs || []).some(x => aimOf(x) && Aim.same(aimOf(x), ui.aim)) && html`<button class="btn wide danger" data-act="aimDelete">${t("a_delete")}</button>`}</div>`; }
   if (ui.sheet === "add") return html`<div role="dialog" aria-label="${t("add_account")}"><div class="row"><div class="grow"><h2>${t("add_account")}</h2><div class="muted small">${t(ui.addOf ? "add_store_hint" : "add_account_hint")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <div class="scroll"><div class="list">${Object.keys(ui.addOf ? SHOPS : SERVICES).map(id => html`<button class="row" style="width:100%" data-act="addAccount" data-arg="${id}">${badge(id)}<span class="grow"><b>${SERVICES[id]}</b><span class="muted small clip2">${accounts(id).length ? accounts(id).map(a => a.name).join(", ") : ui.addOf ? t("shop_what_" + id) : t("s_signed_out")}</span></span>${icon("chevron", "sm")}</button>`)}</div></div></div>`;
   if (ui.sheet === "account") {
@@ -1096,17 +1114,30 @@ const ACTIONS = {
     const r = card.getBoundingClientRect();
     if (engine.native && engine.native.share) engine.native.share(r.x, r.y, r.width, r.height); else toast(t("s9_phone"));
   },
-  aim() { const first = (S.settings.crosshairs || [])[0]; ui.aim = Aim.parse(first ? first.code : "0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },
+  aim() { const first = (S.settings.crosshairs || [])[0]; ui.aim = first && aimOf(first) || Aim.parse("0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },
   closeAim() { ui.aim = null; }, aimAt(v) { ui.aimAt = v; },
   aimSet(on, arg) { const [section, key] = arg.split("|"); if (section === "S" || section === "A") ui.aim[""].s = 1; ui.aim[section][key] = +on; },
   /** Aiming down sights with a crosshair of its own starts as a copy. */
   aimSame(on) { ui.aim[""].s = 1; ui.aim[""].p = +on; if (!on && !Object.keys(ui.aim.A).length) ui.aim.A = { ...ui.aim.P }; },
   aimColor(i) { ui.aim[ui.aimAt].c = +i; if (ui.aimAt !== "P") ui.aim[""].s = 1; },
   aimCopy() { copy(Aim.code(ui.aim)); },
-  aimLoad(i) { ui.aim = Aim.parse(S.settings.crosshairs[i].code); },
+  aimLoad(i) { ui.aim = aimOf(S.settings.crosshairs[i]); },
+  aimLine(c) { if (ui.aimAt === "A") ui.aim[""].s = 1; if (c === "000000") delete ui.aim.k[ui.aimAt]; else ui.aim.k[ui.aimAt] = c; },
+  async aimGame() {
+    const mine = ui.aimGame = { at: null, name: "" }; openSheet("aimGame"); render(); if (!S.settings.valorant.aim) return;
+    try { const g = await engine.call("valorant.aims"); Object.assign(mine, g, { at: g.room ? -1 : null }); } catch (e) { mine.error = TEXT["x_" + e.message] ? t("x_" + e.message) : e.message; }
+  },
+  async aimAllow() { const go = keep(); await set({ valorant: { aim: true } }); return go(() => ACTIONS.aimGame()); },
+  aimPlace(i) { const g = ui.aimGame; g.at = +i; g.name = g.at < 0 ? "" : g.list[g.at].name; },
+  aimEdit(i) { ui.aim = Aim.from(ui.aimGame.list[i]); ui.aimAt = "P"; ACTIONS.sheet(); },
+  async aimSend(form) {
+    const g = ui.aimGame, at = g.at; if (at === null || g.busy) return; g.busy = true; g.name = form.label.value; render();
+    try { Object.assign(g, await engine.call("valorant.sendAim", { aim: Aim.full(ui.aim), name: g.name, at, was: at < 0 ? "" : g.list[at].name })); g.at = g.current; g.name = g.list[g.current].name; toast(t("a_sent")); } finally { g.busy = false; }
+  },
+  async aimUndo() { const g = ui.aimGame; g.busy = true; render(); try { Object.assign(g, await engine.call("valorant.undoAim")); g.at = null; g.name = ""; toast(t("undone")); } finally { g.busy = false; } },
   aimPaste(form) { const aim = Aim.parse(form.label.value); if (!aim) return toast(t("a_bad")); ui.aim = aim; ACTIONS.sheet(); },
-  aimSave(form) { const code = Aim.code(ui.aim), list = S.settings.crosshairs || []; ACTIONS.sheet(); return set({ crosshairs: [{ name: form.label.value.trim() || `${t("a_title")} ${list.length + 1}`, code }, ...list.filter(x => x.code !== code)].slice(0, 40) }); },
-  aimDelete() { const code = Aim.code(ui.aim); ACTIONS.sheet(); return set({ crosshairs: S.settings.crosshairs.filter(x => x.code !== code) }); },
+  aimSave(form) { const code = Aim.code(ui.aim), list = S.settings.crosshairs || [], mine = ui.aim; ACTIONS.sheet(); return set({ crosshairs: [{ name: form.label.value.trim() || `${t("a_title")} ${list.length + 1}`, code, outline: mine.k.P || "", ads: mine.k.A || "" }, ...list.filter(x => !aimOf(x) || !Aim.same(aimOf(x), mine))].slice(0, 40) }); },
+  aimDelete() { const mine = ui.aim; ACTIONS.sheet(); return set({ crosshairs: S.settings.crosshairs.filter(x => !aimOf(x) || !Aim.same(aimOf(x), mine)) }); },
   /** `weapon`, `weapon|skin to start from`, `card`, `title` or `expression|slot`. */
   async gear(arg) {
     const [place, extra] = arg.split("|"), l = S.valorant.loadout, mine = ui.gear = { place };
@@ -1247,6 +1278,7 @@ document.addEventListener("change", e => { const d = e.target.dataset; if (d.cha
 document.addEventListener("input", e => {
   if (!e.target.dataset.aim) return;
   const [section, key] = e.target.dataset.aim.split("|"), color = e.target.type === "color";
+  if (section === "k") return as(e.target, () => { ACTIONS.aimLine(e.target.value.slice(1).toUpperCase()); render(); });
   as(e.target, () => { const mine = ui.aim[section]; if (color) { mine.c = 8; mine[key] = e.target.value.slice(1).toUpperCase() + "FF"; } else mine[key] = +e.target.value; if (section !== "P") ui.aim[""].s = 1; });
   render();
 });

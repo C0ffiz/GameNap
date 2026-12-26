@@ -142,11 +142,13 @@ Valorant
   Cookie12734/valorant-daily-drop, which copied the game client's order. Bundle items aren't for sale here: their offer id is the same with and without the discount, so the price charged is unknown.
 - Loadout (`dress`): read it again, change only our fields, send the whole document back (unknown fields must survive) and check that it stayed.
   A buddy is a copy (`InstanceID`): one copy, one gun. Path v3; v2 is gone. Tests on a real account must be undone right after.
-- The web sign-in's token can't read or write the game's settings (403, even with more permissions): a crosshair goes to the game as a code. Mail, party, chat and
-  penalties do work with it (checked on six accounts).
+- The web sign-in's token does mail, party, chat and penalties, but gets 403 from the game's settings. Those answer to a token asked as `client_id=riot-client` with the
+  same cookies (`RiotSession.settings`, checked on a phone): only for accounts whose owner allowed it (`Settings.valorant.aim`), and only for the crosshairs.
+  `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed; the game must be
+  closed (it writes its own copy on exit). 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
 - Chat: the token goes only to a `*.riotgames.com` server whose certificate matches (`endpointIdentificationAlgorithm`). While connected, friends see the account online.
 - `CatalogData.NOW` goes up whenever the catalogue keeps something new, or phones keep the old file.
-- Buying, the loadout, the party, friends and deleting mail are the only writes, each from a tap. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
+- Buying, the loadout, the party, friends, crosshairs and deleting mail are the only writes, each from a tap. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
   matches, faked ranks/titles or names of players who hide them. The account's owner decides anything beyond reading.
 - Riot's answer (`playvalorant.com/opt_in#access_token=…`) is on the address for a moment: `StoreActivity` takes it from the navigation callbacks.
 - Renewal needs "Stay signed in" ticked, and the `Set-Cookie` of every renewal written back, or the next one fails.

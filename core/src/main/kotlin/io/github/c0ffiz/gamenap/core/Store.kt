@@ -77,13 +77,15 @@ data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = tru
 data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true, val live: Boolean = false,
     /** Stay connected to the friends' chat with the app closed; [tell]: whose arrival is told. */
     val friends: Boolean = false, val tell: List<String> = emptyList(),
+    /** The owner allowed reading and changing the crosshairs kept in the game's own settings. */
+    val aim: Boolean = false,
 )
 
 @Serializable
 data class StoreSettings(val autoClaim: Boolean = true)
 
 @Serializable
-data class Crosshair(val name: String, val code: String)
+data class Crosshair(val name: String, val code: String, /** Outline colors, `RRGGBB`: the game has them, its codes don't. */ val outline: String = "", val ads: String = "")
 
 @Serializable
 data class Settings(

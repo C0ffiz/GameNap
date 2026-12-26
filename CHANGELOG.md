@@ -3,6 +3,16 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.6.0
+
+- VALORANT: send a crosshair straight to the game, with one color for the crosshair and another for the outline
+- See the crosshairs already in the game, open them in the editor, replace one, and undo
+
+**Português**
+
+- VALORANT: envie a mira direto para o jogo, com uma cor para a mira e outra para o contorno
+- Veja as miras que já estão no jogo, abra no editor, substitua uma e desfaça
+
 ## 2.5.0
 
 - VALORANT live: party, queue and agent select, everybody's rank, and a notice when a match is found or ends

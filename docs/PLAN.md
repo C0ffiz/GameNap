@@ -6,7 +6,7 @@ Steam, widget geral) ficaram de fora por escolha dele.
 
 **Onde parou (26/12):** etapas 0 a 10 prontas e juntas na main como 2.5.0. Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, importar no
 jogo um código de mira, abrir uma conversa com amigo, a janela do sorteio e os widgets (a sessão do PC só faz os três últimos com o ok dele).
-Falta decidir: entrar como Riot Client para enviar a mira direto (etapa 2). O resto está nas caixas vazias.
+Depois disso veio a 2.6.0: mira enviada direto (etapa 2). O resto está nas caixas vazias.
 
 Como trabalhar: uma etapa por vez, na ordem. Cada uma termina com testes (`tools/dev.sh test`), capturas olhadas, commit e push no branch de
 desenvolvimento, e a caixa marcada aqui com o que ficou de fora. Main só com o usuário aprovando. Compra nunca é testada; mudança em conta
@@ -32,9 +32,9 @@ RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a 
 - [x] Código do jogo (`0;P;c;5;h;0;…`): gerar, colar e copiar. Funciona sempre, sem API: no jogo, Configurações > Mira > Importar código.
 - [x] Miras guardadas no celular, com nome (`Settings.crosshairs`). [ ] As do próprio jogo, se a sondagem permitir ler.
 - [ ] Conferir no jogo um código feito no app (principal, ADS e sniper): o formato veio de outro projeto.
-- [x] Enviar direto para a conta: **não dá** com o login da web. As configurações respondem 403 com o token atual e com mais permissões (celular,
-      26/12, 6 contas). O ValorantCC pega o token do Riot Client aberto no PC. Só entrando como o próprio Riot Client (por QR, client id
-      `riot-client`) haveria acesso; é imitar o cliente oficial, e o usuário precisa decidir. Fica o código para importar.
+- [x] Enviar direto para a conta, com a cor da mira e a do contorno (que o código não leva). O token da web recebe 403; o pedido como
+      `client_id=riot-client`, com os mesmos cookies, recebe 200 (celular, conta 1, 26/12: a conta tinha 15 miras). Só com a permissão do dono da conta
+      (`Settings.valorant.aim`). Substitui ou adiciona, abre as do jogo no editor, desfaz. [ ] Conferir no celular a gravação e, no jogo, as duas cores.
 
 Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar crédito):
 - `GET/PUT https://player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings` e `…/savePreference`

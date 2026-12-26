@@ -69,7 +69,7 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, va
     }
 
     fun forget() {
-        access = null
+        access = null; game = null
         host.secrets.set("riot.id", null)
         host.secrets.set("riot.region", null)
     }
@@ -93,10 +93,10 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, va
     }
 
     /** What a browser does when it comes back to the page, without loading it. */
-    private suspend fun renewOverHttp(login: String = LOGIN): Map<String, String>? {
+    private suspend fun renewOverHttp(login: String = LOGIN, home: String = HOME): Map<String, String>? {
         val cookies = pages?.cookies(urls.auth) ?: return null
         val answer = runCatching { host.http.request("GET", login, mapOf("Cookie" to cookies, "User-Agent" to BROWSER), maxTries = 2, followRedirects = false, base = urls.auth) }.getOrNull() ?: return null
-        val found = fragment(answer.location.orEmpty()) ?: return null
+        val found = fragment(answer.location.orEmpty(), home) ?: return null
         pages.keepCookies(urls.auth, answer.setCookies) // they are renewed too, or the session would end in a week
         return found
     }
@@ -131,6 +131,32 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, va
         val pas = answer.body.trim().trim('"')
         val claims = pas.split('.').getOrNull(1)?.replace('-', '+')?.replace('_', '/')?.decodeBase64()?.utf8()?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
         return ChatPass(token, pas, claims.str("affinity") ?: throw IOException("the chat's sign-in says no server"))
+    }
+
+    private class GamePass(val access: String, val entitlement: String, val until: Long)
+    private var game: GamePass? = null
+
+    /**
+     * The game's settings answer only to Riot's own program, so the token for them is asked the way that program asks, with the
+     * sign-in the account already has here. Only for an account whose owner allowed it.
+     */
+    private suspend fun gamePass(): GamePass? {
+        game?.takeIf { System.currentTimeMillis() < it.until }?.let { return it }
+        ready()
+        val found = turn.withLock { renewOverHttp(GAME_LOGIN, GAME_HOME) } ?: return null
+        val token = found.getValue("access_token")
+        val answer = host.http.request("POST", "${urls.entitlements}/api/token/v1", mapOf("Authorization" to "Bearer $token"), "{}", maxTries = 2)
+        val pass = runCatching { json.parseToJsonElement(answer.body).str("entitlements_token") }.getOrNull() ?: throw IOException("HTTP ${answer.status}: no entitlement")
+        return GamePass(token, pass, System.currentTimeMillis() + minOf(found["expires_in"]?.toLongOrNull() ?: 3600, 3600) * 1000 - 5 * 60_000).also { game = it }
+    }
+
+    /** A request to the game's settings; null: Riot wants the account to sign in again. */
+    suspend fun settings(method: String, path: String, body: String? = null): HttpResponse? {
+        val pass = gamePass() ?: return null
+        val headers = mapOf("Authorization" to "Bearer ${pass.access}", "X-Riot-Entitlements-JWT" to pass.entitlement, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
+        val answer = host.http.request(method, urls.server(GameSettings.SERVER) + path, headers, body, maxTries = 3, once = method != "GET")
+        if (!answer.ok) game = null
+        return answer
     }
 
     /** One of Riot's player endpoints; [path] may use `{me}`. */
@@ -189,14 +215,17 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, va
     companion object {
         private val CLUSTERS = mapOf("na" to "usw2", "eu" to "euc1", "ap" to "apse1", "kr" to "apne1")
         const val LOGIN = "/authorize?redirect_uri=https%3A%2F%2Fplayvalorant.com%2Fopt_in&client_id=play-valorant-web-prod&response_type=token%20id_token&nonce=1&scope=account%20openid"
+        private const val HOME = "https://playvalorant.com/"
+        private const val GAME_HOME = "http://localhost/redirect"
+        private const val GAME_LOGIN = "/authorize?redirect_uri=http%3A%2F%2Flocalhost%2Fredirect&client_id=riot-client&response_type=token%20id_token&nonce=1&scope=account%20openid%20link%20ban%20lol_region"
         private const val BROWSER = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
 
         /** {"platformType":"PC",…}: Riot's store answers only to a platform it knows. */
         private const val PLATFORM = "ew0KCSJwbGF0Zm9ybVR5cGUiOiAiUEMiLA0KCSJwbGF0Zm9ybU9TIjogIldpbmRvd3MiLA0KCSJwbGF0Zm9ybU9TVmVyc2lvbiI6ICIxMC4wLjE5MDQyLjEuMjU2LjY0Yml0IiwNCgkicGxhdGZvcm1DaGlwc2V0IjogIlVua25vd24iDQp9"
 
         /** The tokens in the address Riot sends the browser back to; only from that address. */
-        fun fragment(url: String): Map<String, String>? {
-            if (!url.startsWith("https://playvalorant.com/")) return null
+        fun fragment(url: String, home: String = HOME): Map<String, String>? {
+            if (!url.startsWith(home)) return null
             val values = url.substringAfter('#', "").split('&').associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
             return values.takeIf { !it["access_token"].isNullOrEmpty() }
         }

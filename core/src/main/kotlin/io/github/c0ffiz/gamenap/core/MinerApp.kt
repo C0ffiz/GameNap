@@ -445,6 +445,9 @@ class MinerApp(
             "valorant.bell" -> { valorant.friends.bell(args.str("id")!!, args.bool("on") == true); JsonNull }
             "valorant.party" -> { valorant.live.act(args.str("what")!!, args.str("value").orEmpty()); JsonNull }
             "valorant.mapPreset" -> { valorant.mapPreset(args.str("map")!!, args.str("preset").orEmpty()); JsonNull }
+            "valorant.aims" -> valorant.aims()
+            "valorant.sendAim" -> valorant.sendAim(args.obj("aim")!!, args.str("name").orEmpty(), args.int("at") ?: -1, args.str("was").orEmpty())
+            "valorant.undoAim" -> valorant.undoAim()
             "valorant.guide" -> valorant.guide()
             "valorant.leaderboard" -> valorant.leaderboard(args.int("from") ?: 0, args.str("query").orEmpty())
             "valorant.profile" -> valorant.profile(args.str("id")!!)

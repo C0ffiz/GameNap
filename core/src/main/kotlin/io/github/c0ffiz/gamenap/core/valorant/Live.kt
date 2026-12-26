@@ -84,6 +84,9 @@ internal class Live(
         if (e.message.orEmpty().startsWith("HTTP 404")) null else throw e
     }
 
+    /** The game is open somewhere with this account. */
+    suspend fun running() = found("/session/v1/sessions/{me}") != null
+
     private suspend fun tick() {
         val before = phase
         val was = lobby
