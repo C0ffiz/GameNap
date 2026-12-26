@@ -8,7 +8,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import okio.ByteString.Companion.decodeBase64
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import java.net.URLDecoder
 
 class RiotEndpoints(
@@ -19,6 +24,19 @@ class RiotEndpoints(
     val playerData: (shard: String) -> String = { "https://pd.$it.a.pvp.net" },
     /** Riot's other servers, by name. */
     val server: (name: String) -> String = { "https://$it" },
+    /** A connection to the chat; the certificate must be of that very server, or anybody could ask for the token. */
+    val chat: (server: String, port: Int) -> Socket = { server, port ->
+        val plain = Socket()
+        try {
+            plain.connect(InetSocketAddress(server, port), 15_000)
+            (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, server, port, true).also { s ->
+                (s as SSLSocket).sslParameters = s.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+                s.startHandshake()
+            }
+        } catch (e: Exception) {
+            plain.close(); throw e
+        }
+    },
 )
 
 /**
@@ -26,7 +44,7 @@ class RiotEndpoints(
  * comes from the cookies that page left in the WebView ("stay signed in"). How it works was learned from
  * ValoStax (MIT, github.com/sapph1rer/ValoStax) and valorant-api-docs (MIT).
  */
-internal class RiotSession(private val host: Host, private val pages: Pages?, private val urls: RiotEndpoints, private val clientVersion: suspend () -> String) {
+internal class RiotSession(private val host: Host, private val pages: Pages?, val urls: RiotEndpoints, private val clientVersion: suspend () -> String) {
     private val turn = Mutex()
     private var access: String? = null
     private var entitlement = ""
@@ -100,6 +118,19 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
         found?.let { return it }
         if (loginPage > 15) { forget(); throw SignedOut("session expired") }
         throw IOException("Riot didn't renew the session")
+    }
+
+    class ChatPass(val access: String, val pas: String, val affinity: String)
+
+    /** What the chat server asks for: the account's token and one that says on which server its chat lives. */
+    suspend fun chatPass(): ChatPass {
+        ready()
+        val token = access!!
+        val answer = host.http.request("GET", "${urls.geo}/pas/v1/service/chat", mapOf("Authorization" to "Bearer $token", "X-Riot-Entitlements-JWT" to entitlement), maxTries = 3)
+        if (!answer.ok) throw IOException("HTTP ${answer.status} from the chat's sign-in")
+        val pas = answer.body.trim().trim('"')
+        val claims = pas.split('.').getOrNull(1)?.replace('-', '+')?.replace('_', '/')?.decodeBase64()?.utf8()?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+        return ChatPass(token, pas, claims.str("affinity") ?: throw IOException("the chat's sign-in says no server"))
     }
 
     /** One of Riot's player endpoints; [path] may use `{me}`. */

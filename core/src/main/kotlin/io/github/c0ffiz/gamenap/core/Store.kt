@@ -74,7 +74,10 @@ data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = tru
 
 /** What to be told about: the shop of the day, a wished skin in it, the night market. [live]: follow the game with the app closed. */
 @Serializable
-data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true, val live: Boolean = false)
+data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true, val live: Boolean = false,
+    /** Stay connected to the friends' chat with the app closed; [tell]: whose arrival is told. */
+    val friends: Boolean = false, val tell: List<String> = emptyList(),
+)
 
 @Serializable
 data class StoreSettings(val autoClaim: Boolean = true)

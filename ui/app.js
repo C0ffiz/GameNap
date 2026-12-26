@@ -30,7 +30,7 @@ engine.call = (method, args = {}) => {
 };
 const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null, share: "", shareName: true };
 /** What each account's part of a page remembers: several can be open at once, each on its own tab. */
-const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, past: null, pastBy: "days", board: null, who: null, live: false, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
+const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, past: null, pastBy: "days", board: null, who: null, live: false, friends: false, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
 const own = {}, box = () => own[here] || (own[here] = OWN());
 for (const field of Object.keys(OWN())) Object.defineProperty(ui, field, { get: () => box()[field], set: v => { box()[field] = v; } });
 
@@ -461,7 +461,7 @@ function valorantPage() {
     ${S.valorant.penalties.map(penaltyCard)}
     ${S.valorant.mail.some(m => m.new) && html`<button class="card row" style="width:100%" data-act="mail">${icon("mail")}<b class="grow">${t("m_new", S.valorant.mail.filter(m => m.new).length)}</b>${icon("chevron", "sm")}</button>`}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
-    ${ui.live ? onScreen.add(here) && ui.who ? valWho() : valLive() : html`<button class="card row ${LOUD.includes(S.valorant.live.phase) ? "now" : ""}" style="width:100%" data-act="live">${icon("play")}<span class="grow"><b>${t("e_title")}</b><span class="muted small clip">${LOUD.includes(S.valorant.live.phase) ? livePhase() : t("e_pitch")}</span></span>${icon("chevron", "sm")}</button>
+    ${ui.friends ? valFriends() : ui.live ? ui.who ? valWho() : valLive() : html`<div class="pair">${doorway("live", "play", t("e_title"), LOUD.includes(S.valorant.live.phase) ? livePhase() : t("e_pitch"), LOUD.includes(S.valorant.live.phase))}${doorway("friends", "users", t("f_title"), S.valorant.friends.unread ? t("f_unread", S.valorant.friends.unread) : S.valorant.friends.phase === "on" ? t("f_online", S.valorant.friends.list.filter(present).length) : t("f_pitch"), S.valorant.friends.unread > 0)}</div>
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}`}` }))}${addButton("addAccount", "valorant")}`;
 }
 const shareButton = kind => html`<button class="icon-btn" data-act="share" data-arg="${kind}" aria-label="${t("share")}">${icon("share", "sm")}</button>`;
@@ -719,14 +719,16 @@ function guideSheet() {
     ${x.damage && html`<img src="${x.image}" alt="" class="worn"><div class="card flush list">${line("u_cost", x.cost ? fmt.number(x.cost) : null)}${line("u_rate", x.rate && fmt.number(x.rate))}${line("u_magazine", x.magazine)}${line("u_reload", x.reload && `${fmt.number(x.reload)} s`)}${line("u_wall", TEXT["u_" + x.wall] ? t("u_" + x.wall) : null)}</div>
       ${x.damage.length > 0 && html`<div class="card flush list"><div class="row small muted"><span class="grow">${t("u_damage")}</span><span class="num">${t("u_parts")}</span></div>${x.damage.map(d => html`<div class="row small"><span class="grow num">${d[0]}–${d[1]} m</span><b class="num">${d[2]} · ${d[3]} · ${d[4]}</b></div>`)}</div>`}`}</div></div>`;
 }
+const onScreen = new Set();
 /** The game open on the computer: party, queue, agent select and match. */
 const LOUD = ["queue", "select", "match"];
 const livePhase = () => { const l = S.valorant.live; return html`${t("e_" + (l.phase || "wait"))}${l.lobby && l.lobby.map && ` · ${l.lobby.map}`}`; };
 function valLive() {
   const l = S.valorant.live, s = S.settings.valorant, p = l.party, b = l.lobby;
-  return html`<div class="row"><button class="icon-btn" data-act="closeLive" aria-label="${t("back")}">${icon("back")}</button><div class="grow"><h2>${t("e_title")}</h2><div class="muted small">${livePhase()}</div></div>${l.phase === "queue" && p && p.since > 0 && html`<b class="num" data-since="${p.since}">${fmt.clock(Date.now() - p.since)}</b>`}${l.phase === "select" && b && b.ends > 0 && html`<b class="num">${until(b.ends)}</b>`}</div>
+  onScreen.add("live " + here);
+  return html`<div class="row"><button class="icon-btn" data-act="closeLive" aria-label="${t("back")}">${icon("back")}</button><div class="grow"><h2>${t("e_title")}</h2><div class="muted small">${livePhase()}</div></div>${l.score && l.phase === "match" && html`<b class="num">${l.score[0]}–${l.score[1]}</b>`}${l.phase === "queue" && p && p.since > 0 && html`<b class="num" data-since="${p.since}">${fmt.clock(Date.now() - p.since)}</b>`}${l.phase === "select" && b && b.ends > 0 && html`<b class="num">${until(b.ends)}</b>`}</div>
     ${l.problem && html`<div class="card note">${icon("alert", "sm")}<div>${t("shop_error")}</div></div>`}
-    ${!l.phase ? empty("refresh", t("loading")) : l.phase === "off" && html`${empty("controller", t("e_off_hint"))}`}
+    ${!l.phase ? empty("refresh", t("loading")) : l.phase === "off" && html`${empty("games", t("e_off_hint"))}`}
     ${b && liveLobby(b)}${p && !b && liveParty(p, l.phase)}
     <section class="stack"><h2>${t("e_maps")}</h2>${S.valorant.loadout && S.valorant.loadout.presets.length ? html`<div class="muted small">${t("e_maps_hint")}</div><div class="card flush list">${S.valorant.mapPresets.map(m => { const on = S.valorant.loadout.presets.find(x => x.id === m.preset); return html`<button class="row" style="width:100%" data-key="q${m.id}" data-act="mapSheet" data-arg="${m.id}"><img class="cover" src="${m.image}" alt="" loading="lazy"><span class="grow"><b class="clip">${m.name}</b><span class="muted small clip">${on ? on.name : t("e_as_is")}</span></span>${icon("chevron", "sm")}</button>`; })}</div>` : html`<div class="muted small">${t("e_maps_none")}</div>`}</section>
     <section class="card flush list">${setting(t("e_follow"), t("e_follow_hint"), toggle(s.live, "set", t("e_follow"), "valorant.live"))}</section>`;
@@ -765,12 +767,37 @@ function mapSheet() {
   const m = S.valorant.mapPresets.find(x => x.id === ui.mapOf), row = (id, name) => html`<button class="row" style="width:100%" data-act="mapPreset" data-arg="${id}" aria-pressed="${m.preset === id}"><b class="grow clip">${name}</b>${m.preset === id && icon("check", "sm")}</button>`;
   return html`<div role="dialog" aria-label="${m.name}"><div class="row"><h2 class="grow">${m.name}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll"><div class="list">${row("", t("e_as_is"))}${S.valorant.loadout.presets.map(p => row(p.id, p.name))}</div></div></div>`;
 }
-/** Tells each engine whether its live screen is being looked at: it only asks Riot's servers then. */
-const watching = {}, onScreen = new Set();
+const doorway = (act, symbol, title, line, loud) => html`<button class="card row ${loud ? "now" : ""}" data-act="${act}">${icon(symbol)}<span class="grow"><b class="clip">${title}</b><span class="muted small clip">${line}</span></span></button>`;
+/** Riot's friends: who is online, doing what, and the conversations. */
+const present = f => !["off", "mobile"].includes(f.state);
+const friendLine = f => f.state === "off" ? f.last ? t("f_last", fmt.date(f.last)) : t("f_off") : [TEXT["f_" + f.state] ? t("f_" + f.state) : "", ["queue", "select", "match", "menu"].includes(f.state) && f.queue ? queue(f.queue) : "", f.map, f.state === "match" && f.ours + f.theirs > 0 ? `${f.ours}–${f.theirs}` : "", f.party > 1 ? `${f.party}/${f.most}` : ""].filter(Boolean).join(" · ");
+const friendFace = f => html`<span class="who-face ${present(f) ? "on" : ""}">${f.face ? html`<img class="face" src="${f.face}" alt="" loading="lazy">` : html`<span class="face letter">${(f.name || "?")[0]}</span>`}</span>`;
+function valFriends() {
+  onScreen.add("friends " + here);
+  const d = S.valorant.friends, talk = d.talk && d.list.find(f => f.id === d.talk.id);
+  if (talk) return valTalk(talk, d.talk.lines);
+  const q = ui.query.trim().toLowerCase(), list = d.list.filter(f => !q || `${f.name}#${f.tag} ${f.note}`.toLowerCase().includes(q)), near = list.filter(present), gone = list.filter(f => !present(f));
+  const row = f => html`<button class="row" style="width:100%" data-key="f${f.id}" data-act="talk" data-arg="${f.id}">${friendFace(f)}<span class="grow"><b class="clip">${f.name}${f.note && html` <span class="muted small">${f.note}</span>`}</b><span class="muted small clip">${friendLine(f)}</span></span>${f.tell && icon("bell", "sm")}${f.unread > 0 && html`<b class="count num">${f.unread}</b>`}${f.rank && html`<img class="face" style="background:none" src="${f.rank}" alt="">`}</button>`;
+  return html`<div class="row"><button class="icon-btn" data-act="closeFriends" aria-label="${t("back")}">${icon("back")}</button><div class="grow"><h2>${t("f_title")}</h2><div class="muted small">${d.phase === "on" ? t("f_online", d.list.filter(present).length) : t(d.phase === "error" ? "f_error" : "f_connecting")}</div></div></div>
+    ${d.asks.length > 0 && html`<section class="card stack"><h2>${t("f_asks")}</h2>${d.asks.map(a => html`<div class="row small" data-key="a${a.id}"><span class="grow clip"><b>${a.name}</b><span class="tagline">#${a.tag}</span>${!a.incoming && html` <span class="muted">${t("f_sent")}</span>`}</span>${a.incoming && html`<button class="btn slim primary" data-act="friend" data-arg="accept|${a.id}">${t("f_accept")}</button>`}<button class="btn slim" data-act="friend" data-arg="remove|${a.id}">${t(a.incoming ? "f_refuse" : "cancel")}</button></div>`)}</section>`}
+    ${d.list.length > 8 && html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.query}" data-input="query" data-keep></div>`}
+    ${near.length > 0 && html`<div class="card flush list">${near.map(row)}</div>`}${gone.length > 0 && html`<section class="stack"><h2>${t("f_off")}</h2><div class="card flush list">${gone.slice(0, ui.shown).map(row)}</div>${gone.length > ui.shown && html`<button class="btn wide" data-act="more">${t("show_more", Math.min(30, gone.length - ui.shown))}</button>`}</section>`}
+    ${d.phase === "on" && !d.list.length && empty("users", t("f_none"))}
+    <form class="row" data-submit="friendAdd"><input class="field grow" name="label" placeholder="${t("e_name")}" maxlength="40" autocomplete="off" data-keep><button class="btn">${t("f_add")}</button></form>
+    <section class="card flush list">${setting(t("f_follow"), t("f_follow_hint"), toggle(S.settings.valorant.friends, "set", t("f_follow"), "valorant.friends"))}</section><div class="muted small">${t("f_note")}</div>`;
+}
+function valTalk(f, lines) {
+  return html`<div class="row"><button class="icon-btn" data-act="talk" data-arg="" aria-label="${t("back")}">${icon("back")}</button>${friendFace(f)}<div class="grow"><h2 class="clip">${f.name}<span class="tagline">#${f.tag}</span></h2><div class="muted small clip">${friendLine(f)}</div></div></div>
+    <div class="chips line">${present(f) && html`<button class="chip" data-act="friendInvite" data-arg="${f.id}">${t("f_invite")}</button>`}${f.joinable && html`<button class="chip" data-act="friend" data-arg="join|${f.id}">${t("f_join")}</button>`}<button class="chip ${f.tell ? "on" : ""}" aria-pressed="${f.tell}" data-act="bell" data-arg="${f.id}">${icon("bell", "sm")}${t("f_bell")}</button><button class="chip" data-act="friendProfile" data-arg="${f.id}">${t("e_profile")}</button><button class="chip" data-act="friendRemove" data-arg="${f.id}">${t("remove")}</button></div>
+    <div class="talk">${lines.length ? lines.map((l, i) => html`<div class="line ${l.mine ? "mine" : ""}" data-key="l${l.id}"><span>${l.text}</span><small class="num">${fmt.date(l.at)}</small></div>`) : html`<div class="muted small">${t("f_no_talk")}</div>`}</div>
+    <form class="row write" data-submit="friendSend"><input class="field grow" name="label" placeholder="${t("f_write")}" maxlength="1000" autocomplete="off" data-keep><button class="btn primary">${t("f_send")}</button></form>`;
+}
+/** Tells each engine whether its live screen or its friends are being looked at: it only talks to Riot's servers then. */
+const watching = {};
 function watchLive() {
-  for (const a of accounts("valorant")) {
-    const on = onScreen.has(a.key);
-    if (!!watching[a.key] !== on) { watching[a.key] = on; within(a.key, () => { engine.call("valorant.live", { on }).catch(() => {}); }); }
+  for (const a of accounts("valorant")) for (const what of ["live", "friends"]) {
+    const key = `${what} ${a.key}`, on = onScreen.has(key);
+    if (!!watching[key] !== on) { watching[key] = on; within(a.key, () => { engine.call("valorant." + what, { on }).catch(() => {}); }); }
   }
 }
 /** The game's inbox. */
@@ -1023,6 +1050,15 @@ const ACTIONS = {
   partyOpen(on) { return ACTIONS.party(`open|${on}`); }, partyCopy() { copy(S.valorant.live.party.code); },
   async partyInvite(form) { await engine.call("valorant.party", { what: "invite", value: form.label.value }); form.reset(); toast(t("e_invited")); },
   async partyJoin(form) { await engine.call("valorant.party", { what: "join", value: form.label.value }); form.reset(); },
+  friends() { ui.friends = true; ui.query = ""; ui.shown = 30; show(`fold-valorant:${scope.valorant}`); }, closeFriends() { ui.friends = false; },
+  async talk(id) { const go = keep(); await engine.call("valorant.friend", { what: "talk", id }); if (id) go(() => show(`fold-valorant:${scope.valorant}`)); },
+  async friend(arg) { const [what, id] = arg.split("|"); await engine.call("valorant.friend", { what, id }); if (what === "join") toast(t("f_joined")); },
+  friendRemove(id) { const f = S.valorant.friends.list.find(x => x.id === id); if (confirm(t("f_remove", f.name))) return ACTIONS.friend("remove|" + id); },
+  async friendInvite(id) { const f = S.valorant.friends.list.find(x => x.id === id); await engine.call("valorant.party", { what: "invite", value: `${f.name}#${f.tag}` }); toast(t("e_invited")); },
+  friendProfile(id) { ui.friends = false; ui.live = false; ui.val = "career"; return ACTIONS.profile(id); },
+  async bell(id) { const f = S.valorant.friends.list.find(x => x.id === id); await engine.call("valorant.bell", { id, on: !f.tell }); if (!f.tell) toast(t("f_bell_on")); },
+  async friendAdd(form) { await engine.call("valorant.friend", { what: "add", text: form.label.value }); form.reset(); toast(t("f_added")); },
+  async friendSend(form) { const text = form.label.value; if (!text.trim()) return; form.reset(); try { await engine.call("valorant.friend", { what: "send", id: S.valorant.friends.talk.id, text }); } catch (e) { form.label.value = text; throw e; } },
   mail() { openSheet("mail"); }, async deleteMail(id) { await engine.call("valorant.deleteMail", { id }); toast(t("m_deleted")); },
   guide(id) { ui.guide = skinLists[`${here} ${ui.valKind}`].skins.find(x => x.id === id); openSheet("guide"); },
   async board() { const mine = ui.board = {}; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.leaderboard", { from: 0, query: "" })); } catch (e) { mine.players = []; mine.total = 0; throw e; } },
@@ -1163,8 +1199,8 @@ window.openPage = key => {
   if (ALL.settings) run(...(page === "valorant" && accounts(page).length ? ["account", `valorant|${idOf(key)}`] : ["go", page]));
 };
 window.goBack = () => {
-  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim || mine.past || mine.board || mine.who || mine.live);
-  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { if (inside.who) inside.who = null; else inside.ach = inside.match = inside.aim = inside.past = inside.board = null, inside.live = false; inside.picked.clear(); }
+  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim || mine.past || mine.board || mine.who || mine.live || mine.friends);
+  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { if (inside.who) inside.who = null; else inside.ach = inside.match = inside.aim = inside.past = inside.board = null, inside.live = inside.friends = false; inside.picked.clear(); }
   else if (ui.adding) ACTIONS.stopAdding(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };

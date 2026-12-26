@@ -33,6 +33,9 @@
     <string name="widget_unranked">Unranked</string>
     <string name="tile_shop">VALORANT shop</string>
     <string name="valorant_penalty">VALORANT: this account got a penalty</string>
+    <string name="valorant_friend_on">VALORANT: a friend is online</string>
+    <string name="valorant_friend_message">VALORANT: new message</string>
+    <string name="valorant_friend_ask">VALORANT: friend request</string>
     <string name="valorant_match_found">VALORANT: match found</string>
     <string name="valorant_match_won">VALORANT: victory</string>
     <string name="valorant_match_over">VALORANT: match over</string>

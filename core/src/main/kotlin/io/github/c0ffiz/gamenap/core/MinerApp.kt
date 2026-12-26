@@ -167,7 +167,7 @@ class MinerApp(
 
     fun visibilityChanged(visible: Boolean) = scope.launch {
         steams.all.values.forEach { it.steam.visible = visible }
-        valorants.all.values.forEach { it.live.visible = visible; it.live.update() }
+        valorants.all.values.forEach { it.live.visible = visible; it.live.update(); it.friends.visible = visible; it.friends.update() }
         if (visible) launch { guarded(log, "app", "Looking for updates") { updates.check() } }
         // gifts earned by playing on the PC don't come through us
         if (visible) for ((id, s) in steams.all.toMap()) if (steams.hosts[id]?.settings?.dst?.enabled == true) guarded(log, "dst", "Klei account") { s.dst.refreshKlei(maxAge = 10 * 60_000) }
@@ -213,7 +213,7 @@ class MinerApp(
                 val s = steams.hosts.getValue(id).settings
                 seat.steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
                     seat.steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || seat.steam.hasQueue)
-            } || valorants.all.any { (id, v) -> v.signedIn && valorants.hosts.getValue(id).settings.valorant.live }
+            } || valorants.all.any { (id, v) -> v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends } }
         )
 
     // ---------------------------------------------------------------- Host
@@ -348,7 +348,7 @@ class MinerApp(
             s.steam.summary()?.let { add(who(steams, id, "Steam") + ": $it") }
             if (s.dst.running) add(who(steams, id, "DST") + ": ${s.dst.snapshot().int("timed")}/${DstEngine.WEEKLY_GIFTS}")
         }
-        for ((id, v) in valorants.all) if (v.signedIn && v.live.background) add(who(valorants, id, "VALORANT"))
+        for ((id, v) in valorants.all) if (v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends }) add(who(valorants, id, "VALORANT"))
     }.joinToString(" · ")
 
     /** Runs a UI command on the engines' dispatcher and returns its answer; throws with a readable message. */
@@ -440,6 +440,9 @@ class MinerApp(
             "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
             "valorant.deleteMail" -> { valorant.deleteMail(args.str("id")!!); JsonNull }
             "valorant.live" -> { valorant.live.open = args.bool("on") == true; valorant.live.update(); JsonNull }
+            "valorant.friends" -> { valorant.friends.open = args.bool("on") == true; valorant.friends.update(); JsonNull }
+            "valorant.friend" -> { valorant.friends.act(args.str("what")!!, args.str("id").orEmpty(), args.str("text").orEmpty()); JsonNull }
+            "valorant.bell" -> { valorant.friends.bell(args.str("id")!!, args.bool("on") == true); JsonNull }
             "valorant.party" -> { valorant.live.act(args.str("what")!!, args.str("value").orEmpty()); JsonNull }
             "valorant.mapPreset" -> { valorant.mapPreset(args.str("map")!!, args.str("preset").orEmpty()); JsonNull }
             "valorant.guide" -> valorant.guide()

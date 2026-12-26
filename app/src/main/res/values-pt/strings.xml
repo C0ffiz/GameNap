@@ -32,6 +32,9 @@
     <string name="widget_unranked">Sem patente</string>
     <string name="tile_shop">Loja do VALORANT</string>
     <string name="valorant_penalty">VALORANT: a conta recebeu uma punição</string>
+    <string name="valorant_friend_on">VALORANT: amigo online</string>
+    <string name="valorant_friend_message">VALORANT: mensagem nova</string>
+    <string name="valorant_friend_ask">VALORANT: pedido de amizade</string>
     <string name="valorant_match_found">VALORANT: partida encontrada</string>
     <string name="valorant_match_won">VALORANT: vitória</string>
     <string name="valorant_match_over">VALORANT: partida encerrada</string>

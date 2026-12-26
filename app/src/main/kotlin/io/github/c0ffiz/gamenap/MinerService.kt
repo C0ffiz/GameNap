@@ -47,6 +47,9 @@ object Notifications {
             "night" -> R.string.valorant_night
             "penalty" -> R.string.valorant_penalty
             "penalty_over" -> R.string.valorant_penalty_over
+            "friend_on" -> R.string.valorant_friend_on
+            "friend_message" -> R.string.valorant_friend_message
+            "friend_ask" -> R.string.valorant_friend_ask
             "match_found" -> R.string.valorant_match_found
             "match_won" -> R.string.valorant_match_won
             "match_over" -> R.string.valorant_match_over

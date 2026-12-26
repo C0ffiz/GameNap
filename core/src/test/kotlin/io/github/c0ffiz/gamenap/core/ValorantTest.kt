@@ -11,6 +11,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
@@ -78,9 +79,10 @@ private class FakeRiot : Dispatcher() {
         return MockResponse(body = loadout.toString())
     }
     private val items = mapOf(Arsenal.CHROMA to listOf("b-c2"), Arsenal.SPRAY to listOf("spr-1", "spr-2"), Arsenal.CARD to listOf("card-1", "card-2"), Arsenal.TITLE to listOf("title-0", "title-1")) // no answer about flex
+    val chat = FakeChat()
     val server = MockWebServer().apply { dispatcher = this@FakeRiot; start() }
     private val url = server.url("/").toString().trimEnd('/')
-    val endpoints = RiotEndpoints(url, url, "$url/geo", "$url/catalog", { "$url/$it" }, { "$url/$it" })
+    val endpoints = RiotEndpoints(url, url, "$url/geo", "$url/catalog", { "$url/$it" }, { "$url/$it" }) { server, port -> chatServer = "$server:$port"; java.net.Socket(java.net.InetAddress.getLoopbackAddress(), chat.port) }
     /** The token that asked for more permissions. */
     @Volatile private var wider = ""
 
@@ -105,6 +107,7 @@ private class FakeRiot : Dispatcher() {
         "kills" to listOf(kill(0, 9_000, ME, "rival", "VANDAL-GUN"), kill(1, 40_000, "", ME, "", "Bomb"), kill(1, 5_000, "rival", "friend", "VANDAL-GUN"), kill(2, 7_000, ME, "rival", "Ultimate", "Ability")),
     )
 
+    @Volatile var chatServer = ""
     val glzPaths = CopyOnWriteArrayList<String>()
     private fun glz(method: String, path: String, body: String): MockResponse {
         glzPaths += path
@@ -173,6 +176,7 @@ private class FakeRiot : Dispatcher() {
             path == "/player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings" -> if (authorization == "Bearer wide" && wider == "wide") MockResponse(body = "{\"data\":\"secret...\"}".take(20)) else MockResponse(code = 403, body = "denied")
             path.startsWith("/catalog/") -> MockResponse(body = """{"data":[]}""")
             authorization != "Bearer token-$tokens" -> MockResponse(code = 400, body = """{"httpStatus":400,"errorCode":"BAD_CLAIMS"}""")
+            path == "/geo/pas/v1/service/chat" -> if (authorization == "Bearer token-1") MockResponse(body = PAS) else MockResponse(code = 401)
             request.headers["X-Riot-Entitlements-JWT"] != "ent" || request.headers["X-Riot-ClientVersion"] != "release-13.11" -> MockResponse(code = 403)
             path == "/na/store/v3/storefront/$ME" -> MockResponse(body = obj(
                 "SkinsPanelLayout" to obj("SingleItemOffersRemainingDurationInSeconds" to seconds, "SingleItemStoreOffers" to listOf(offer("a-l1", 2475), offer("b-l1", 875))),
@@ -183,6 +187,7 @@ private class FakeRiot : Dispatcher() {
             path == "/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/product/valorant" -> MockResponse(body = if ("mail-1" in deleted) "[]" else toJson(listOf(obj("mailId" to "mail-1", "message" to """{"product":"valorant","category":"COMMS_ABUSE_TEXT","offenderRiotId":"Somebody#1"}""", "tags" to listOf("ga-reporter-feedback-notification"), "state" to "NEW", "createdAt" to now))).toString())
             path.startsWith("/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/mail/") && request.method == "DELETE" -> { deleted += path.substringAfterLast('/'); MockResponse(code = 204) }
             path.startsWith("/glz-br-1.na.a.pvp.net/") -> glz(request.method.orEmpty(), path.removePrefix("/glz-br-1.na.a.pvp.net"), request.body?.utf8().orEmpty())
+            path == "/clientconfig.rpg.riotgames.com/api/v1/config/player" -> MockResponse(body = """{"chat.affinities":{"br1":"br.chat.si.riotgames.com"},"chat.affinity_domains":{"br1":"br1"},"chat.port":5223}""")
             path == "/na/restrictions/v3/penalties" -> MockResponse(body = obj("Subject" to ME, "Penalties" to penalties, "Infractions" to penalties.map { obj("ID" to it.str("InfractionID"), "Name" to "QUEUE_DODGE") }, "Version" to 1).toString())
             path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
             path == "/na/store/v1/order/" -> order(request.body!!.utf8())
@@ -212,6 +217,51 @@ private class FakeRiot : Dispatcher() {
             path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
             path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to (listOf("b-l1", "b-l2", "x") + (if (night) emptyList() else listOf("k-l1")) + bought).map { obj("ItemID" to it) }).toString())
             else -> MockResponse(code = 404, body = "{}")
+        }
+    }
+}
+
+/** What Riot answers when asked where the chat lives: a signed token that says `{"affinity":"br1"}`. */
+private val PAS = "h." + """{"affinity":"br1"}""".encodeUtf8().base64Url().trimEnd('=') + ".s"
+
+/** Riot's chat server: speaks in pieces that break anywhere, as the real one does. */
+private class FakeChat : AutoCloseable {
+    private val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())
+    val port get() = server.localPort
+    val heard = CopyOnWriteArrayList<String>()
+    @Volatile private var line: java.net.Socket? = null
+    @Volatile var visits = 0
+    fun say(text: String) { val out = line!!.getOutputStream(); for (piece in text.toByteArray().toList().chunked(7)) { out.write(piece.toByteArray()); out.flush() } }
+    fun drop() { line?.close() }
+    override fun close() { server.close(); drop() }
+
+    init {
+        kotlin.concurrent.thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    val socket = server.accept(); line = socket; visits++
+                    kotlin.concurrent.thread(isDaemon = true) { runCatching { talk(socket) } }
+                }
+            }
+        }
+    }
+
+    private fun talk(socket: java.net.Socket) {
+        val bytes = ByteArray(8192)
+        while (true) {
+            val n = socket.getInputStream().read(bytes); if (n < 0) return
+            val text = String(bytes, 0, n); heard += text
+            val id = Regex("""<iq id="(\w+)"""").find(text)?.groupValues?.get(1)
+            when {
+                "<stream:stream" in text -> say("<?xml version='1.0'?><stream:stream id='1' from='br1.pvp.net' xmlns:stream='x'><stream:features><mechanisms><mechanism>X-Riot-RSO-PAS</mechanism></mechanisms></stream:features>")
+                "<auth" in text -> say(if ("<rso_token>token-1</rso_token><pas_token>$PAS</pas_token>" in text) "<success xmlns='s'/>" else "<failure><not-authorized/></failure>")
+                "roster" in text && "type=\"get\"" in text -> say("""<iq type='result' id='$id'><query xmlns='jabber:iq:riotgames:roster'>
+                    <item jid='ana@br1.pvp.net' puuid='ana' subscription='both'><state>offline</state><last_online>2026-11-27 16:50:44.360</last_online><id name='Ana &amp; Lú' tagline='BR1'/><note>duo</note></item>
+                    <item jid='bia@br1.pvp.net' puuid='bia' subscription='both'><id name='Bia' tagline='X'/></item><item jid='caio@br1.pvp.net' puuid='caio' subscription='pending_in'><id name='Caio' tagline='Y'/></item></query></iq>""")
+                "archive" in text -> say("<iq type='result' id='$id'><query xmlns='jabber:iq:riotgames:archive'><message id='m1' from='ana@br1.pvp.net/RC' to='$ME@br1.pvp.net' type='chat' stamp='2026-11-27 16:50:44.360'><body>1 &lt; 2 ❤</body></message></query></iq>")
+                "Nobody" in text -> say("<iq type='error' id='$id'><error><item-not-found/></error></iq>")
+                id != null -> say("<iq type='result' id='$id'/>")
+            }
         }
     }
 }
@@ -475,6 +525,48 @@ class ValorantTest {
         Thread.sleep(200)
         assertEquals("the screen closed: no more questions", asked, riot.glzPaths.size); assertEquals("", live().str("phase"))
         assertTrue("never picks agents or leaves matches", riot.glzPaths.none { p -> listOf("/select/", "/lock/", "/quit", "/disassociate").any { it in p } })
+    }
+
+    @Test fun `talks to friends while their screen is open`() {
+        signIn(); val friends = { v.obj("friends") }
+        val ana = { friends().arr("list").first { it.str("id") == "ana" } }
+        assertEquals("nobody is looking: no connection", 0, riot.chat.visits); assertEquals("", friends().str("phase"))
+        ask("friends", "on" to true)
+        runCatching { waitFor("friends") { friends().str("phase") == "on" } }.onFailure { throw AssertionError("${app.snapshot("log").toString().takeLast(700)} ${riot.chat.heard.toString().takeLast(900)}") }
+        assertEquals("the server Riot named", "br.chat.si.riotgames.com:5223", riot.chatServer)
+        assertEquals(listOf("Ana & Lú", "BR1", "duo", "off"), listOf("name", "tag", "note", "state").map { ana().str(it) }); assertEquals(Instant.parse("2026-11-27T16:50:44.360Z").toEpochMilli(), ana().long("last"))
+        assertEquals(listOf("Caio" to true), friends().arr("asks").map { it.str("name") to it.bool("incoming") })
+
+        val p = obj("isValid" to true, "matchPresenceData" to obj("sessionLoopState" to "INGAME", "matchMap" to "/Game/Maps/Ascent/Ascent", "queueId" to "competitive"), "partyPresenceData" to obj("partySize" to 2, "maxPartySize" to 5, "partyOwnerMatchScoreAllyTeam" to 7, "partyOwnerMatchScoreEnemyTeam" to 4), "playerPresenceData" to obj("competitiveTier" to 24)).toString()
+        fun arrives(who: String, data: String) = "<presence from='$who@br1.pvp.net/RC-1'><games><keystone><st>chat</st></keystone><valorant><st>chat</st><p>${data.encodeUtf8().base64()}</p></valorant></games><show>chat</show></presence>"
+        ask("bell", "id" to "ana", "on" to true)
+        riot.chat.say(arrives("ana", p) + "<presence from='bia@br1.pvp.net/M'><show>mobile</show></presence>")
+        waitFor("in a match") { ana().str("state") == "match" }
+        assertEquals(listOf("Ascent", "competitive", "7", "4", "2"), listOf("map", "queue", "ours", "theirs", "party").map { ana().str(it) }); assertEquals("ana", friends().arr("list").first().str("id"))
+
+        ask("friend", "what" to "talk", "id" to "ana")
+        assertEquals(listOf("1 < 2 ❤"), friends().obj("talk").arr("lines").map { it.str("text") })
+        ask("friend", "what" to "send", "id" to "ana", "text" to "a <b> & \"c\"\u0007")
+        waitFor("sent") { riot.chat.heard.any { "<body>a &lt;b&gt; &amp; &quot;c&quot;</body>" in it } }
+        riot.chat.say("<message id='m2' from='ana@br1.pvp.net/RC' to='x' type='chat'><body>oi</body></message><message id='m3' from='bia@br1.pvp.net/RC' type='chat'><body>hey</body></message>")
+        waitFor("answers") { friends().obj("talk").arr("lines").size == 3 && friends().int("unread") == 1 }
+        assertTrue("on screen: no notice", platform.events.none { it.kind == "friend_message" })
+
+        ask("friend", "what" to "add", "text" to "Dani#7")
+        assertTrue(riot.chat.heard.any { """<item subscription="pending_out"><id name="Dani" tagline="7"/></item>""" in it })
+        assertEquals("friends_refused", runCatching { ask("friend", "what" to "add", "text" to "Nobody#0") }.exceptionOrNull()?.message)
+        ask("friend", "what" to "accept", "id" to "caio")
+        riot.chat.say("<iq type='set'><query xmlns='jabber:iq:riotgames:roster'><item jid='caio@br1.pvp.net' subscription='both'><id name='Caio' tagline='Y'/></item></query></iq>")
+        waitFor("new friend") { friends().arr("asks").isEmpty() && friends().arr("list").size == 3 }
+
+        // the bell keeps it connected with the app closed, and it comes back by itself
+        app.visibilityChanged(false); riot.chat.say("<presence from='ana@br1.pvp.net/RC-1' type='unavailable'/>")
+        waitFor("gone") { ana().str("state") == "off" }
+        Thread.sleep(100); riot.chat.say(arrives("ana", p)); waitFor("told") { platform.events.any { it.kind == "friend_on" && it.title == "Ana & Lú" } }
+        riot.chat.drop(); waitFor("again") { riot.chat.visits == 2 && friends().str("phase") == "on" }
+        app.visibilityChanged(true); ask("friends", "on" to false); assertEquals("on", friends().str("phase"))
+        runBlocking { app.call("settings.set", obj("valorant" to obj("friends" to false))) }
+        waitFor("hangs up") { friends().str("phase") == "" }
     }
 
     @Test fun `the guide has the places of each map`() {

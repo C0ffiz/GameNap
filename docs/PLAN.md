@@ -102,4 +102,5 @@ Servidor: `https://glz-{região}-1.{shard}.a.pvp.net`. Punição por excesso de 
 
 ## 10. Amigos
 
-- [ ] XMPP: quem está online e em quê, mensagens, pedidos, convites, aviso de amigo online. Token pelo PAS (`…/pas/v1/service/chat`).
+- [x] (`Chat.kt`; falta ver no celular, linha "Valorant friends" do autoteste) XMPP: quem está online e em quê, mensagens, pedidos, convites, aviso de
+      amigo online. Conectado, a conta aparece online: a tela avisa. Placar da partida ao vivo vem da presença da própria conta.
