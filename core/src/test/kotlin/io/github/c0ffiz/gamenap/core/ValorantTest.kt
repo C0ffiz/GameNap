@@ -131,7 +131,7 @@ private class FakeRiot : Dispatcher() {
             path == "/catalog/playertitles" -> list(obj("uuid" to "title-0", "displayName" to null, "titleText" to null), obj("uuid" to "title-1", "displayName" to "Title 1", "titleText" to "Clutch"))
             path == "/catalog/seasons" -> list(obj("uuid" to "act", "displayName" to "ATO VI", "title" to "2026 // ATO VI", "startTime" to at(-100), "endTime" to at(300)), obj("uuid" to "old", "displayName" to "ATO I", "startTime" to "2021-01-01T00:00:00Z", "endTime" to "2021-03-01T00:00:00Z"))
             path == "/catalog/competitivetiers" -> list(obj("tiers" to listOf(16 to "PLATINA 2", 24 to "IMORTAL 1").map { (n, name) -> obj("tier" to n, "tierName" to name, "color" to "59a9b6ff", "largeIcon" to "https://x/$n.png") }))
-            path == "/catalog/maps" -> list(obj("uuid" to "asc", "displayName" to "Ascent", "mapUrl" to "/Game/Maps/Ascent/Ascent", "displayIcon" to "https://x/mini.png", "xMultiplier" to 0.0001, "yMultiplier" to -0.0001, "xScalarToAdd" to 0.5, "yScalarToAdd" to 0.6))
+            path == "/catalog/maps" -> list(obj("uuid" to "asc", "displayName" to "Ascent", "mapUrl" to "/Game/Maps/Ascent/Ascent", "displayIcon" to "https://x/mini.png", "tacticalDescription" to "A/B Sites", "callouts" to listOf(obj("superRegionName" to "A", "regionName" to "Tree", "location" to obj("x" to 1000.5, "y" to 2000.25))), "xMultiplier" to 0.0001, "yMultiplier" to -0.0001, "xScalarToAdd" to 0.5, "yScalarToAdd" to 0.6))
             path == "/catalog/agents" -> list(obj("uuid" to "agent-1", "displayName" to "Jett"), obj("uuid" to "agent-2", "displayName" to "Omen"))
             path == "/catalog/contracts" -> list(obj("uuid" to "bp", "displayName" to "Passe VI", "content" to obj("relationType" to "Season", "relationUuid" to "act", "chapters" to listOf(obj("levels" to listOf(
                 obj("xp" to 0, "reward" to obj("type" to "EquippableSkinLevel", "uuid" to "b-l1")), obj("xp" to 2000, "reward" to obj("type" to "EquippableCharmLevel", "uuid" to "bud-l1")))),
@@ -380,6 +380,13 @@ class ValorantTest {
         assertEquals(listOf("Ascent" to 18), rival.arr("matches").map { it.str("map") to it.int("rr") })
         assertEquals("hidden_player", runCatching { ask("profile", "id" to "friend") }.exceptionOrNull()?.message)
         assertTrue(runCatching { ask("profile", "id" to "../x") }.isFailure)
+    }
+
+    @Test fun `the guide has the places of each map`() {
+        signIn()
+        val guide = ask("guide")
+        assertEquals("""["A Tree",0.7,0.5]""", guide.arr("map").single().arr("places").single().toString())
+        assertEquals(listOf("Jett", "Omen"), guide.arr("agent").map { it.str("name") }); assertEquals("Ghost", guide.arr("gun").first().str("name"))
     }
 
     @Test fun `keeps every shop it saw`() {

@@ -138,8 +138,8 @@ internal object Career {
     /** Riot's coordinates to a part (0–1) of the map's picture, whose axes are the other way around. */
     fun spot(place: JsonElement?, map: Place?): List<Double>? {
         val s = map?.scale?.takeIf { it.size == 4 } ?: return null
-        val x = place.long("x") ?: return null
-        val y = place.long("y") ?: return null
+        val x = place.prim("x")?.content?.toDoubleOrNull() ?: return null
+        val y = place.prim("y")?.content?.toDoubleOrNull() ?: return null
         return listOf(y * s[0] + s[2], x * s[1] + s[3]).map { Math.round(it * 1000) / 1000.0 }
     }
 
