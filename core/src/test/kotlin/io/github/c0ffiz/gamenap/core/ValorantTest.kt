@@ -667,7 +667,7 @@ class ValorantTest {
         assertEquals("aim_moved", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Other"))
         ask("sendAim", "aim" to spec, "name" to "", "at" to 0, "was" to "Main")
         assertEquals(listOf("Main", "Ranked", "Two colors"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
-        ask("undoAim"); assertEquals(aims, GameSettings.aims(riot.game)); ask("undoAim"); assertEquals(0, GameSettings.aims(riot.game)!!.int("currentProfile"))
+        assertEquals("true", ask("undoAim").str("undo")); assertEquals(aims, GameSettings.aims(riot.game)); assertEquals("nothing left to undo", "false", ask("undoAim").str("undo")); assertEquals("the very first ones, to the letter", before.toString(), riot.game.toString().replace(riot.game.arr("stringSettings")[0].str("value")!!, "(R=0,G=255,B=255,A=255)")); assertEquals("aim_none", error("undoAim"))
 
         // an old session is not an open game; with it open the crosshair goes too, and the app says so
         riot.game = riot.settingsWith(riot.aims("Main", "Ranked"))
@@ -703,10 +703,11 @@ class ValorantTest {
 
         // Riot refuses: nothing to undo but what there was
         riot.keepsAims = false; riot.putFails = "500"; assertEquals("aim_refused", error("sendAim", "aim" to spec, "name" to "Refused", "at" to -1)); assertEquals("true", ask("aims").str("undo"))
-        // the answer never arrives, but the crosshair did: it is sent once, and the next look tells the truth
+        // the answer never arrives, but the crosshair did: it is sent once, and what Riot has tells it went well
         riot.keepsAims = true; riot.putFails = "cut"; val saves = riot.saves
-        assertNotNull(error("sendAim", "aim" to spec, "name" to "Cut", "at" to -1)); assertEquals(saves + 1, riot.saves); riot.putFails = ""
-        assertEquals(listOf("Main", "Ranked", "Mine", "Cut") to "true", names() to ask("aims").str("undo"))
+        assertEquals("true", send("Cut").str("undo")); assertEquals(saves + 1, riot.saves); assertEquals(listOf("Main", "Ranked", "Mine", "Cut"), names())
+        // neither did: the way back stays what it was
+        riot.keepsAims = false; assertNotNull(error("sendAim", "aim" to spec, "name" to "Never", "at" to -1)); assertEquals("true", ask("aims").str("undo")); riot.putFails = ""; riot.keepsAims = true
         ask("undoAim"); assertEquals(listOf("Main", "Ranked", "Mine"), names())
         // a pass that died is asked for again, once
         riot.oldPass = true; assertEquals("3", ask("aims").arr("list").size.toString()); assertEquals(2, riot.asGame)

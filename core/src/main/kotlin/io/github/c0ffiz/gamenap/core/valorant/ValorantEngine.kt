@@ -58,9 +58,9 @@ data class ValorantState(
     val weeks: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
-    /** The game's crosshairs before the app's last change to them, as Riot keeps them. */
-    val aimBefore: String = "",
-    /** And as that change left them: once the game has others, undoing would lose what was done there. */
+    /** The game's crosshairs before each of the app's changes to them, the newest first, as Riot keeps them. */
+    val aimPast: List<String> = emptyList(),
+    /** And as the last change left them: once the game has others, undoing would lose what was done there. */
     val aimAfter: String = "", val aimSaved: Long = 0,
     /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
     val mapPresets: Map<String, String> = emptyMap(),
@@ -543,9 +543,9 @@ class ValorantEngine internal constructor(
 
     private fun showAims(aims: JsonObject, saved: Long) = obj(
         "saved" to saved, "ours" to (saved > 0 && saved == state.aimSaved),
-        "room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to (state.aimBefore.isNotEmpty() && sameAims(aims, text(state.aimAfter))),
+        "room" to (aims.arr("profiles").size < MOST_AIMS), "current" to (aims.int("currentProfile") ?: 0), "undo" to (state.aimPast.isNotEmpty() && sameAims(aims, text(state.aimAfter))),
         // the game keeps its own copy while open and may write it over ours
-        "lost" to (state.aimAfter != state.aimBefore && sameAims(aims, text(state.aimBefore))), "list" to aims.arr("profiles").map(GameSettings::read))
+        "lost" to (state.aimPast.firstOrNull().let { it != null && it != state.aimAfter && sameAims(aims, text(it)) }), "list" to aims.arr("profiles").map(GameSettings::read))
     private fun sameAims(a: JsonObject?, b: JsonObject?) = a != null && b != null && a.int("currentProfile") == b.int("currentProfile") && a.arr("profiles").map(GameSettings::read) == b.arr("profiles").map(GameSettings::read)
     private fun text(aims: String) = runCatching { json.parseToJsonElement(aims) as? JsonObject }.getOrNull()
 
@@ -565,30 +565,34 @@ class ValorantEngine internal constructor(
         JsonObject(aims + ("profiles" to JsonArray(if (at < 0) list + aim else list.mapIndexed { i, old -> if (i == at) aim else old })) + ("currentProfile" to JsonPrimitive(place)))
     }
 
-    /** The crosshairs as they were before the last change; again: that change once more. Only while nobody else changed them. */
-    suspend fun undoAim(): JsonElement = changeAims("put back") { now ->
+    /** The crosshairs as they were before the last change, and then before the one before it. Only while nobody else changed them. */
+    suspend fun undoAim(): JsonElement = changeAims("put back", { it.drop(1) }) { now ->
         if (!sameAims(now, text(state.aimAfter))) throw IllegalStateException("aim_moved")
-        text(state.aimBefore) ?: throw IllegalStateException("aim_none")
+        text(state.aimPast.firstOrNull().orEmpty()) ?: throw IllegalStateException("aim_none")
     }
 
-    private suspend fun changeAims(what: String, edit: (JsonObject) -> JsonObject): JsonElement = aiming.withLock {
+    /** [past]: what is left to undo after this; null: this one comes first. */
+    private suspend fun changeAims(what: String, past: ((List<String>) -> List<String>)? = null, edit: (JsonObject) -> JsonObject): JsonElement = aiming.withLock {
         val packed = gameSettings()
         val settings = GameSettings.open(packed.data)
         val before = GameSettings.aims(settings) ?: throw IllegalStateException("aim_none")
         val after = edit(before)
         val next = GameSettings.withAims(settings, after, after.arr("profiles").getOrNull(after.int("currentProfile") ?: 0))
         File(dataDir, "game-settings.bak").writeText(packed.data) // everything, as it was: stays on the phone
-        val was = state.aimBefore to state.aimAfter
+        val was = state.aimPast to state.aimAfter
         // written down first: if the app dies in the middle, the way back is still there
-        change { it.copy(aimBefore = before.toString(), aimAfter = after.toString()) }
-        val answer = riot.settings("PUT", GameSettings.WRITE, obj("type" to GameSettings.TYPE, "data" to GameSettings.close(next)).toString()) ?: throw IllegalStateException("aim_login")
-        if (!answer.ok) {
-            log.warn("valorant", "crosshair: HTTP ${answer.status}")
-            change { it.copy(aimBefore = was.first, aimAfter = was.second) }
-            throw IllegalStateException("aim_refused")
+        change { it.copy(aimPast = past?.invoke(it.aimPast) ?: (listOf(before.toString()) + it.aimPast).take(10), aimAfter = after.toString()) }
+        fun never(why: Exception): Nothing { change { it.copy(aimPast = was.first, aimAfter = was.second) }; throw why }
+        var cut: IOException? = null
+        try {
+            val answer = riot.settings("PUT", GameSettings.WRITE, obj("type" to GameSettings.TYPE, "data" to GameSettings.close(next)).toString()) ?: never(IllegalStateException("aim_login"))
+            if (!answer.ok) { log.warn("valorant", "crosshair: HTTP ${answer.status}"); never(IllegalStateException("aim_refused")) }
+        } catch (e: IOException) {
+            cut = e // it may have arrived all the same: what Riot has now tells
         }
         val kept = gameSettings()
         val stayed = sameAims(GameSettings.aims(GameSettings.open(kept.data)), after)
+        if (!stayed && cut != null) never(cut)
         change { it.copy(aimSaved = kept.saved) }
         log.info("valorant", "crosshair: $what${if (stayed) "" else ", but Riot kept something else"}")
         if (!stayed) throw IllegalStateException("aim_refused")
