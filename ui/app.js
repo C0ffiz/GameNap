@@ -405,7 +405,9 @@ function gamesPage() {
     if (!list.length) return t("s_signed_out");
     if (list.length === 1) return isOpen("game:" + id) ? list[0].name : within(list[0].key, line[id]);
     const wished = id === "valorant" && list.map(a => ({ a, x: within(a.key, wishedNow)[0] })).find(w => w.x);
-    return wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
+    // the header stays on top while an account scrolls: with one open, say which
+    const open = isOpen("game:" + id) ? list.filter(a => isOpen(`${id}:${a.id}`)) : [];
+    return open.length === 1 ? open[0].name : wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
   };
   return html`${pageHead(t("games"))}${networkNote()}${Object.keys(GAMES).map(id => fold("game:" + id, { badge: gameBadge(id), title: GAMES[id], line: about(id), attrs: color(id), body: body[id] }))}`;
 }
@@ -430,7 +432,7 @@ const tierStyle = id => { const tier = S.valorant.tiers[id]; return tier && /^#[
 function saleCard(x) {
   const isSkin = x.kind === "skin", wished = S.valorant.wishlist.includes(x.id);
   return html`<div class="skin" ${tierStyle(x.tier)} data-key="v${x.id}">${x.owned && html`<span class="own">${icon("check", "sm")}</span>`}
-    ${x.image ? html`<img src="${x.image}" alt="" loading="lazy">` : html`<span class="noimg"></span>`}
+    ${x.image ? html`<img src="${x.image}" alt="" loading="lazy">` : x.kind === "title" ? "" : html`<span class="noimg"></span>`}
     ${isSkin ? html`<button class="clip2 small" data-act="skin" data-arg="${x.id}"><b>${x.name}</b></button>` : html`<b class="clip2 small">${x.name}</b>`}
     <span class="row price"><span class="vp num small muted grow">${!x.plain && vicon(x.currency || "vp")}${x.was > x.cost && html`<span class="old">${fmt.number(x.was)}</span>`}<span class="${x.was > x.cost ? "off" : ""}">${x.cost ? fmt.number(x.cost) : x.was ? t("free") : x.price ? `≈ ${fmt.number(x.price)}` : x.plain ? "" : "–"}</span></span>
       ${html`<button class="icon-btn heart ${wished ? "on" : ""}" data-act="wish" data-arg="${x.id}" aria-pressed="${wished}" aria-label="${t("v_wish")}: ${x.name}">${icon("heart", "sm")}</button>`}</span>
@@ -457,6 +459,7 @@ function valorantPage() {
   if (!list.length) return valorantLogin();
   return html`${list.map(a => accountFold(a, "valorant", { line: () => html`${a.name !== S.valorant.name && S.valorant.name}<span class="tagline">#${S.valorant.tag}</span> · ${valorantLine()}`, again: valorantLogin, body: () => html`${valorantCard(S.valorant)}
     ${S.valorant.penalties.map(penaltyCard)}
+    ${S.valorant.mail.some(m => m.new) && html`<button class="card row" style="width:100%" data-act="mail">${icon("mail")}<b class="grow">${t("m_new", S.valorant.mail.filter(m => m.new).length)}</b>${icon("chevron", "sm")}</button>`}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
     ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
 }
@@ -536,7 +539,7 @@ function rankCard(r) {
 }
 const actsRow = (r, right = "") => r.acts.length > 0 && html`<section class="stack"><div class="row"><h2 class="grow">${t("c_acts")}</h2>${right}</div><div class="acts line">${r.acts.map(a => html`<div class="card" data-key="t${a.name}">${actTriangle(a.colors)}<b class="small clip">${a.rank.name || t("v_unranked")}</b><div class="muted small clip">${a.name}</div><div class="muted small num clip">${a.wins}/${a.games} · ${a.games ? Math.round(a.wins * 100 / a.games) : 0}%${a.place > 0 && ` · #${a.place}`}</div></div>`)}</div></section>`;
 const matchRow = m => m.partial ? html`<div class="row match ${m.rr > 0 ? "won" : m.rr < 0 ? "" : "none"}" data-key="m${m.id}">${img(m.mapImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}</span></span>
-      <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${m.teams ? m.won ? "won" : "" : "none"}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}${m.party > 1 && ` · ${t("party_of", m.party)}`}</span></span>
+      <b class="num small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr} RR</b></div>` : html`<button class="row match ${!m.teams || m.draw ? "none" : m.won ? "won" : ""}" style="width:100%" data-key="m${m.id}" data-act="match" data-arg="${m.id}">${img(m.agentImage, "thumb")}<span class="grow"><b class="clip">${m.map}</b><span class="muted small clip">${queue(m.queue)} · ${shortAgo(m.start)}${m.party > 1 && ` · ${t("party_of", m.party)}`}</span></span>
       <span class="num" style="text-align:right"><b>${m.teams ? `${m.us}–${m.them}` : ""}</b>${m.rr != null && html` <span class="small ${m.rr > 0 ? "good" : m.rr < 0 ? "bad" : "muted"}">${m.rr > 0 ? "+" : ""}${m.rr}</span>`}<span class="muted small" style="display:block">${m.kills}/${m.deaths}/${m.assists}</span></span></button>`;
 function valCareer() {
   const v = S.valorant, r = v.rank;
@@ -555,6 +558,7 @@ function valCareer() {
     ${c && c.matches.length > 0 && html`<section class="stack"><h2>${t("v_matches")}</h2><div class="card flush list">${c.matches.slice(0, ui.valMatches).map(matchRow)}</div>
       ${c.matches.length > ui.valMatches ? html`<button class="btn wide" data-act="valMatches">${t("show_more", Math.min(15, c.matches.length - ui.valMatches))}</button>` : html`<button class="btn wide" data-act="valOlder" ${raw(ui.older ? "disabled" : "")}>${t(ui.older ? "loading" : "c_older")}</button>`}
       ${c.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
+    ${v.mail.length > 0 && html`<button class="btn wide" data-act="mail">${icon("mail", "sm")}${t("m_title")} · ${v.mail.length}</button>`}
     <section class="stack"><h2>${t("p_title")}</h2>${v.penalties.length ? v.penalties.map(penaltyCard) : html`<div class="card row">${icon("check")}<span class="grow">${t("p_none")}</span></div>`}
       ${v.served.length > 0 && html`<div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? fmt.date(p.ends) : ""}</span></div>`)}</div>`}</section>`;
 }
@@ -619,7 +623,7 @@ function aimLines(section, n) {
 function valAim() {
   const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
   return html`<div class="row"><button class="icon-btn" data-act="closeAim" aria-label="${t("back")}">${icon("back")}</button><h2 class="grow">${t("a_title")}</h2></div>
-    <div class="aims">${["sky", "wall", "dark"].map(x => html`<span class="${x}">${Aim.picture(aim, at)}</span>`)}</div>
+    <div class="aims stay">${["sky", "wall", "dark"].map(x => html`<span class="${x}">${Aim.picture(aim, at)}</span>`)}</div>
     <section class="card stack"><code class="small">${code}</code><div class="pair"><button class="btn primary" data-act="aimCopy">${t("a_copy")}</button><button class="btn" data-act="sheet" data-arg="aim">${t("a_paste")}</button></div><div class="muted small">${t("a_how")}</div></section>
     <div class="chips line">${saved.map((x, i) => { const a = Aim.parse(x.code); return a && html`<button class="chip aim ${x.code === code ? "on" : ""}" data-act="aimLoad" data-arg="${i}">${Aim.picture(a, "P", 2.4)}<span class="clip">${x.name}</span></button>`; })}<button class="chip" data-act="sheet" data-arg="aimSave">${icon("plus", "sm")}${t("save")}</button></div>
     ${seg("aimAt", at, [["P", t("a_main")], ["A", t("a_ads")], ["S", t("a_sniper")]])}
@@ -714,6 +718,8 @@ function guideSheet() {
     ${x.damage && html`<img src="${x.image}" alt="" class="worn"><div class="card flush list">${line("u_cost", x.cost ? fmt.number(x.cost) : null)}${line("u_rate", x.rate && fmt.number(x.rate))}${line("u_magazine", x.magazine)}${line("u_reload", x.reload && `${fmt.number(x.reload)} s`)}${line("u_wall", TEXT["u_" + x.wall] ? t("u_" + x.wall) : null)}</div>
       ${x.damage.length > 0 && html`<div class="card flush list"><div class="row small muted"><span class="grow">${t("u_damage")}</span><span class="num">${t("u_parts")}</span></div>${x.damage.map(d => html`<div class="row small"><span class="grow num">${d[0]}–${d[1]} m</span><b class="num">${d[2]} · ${d[3]} · ${d[4]}</b></div>`)}</div>`}`}</div></div>`;
 }
+/** The game's inbox. */
+const mailSheet = () => html`<div role="dialog" aria-label="${t("m_title")}"><div class="row"><h2 class="grow">${t("m_title")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll">${S.valorant.mail.length ? html`<div class="list">${S.valorant.mail.map(m => html`<div class="row top" data-key="l${m.id}"><div class="grow"><b>${m.title || m.kind}</b>${m.text && html`<div class="small">${m.text}</div>`}<div class="muted small">${[m.title && m.kind, fmt.date(m.at)].filter(Boolean).join(" · ")}</div></div><button class="btn slim" data-act="deleteMail" data-arg="${m.id}">${t("delete")}</button></div>`)}</div>` : empty("mail", t("m_none"))}</div></div>`;
 /** The region's best players of this act. */
 function valBoard() {
   const b = ui.board;
@@ -812,6 +818,7 @@ function sheetView() {
   if (ui.sheet === "gear") return gearSheet();
   if (ui.sheet === "share") return shareSheet();
   if (ui.sheet === "guide") return guideSheet();
+  if (ui.sheet === "mail") return mailSheet();
   if (ui.sheet === "preset") return presetSheet();
   if (ui.sheet === "aim" || ui.sheet === "aimSave") { const save = ui.sheet === "aimSave"; return html`<div role="dialog" aria-label="${t(save ? "save" : "a_paste")}"><div class="row"><h2 class="grow">${t(save ? "a_save" : "a_paste")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <form class="stack" data-submit="${save ? "aimSave" : "aimPaste"}"><label class="stack tight"><span>${t(save ? "name" : "a_code")}</span><input class="field" name="label" maxlength="${save ? 24 : 600}" placeholder="${save ? "" : "0;P;c;5;h;0;…"}" autocomplete="off" autocapitalize="off" data-keep></label><button class="btn primary wide">${t(save ? "save" : "a_use")}</button></form>
@@ -952,6 +959,7 @@ const ACTIONS = {
   closeMatch() { ui.match = null; },
   async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
   async past() { ui.past = {}; ui.query = ""; ui.shown = 30; const again = keep(); render(); show(`fold-valorant:${scope.valorant}`); const x = await engine.call("valorant.past"); again(() => { if (ui.past) ui.past = x; }); },
+  mail() { openSheet("mail"); }, async deleteMail(id) { await engine.call("valorant.deleteMail", { id }); toast(t("m_deleted")); },
   guide(id) { ui.guide = skinLists[`${here} ${ui.valKind}`].skins.find(x => x.id === id); openSheet("guide"); },
   async board() { const mine = ui.board = {}; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.leaderboard", { from: 0, query: "" })); } catch (e) { mine.players = []; mine.total = 0; throw e; } },
   async boardMore() { const b = ui.board, more = await engine.call("valorant.leaderboard", { from: b.players.length, query: "" }); b.players = [...b.players, ...more.players]; },

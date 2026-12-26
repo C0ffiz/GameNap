@@ -20,7 +20,10 @@ import kotlinx.serialization.json.JsonObject
     val guns: Map<String, Int> = emptyMap(),
     /** Best round. */
     val multi: Int = 0, val party: Int = 1,
-) { companion object { const val NOW = 2 } }
+) {
+    val draw get() = teams && !won && us == them
+    companion object { const val NOW = 2 }
+}
 
 /** What a match says about its players: pure functions over Riot's match details. */
 internal object Career {
@@ -102,10 +105,10 @@ internal object Career {
     fun summary(all: List<Played>, queue: String, data: CatalogData, now: Long): JsonObject {
         val known = all.filter { !it.partial }
         val list = known.filter { queue.isEmpty() || it.queue == queue }
-        val teams = list.filter { it.teams }
+        val teams = list.filter { it.teams && !it.draw }
         fun group(of: List<Played>): Array<Pair<String, Any?>> {
             val rounds = of.sumOf { it.rounds }
-            val decided = of.filter { it.teams }
+            val decided = of.filter { it.teams && !it.draw }
             return arrayOf(
                 "games" to of.size, "decided" to decided.size, "won" to decided.count { it.won }, "kd" to of.sumOf { it.kills } / of.sumOf { it.deaths }.coerceAtLeast(1).toDouble(),
                 "score" to (if (rounds == 0) 0 else of.sumOf { it.score * it.rounds } / rounds), "damage" to (if (rounds == 0) 0 else of.sumOf { it.damage } / rounds), "headshots" to percent(of.sumOf { it.heads }, of.sumOf { it.hits }),
@@ -130,7 +133,7 @@ internal object Career {
 
     fun show(m: Played, data: CatalogData) = obj(
         "id" to m.id, "queue" to m.queue, "map" to data.maps[m.map]?.name.orEmpty(), "mapImage" to data.maps[m.map]?.image.orEmpty(), "agent" to data.agents[m.agent]?.name.orEmpty(), "agentImage" to data.agents[m.agent]?.image.orEmpty(),
-        "won" to m.won, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr, "partial" to m.partial, "party" to m.party,
+        "won" to m.won, "draw" to m.draw, "us" to m.us, "them" to m.them, "teams" to m.teams, "kills" to m.kills, "deaths" to m.deaths, "assists" to m.assists, "score" to m.score, "headshots" to m.headshots, "start" to m.start, "rr" to m.rr, "partial" to m.partial, "party" to m.party,
     )
 
     // ---------------------------------------------------------------- one match

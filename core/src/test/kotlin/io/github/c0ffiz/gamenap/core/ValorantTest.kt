@@ -62,6 +62,7 @@ private class FakeRiot : Dispatcher() {
     )
     @Volatile var penalties: List<JsonObject> = emptyList()
     fun penalty(id: String, effect: String, hours: Int?, games: Int = 0) = obj("ID" to id, "Expiry" to (hours?.let(::at) ?: "0001-01-01T00:00:00Z"), "GamesRemaining" to games, "InfractionID" to "why-$id", "WarningEffect" to null, effect to obj("Reason" to "secret"))
+    val deleted = CopyOnWriteArrayList<String>()
     val worn = CopyOnWriteArrayList<JsonObject>()
     /** What Riot does with a new loadout: ok, ignored (200, but nothing changes), refused. */
     @Volatile var wearing = "ok"
@@ -147,6 +148,8 @@ private class FakeRiot : Dispatcher() {
                 "FeaturedBundle" to obj("Bundles" to listOf(obj("DataAssetID" to "bun", "DurationRemainingInSeconds" to 5000, "TotalBaseCost" to obj(ValorantEngine.VP to 9000), "TotalDiscountedCost" to obj(ValorantEngine.VP to 7100), "Items" to listOf(obj("Item" to obj("ItemID" to "k-l1"), "BasePrice" to 4950, "DiscountedPrice" to 3300, "CurrencyID" to ValorantEngine.VP))))),
                 "BonusStore" to if (night) obj("BonusStoreRemainingDurationInSeconds" to 600000, "BonusStoreOffers" to listOf(obj("BonusOfferID" to "night-k", "Offer" to offer("k-l1", 4950), "DiscountPercent" to 30, "DiscountCosts" to obj(ValorantEngine.VP to 3465)))) else null,
             ).toString())
+            path == "/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/product/valorant" -> MockResponse(body = if ("mail-1" in deleted) "[]" else toJson(listOf(obj("mailId" to "mail-1", "message" to """{"product":"valorant","category":"COMMS_ABUSE_TEXT","offenderRiotId":"Somebody#1"}""", "tags" to listOf("ga-reporter-feedback-notification"), "state" to "NEW", "createdAt" to now))).toString())
+            path.startsWith("/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/mail/") && request.method == "DELETE" -> { deleted += path.substringAfterLast('/'); MockResponse(code = 204) }
             path == "/na/restrictions/v3/penalties" -> MockResponse(body = obj("Subject" to ME, "Penalties" to penalties, "Infractions" to penalties.map { obj("ID" to it.str("InfractionID"), "Name" to "QUEUE_DODGE") }, "Version" to 1).toString())
             path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
             path == "/na/store/v1/order/" -> order(request.body!!.utf8())
@@ -380,6 +383,23 @@ class ValorantTest {
         assertEquals(listOf("Ascent" to 18), rival.arr("matches").map { it.str("map") to it.int("rr") })
         assertEquals("hidden_player", runCatching { ask("profile", "id" to "friend") }.exceptionOrNull()?.message)
         assertTrue(runCatching { ask("profile", "id" to "../x") }.isFailure)
+    }
+
+    @Test fun `reads the game's mail, without other people's names, and deletes on request`() {
+        signIn()
+        waitFor("mail") { v.arr("mail").size == 1 }
+        assertEquals(listOf("Comms abuse text", "Ga reporter feedback", "true"), v.arr("mail").single().let { listOf(it.str("title"), it.str("kind"), it.str("new")) })
+        assertFalse("Somebody" in v.toString())
+        ask("deleteMail", "id" to "mail-1")
+        assertEquals(listOf("mail-1") to 0, riot.deleted.toList() to v.arr("mail").size)
+        assertTrue(runCatching { ask("deleteMail", "id" to "../x") }.isFailure); assertEquals(1, riot.deleted.size)
+    }
+
+    @Test fun `a draw is neither won nor lost`() {
+        fun played(us: Int, them: Int, won: Boolean, at: Long) = Played("m$at", "competitive", "", "", won, us, them, true, 10, 10, 1, 200, 20, at, format = Played.NOW, rounds = us + them)
+        val all = Career.summary(listOf(played(14, 14, false, 3), played(13, 5, true, 2), played(13, 9, true, 1)), "", CatalogData(), 10)
+        assertEquals(listOf(3, 2, 2, 2), listOf("games", "decided", "won", "streak").map { all.int(it) })
+        assertEquals(listOf(true, false, false), all.arr("matches").map { it.bool("draw") })
     }
 
     @Test fun `the guide has the places of each map`() {

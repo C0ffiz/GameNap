@@ -36,6 +36,7 @@ import kotlin.random.Random
     val at: Long, val daily: List<Sale>, val dailyEnds: Long, val accessories: List<Sale>, val accessoriesEnd: Long,
     val night: List<Sale>, val nightEnds: Long, val bundles: List<Bundle>,
 )
+@Serializable data class Letter(val id: String, val kind: String, val title: String, val text: String, val at: Long, val new: Boolean)
 @Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
 @Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>)
 
@@ -54,6 +55,8 @@ data class ValorantState(
     val weeks: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
+    /** Riot's messages to the account that weren't deleted. */
+    val mail: List<Letter> = emptyList(),
     val penalties: List<Penalty> = emptyList(), /** Over, newest first. */ val served: List<Penalty> = emptyList(),
     /** End of the shop and of the night market already announced. */
     val toldDaily: Long = 0, val toldNight: Long = 0, val toldAccessories: Long = 0,
@@ -80,7 +83,7 @@ class ValorantEngine internal constructor(
     private var loop: Job? = null
     private var nextCheck = 0L
     private var problem: String? = null
-    private val busy = LinkedHashSet<String>()
+    private val busy: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet() // also looked at from other threads
     private val readAt = HashMap<String, Long>()
     private val details = LinkedHashMap<String, JsonElement>()
     /** Matches Riot didn't give: not asked for again until the app restarts. */
@@ -156,6 +159,7 @@ class ValorantEngine internal constructor(
         if (due("career", 3 * MINUTE)) scope.launch { part("career") { readCareer() } }
         if (due("pass", 10 * MINUTE)) scope.launch { part("pass") { readPass() } }
         if (due("skins", HOUR)) scope.launch { part("skins") { readOwned() } }
+        if (due("mail", 15 * MINUTE)) scope.launch { part("mail") { readMail() } }
         if (due("penalties", 5 * MINUTE)) scope.launch { part("penalties") { readPenalties() } }
         if ((gear || "gear" in readAt) && due("gear", 5 * MINUTE)) scope.launch { part("gear") { readItems() } }
     }
@@ -195,6 +199,8 @@ class ValorantEngine internal constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // signed out meanwhile (the account was already in the app): nothing went wrong
+            if (e is SignedOut && !signedIn && state.name.isEmpty()) return false
             log.warn("valorant", "$what: ${e.message ?: e.javaClass.simpleName}")
             if (e is SignedOut && problem != "signed_out") host.event(Event(System.currentTimeMillis(), "valorant", "signed_out", "VALORANT"), record = false)
             problem = if (e is SignedOut) "signed_out" else if (e.message == "maintenance") "maintenance" else "error"
@@ -398,6 +404,23 @@ class ValorantEngine internal constructor(
         val names = maybe { riot.call("PUT", "/name-service/v2/players", toJson(match.arr("players").map { it.str("subject") }).toString()) as? List<*> }.orEmpty()
             .associate { (it as JsonElement).str("Subject") to it.str("GameName").orEmpty() }
         return Career.match(match, riot.puuid, names, data)
+    }
+
+    /** The game's inbox: what came of reports, notices about the account. */
+    private suspend fun readMail() {
+        val letters = (riot.at("GET", SGP, "/mailbox/v1/{me}/product/valorant") as? List<*>).orEmpty().map { it as JsonElement }.map { m ->
+            // the message is JSON inside JSON, and says different things for each kind; names of other people stay out
+            val inside = runCatching { json.parseToJsonElement(m.str("message").orEmpty()) }.getOrNull() as? JsonObject
+            Letter(m.str("mailId").orEmpty(), m.arr("tags").firstOrNull()?.toString()?.trim('"').orEmpty(), inside.str("category") ?: inside.str("title").orEmpty(), inside.str("body") ?: inside.str("text").orEmpty(), m.long("createdAt") ?: 0, m.str("state") == "NEW")
+        }.filter { it.id.isNotEmpty() }.sortedByDescending { it.at }
+        change { it.copy(mail = letters) }
+    }
+
+    /** Deletes a message from the game too: only when the user asks. */
+    suspend fun deleteMail(id: String) {
+        require(Regex("[0-9a-zA-Z-]{1,60}").matches(id)) { "not a message" }
+        riot.at("DELETE", SGP, "/mailbox/v1/{me}/mail/$id")
+        change { s -> s.copy(mail = s.mail.filter { it.id != id }) }
     }
 
     /** Whether the account may play. A new penalty and the end of one are told at once. */
@@ -689,6 +712,7 @@ class ValorantEngine internal constructor(
                 )
             },
             "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "mail" to s.mail.map { obj("id" to it.id, "kind" to readable(it.kind.removeSuffix("-notification").replace('-', ' ')), "title" to readable(it.title), "text" to it.text, "at" to it.at, "new" to it.new) },
             "penalties" to s.penalties.filter { it.active(now) }.map { show(it, now) }, "served" to s.served.map { show(it, now) },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
             "days" to s.days.size,
@@ -715,6 +739,7 @@ class ValorantEngine internal constructor(
         const val VP = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"
         const val RP = "e59aa87c-4cbf-517a-5983-6e81511be9b7"
         const val KC = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"
+        private const val SGP = "{cluster}.pp.sgp.pvp.net"
         private const val MORE = "link ban lol_region lol summoner offline_access"
         private val DAY_AND_HOUR = java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm")
 

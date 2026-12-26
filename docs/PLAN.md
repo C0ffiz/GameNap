@@ -16,7 +16,7 @@ revelar nome oculto, rotular jogadores ("deranker"), prever vitória. Lineups do
 
 O login atual pede só `account openid`. O ValoStax diz que com ele as configurações do jogo (onde fica a mira) respondem **403**; o
 RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a conta real, responde. Tudo aqui só lê.
-- [x] (falta rodar no celular) Ajustes > Autoteste, linhas "Valorant reach": mostra, por conta do VALORANT, o que cada endereço responde: configurações com o token atual e com um token de mais
+- [x] Rodou em 26/12 nas 6 contas: configurações 403; correio, grupo, chat e punições respondem. Ajustes > Autoteste, linhas "Valorant reach": mostra, por conta do VALORANT, o que cada endereço responde: configurações com o token atual e com um token de mais
       permissões (`link ban lol_region lol summoner offline_access`, sem as `riot://…`), correio, grupo (`glz`), chat (PAS), punições e ranking.
 
 ## 1. Desejos e passe
@@ -31,7 +31,9 @@ RadiantConnect pede mais permissões ao mesmo cliente web. Só o celular, com a 
 - [x] Código do jogo (`0;P;c;5;h;0;…`): gerar, colar e copiar. Funciona sempre, sem API: no jogo, Configurações > Mira > Importar código.
 - [x] Miras guardadas no celular, com nome (`Settings.crosshairs`). [ ] As do próprio jogo, se a sondagem permitir ler.
 - [ ] Conferir no jogo um código feito no app (principal, ADS e sniper): o formato veio de outro projeto.
-- [ ] Enviar direto para a conta, só se a sondagem der 200 (senão fica o código, com o caminho explicado).
+- [x] Enviar direto para a conta: **não dá** com o login da web. As configurações respondem 403 com o token atual e com mais permissões (celular,
+      26/12, 6 contas). O ValorantCC pega o token do Riot Client aberto no PC. Só entrando como o próprio Riot Client (por QR, client id
+      `riot-client`) haveria acesso; é imitar o cliente oficial, e o usuário precisa decidir. Fica o código para importar.
 
 Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar crédito):
 - `GET/PUT https://player-preferences-usw2.pp.sgp.pvp.net/playerPref/v3/getPreference/Ares.PlayerSettings` e `…/savePreference`
@@ -47,8 +49,8 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
       regressiva; aviso quando uma punição nova aparece e quando termina. Histórico guardado só no celular.
 - [x] A punição diz a que modos se aplica: suspensão só do Premier (visto pelo usuário) não é conta impedida. Os modos são procurados dentro do
       efeito, porque o formato não está documentado; conferir quando houver uma de verdade (a linha "penalties:" dos Registros mostra os campos).
-- [ ] Conta banida: ver no autoteste ("Valorant reach: ban") se o login informa o banimento quando pede a permissão `ban`; se sim, pedir essa
-      permissão no login normal e mostrar por aí também, porque os endereços do jogo podem recusar uma conta banida.
+- [ ] Conta banida: o login com a permissão `ban` não diz nada (contas sem banimento). Se uma conta banida der erro de login, ver o que os
+      Registros mostram.
 - [ ] Ideia futura, **não fazer agora**: saber de erros e punições de outros usuários para desligar uma função para todos. Precisa de servidor,
       aviso claro e consentimento. O usuário pediu para, por enquanto, olhar só as contas do próprio app, **sem capturar registros de ninguém**.
 
@@ -78,7 +80,7 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 - [x] Widgets (`Widgets.kt`): loja, patente com a última partida, passe com saldo; ⇄ troca a conta. Botão rápido (loja) e atalhos do ícone (uma
       conta cada). Falta ver no celular. Mercado Noturno não tem widget próprio.
-- [ ] Correio do jogo: `https://{cluster}.pp.sgp.pvp.net/mailbox/v1/{puuid}/product/valorant`, apagar com `DELETE …/mail/{id}`.
+- [x] Correio do jogo (na Carreira, e no topo se houver mensagem nova): `https://{cluster}.pp.sgp.pvp.net/mailbox/v1/{puuid}/product/valorant`, apagar com `DELETE …/mail/{id}`.
 - [ ] Passe de evento (contratos do valorant-api com `relationType` = `Event`).
 
 ## 7. Arsenal

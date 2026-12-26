@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import java.io.IOException
 import java.net.URLDecoder
 
@@ -102,7 +103,14 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
     }
 
     /** One of Riot's player endpoints; [path] may use `{me}`. */
-    suspend fun call(method: String, path: String, body: String? = null, once: Boolean = false): JsonElement {
+    suspend fun call(method: String, path: String, body: String? = null, once: Boolean = false): JsonElement = ask(method, { urls.playerData(shard) }, path, body, once)
+
+    /** The same on another of Riot's servers; [server] may use `{region}`, `{shard}` and `{cluster}`. */
+    suspend fun at(method: String, server: String, path: String, body: String? = null): JsonElement = ask(method, { address(server) }, path, body, once = method != "GET")
+
+    private fun address(server: String) = urls.server(server.replace("{region}", region).replace("{shard}", shard).replace("{cluster}", CLUSTERS[shard] ?: "usw2"))
+
+    private suspend fun ask(method: String, server: () -> String, path: String, body: String?, once: Boolean): JsonElement {
         for (again in listOf(true, false)) {
             ready()
             val used = access
@@ -110,8 +118,8 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
                 "Authorization" to "Bearer $used", "X-Riot-Entitlements-JWT" to entitlement,
                 "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion(),
             )
-            val answer = host.http.request(method, urls.playerData(shard) + path.replace("{me}", puuid), headers, body, maxTries = 3, once = once)
-            if (answer.ok) return json.parseToJsonElement(answer.body)
+            val answer = host.http.request(method, server() + path.replace("{me}", puuid), headers, body, maxTries = 3, once = once)
+            if (answer.ok) return if (answer.body.isBlank()) JsonNull else json.parseToJsonElement(answer.body)
             val code = runCatching { json.parseToJsonElement(answer.body).str("errorCode") }.getOrNull().orEmpty()
             if (again && (answer.status == 401 || code == "BAD_CLAIMS")) { if (access == used) access = null; continue } // unless somebody renewed it meanwhile
             throw IOException(if (code == "SCHEDULED_DOWNTIME") "maintenance" else "HTTP ${answer.status} $code from ${path.substringBefore('?').split('/').filter { it.isNotEmpty() && it != "{me}" }.take(3).joinToString("/")}")
@@ -133,7 +141,7 @@ internal class RiotSession(private val host: Host, private val pages: Pages?, pr
             pass = runCatching { json.parseToJsonElement(answer.body).str("entitlements_token") }.getOrNull() ?: return "no entitlement with more permissions"
         }
         val headers = mapOf("Authorization" to "Bearer $token", "X-Riot-Entitlements-JWT" to pass, "X-Riot-ClientPlatform" to PLATFORM, "X-Riot-ClientVersion" to clientVersion())
-        val answer = host.http.request(method, urls.server(server.replace("{region}", region).replace("{shard}", shard).replace("{cluster}", CLUSTERS[shard] ?: "usw2")) + path.replace("{me}", puuid), headers, maxTries = 2)
+        val answer = host.http.request(method, address(server) + path.replace("{me}", puuid), headers, maxTries = 2)
         return "HTTP ${answer.status}, ${answer.body.length} characters"
     }
 

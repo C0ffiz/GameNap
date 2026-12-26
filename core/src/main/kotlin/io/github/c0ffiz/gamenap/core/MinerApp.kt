@@ -436,6 +436,7 @@ class MinerApp(
             "valorant.renamePreset" -> { valorant.renamePreset(args.str("id")!!, args.str("name").orEmpty()); JsonNull }
             "valorant.usePreset" -> { valorant.usePreset(args.str("id")!!); JsonNull }
             "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
+            "valorant.deleteMail" -> { valorant.deleteMail(args.str("id")!!); JsonNull }
             "valorant.guide" -> valorant.guide()
             "valorant.leaderboard" -> valorant.leaderboard(args.int("from") ?: 0, args.str("query").orEmpty())
             "valorant.profile" -> valorant.profile(args.str("id")!!)
