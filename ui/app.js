@@ -622,6 +622,13 @@ function aimLines(section, n) {
       ${aimSlider(section, n + "o", t("a_offset"), 0, n ? 40 : 20, 1)}${aimSlider(section, n + "a", t("a_opacity"), 0, 1, 0.05)}${aimSwitch(section, n + "m", t("a_moving"))}${aimSwitch(section, n + "f", t("a_firing"))}` : ""}</section>`;
 }
 /** Making a crosshair: the game takes its code, so this works without touching the account. */
+/** Keeps what is being made: Android closes the app without asking. */
+let draftTimer = 0;
+function keepDraft() {
+  const aim = ui.aim, now = aim && { name: "", code: Aim.code(aim), outline: aim.k.P || "", ads: aim.k.A || "" };
+  if (!now || JSON.stringify(now) === JSON.stringify(S.settings.crosshairDraft)) return;
+  clearTimeout(draftTimer); draftTimer = setTimeout(() => set({ crosshairDraft: now }), 700);
+}
 /** A kept crosshair: its code, plus the outline colors the code can't carry. */
 const aimOf = x => { const aim = Aim.parse(x.code); if (aim) for (const [k, v] of [["P", x.outline], ["A", x.ads]]) if (v) aim.k[k] = v; return aim; };
 /** Sent with the game open: the app keeps it there until the game closes. */
@@ -634,13 +641,14 @@ function aimGameSheet() {
   if (!g.list) return html`<div role="dialog" aria-label="${t("a_send")}">${head}${empty("refresh", t("loading"))}</div>`;
   const row = (x, i) => html`<button class="row aim-row ${g.at === i ? "on" : ""}" style="width:100%" data-key="g${i}" data-act="aimPlace" data-arg="${i}" aria-pressed="${g.at === i}"><span class="aims one"><span class="dark">${Aim.picture(Aim.from(x), "P", 2.4)}</span></span><span class="grow"><b class="clip">${x.name || t("v_none")}</b>${i === g.current && html`<span class="muted small">${t("a_using")}</span>`}</span>${g.at === i && icon("check", "sm")}</button>`;
   return html`<div role="dialog" aria-label="${t("a_send")}">${head}<div class="muted small">${t(g.room ? "a_where" : "a_full")}</div>
-    <div class="scroll stack">${S.valorant.aimWait ? aimWaitCard() : g.lost && html`<div class="note">${icon("alert", "sm")}<div>${t("a_lost")}</div></div>`}${g.astray && html`<div class="note">${icon("alert", "sm")}<div>${t("a_astray", (g.list[g.current] || {}).name || t("v_none"))}</div></div>`}<div class="list">${g.room && html`<button class="row aim-row ${g.at === -1 ? "on" : ""}" style="width:100%" data-act="aimPlace" data-arg="-1" aria-pressed="${g.at === -1}"><span class="aims one"><span class="dark">${Aim.picture(ui.aim, "P", 2.4)}</span></span><b class="grow">${t("a_new")}</b>${g.at === -1 && icon("check", "sm")}</button>`}${g.list.map(row)}</div></div>
+    <div class="scroll stack">${S.valorant.aimWait ? aimWaitCard() : g.lost && html`<div class="note">${icon("alert", "sm")}<div>${t("a_lost")}</div></div>`}<div class="list">${g.room && html`<button class="row aim-row ${g.at === -1 ? "on" : ""}" style="width:100%" data-act="aimPlace" data-arg="-1" aria-pressed="${g.at === -1}"><span class="aims one"><span class="dark">${Aim.picture(ui.aim, "P", 2.4)}</span></span><b class="grow">${t("a_new")}</b>${g.at === -1 && icon("check", "sm")}</button>`}${g.list.map(row)}</div></div>
     <form class="stack" data-submit="aimSend"><label class="stack tight"><span class="small">${t("name")}</span><input class="field" name="label" maxlength="100" value="${g.name}" autocomplete="off" data-keep data-key="n${g.at}"></label>
       <button class="btn primary wide" ${raw(g.busy || g.at === null ? "disabled" : "")}>${g.busy ? `${t("a_sending")}…` : g.at === null ? t("a_choose") : g.at < 0 ? t("a_add") : t("a_replace", g.list[g.at].name || t("v_none"))}</button></form>
-    ${g.at !== null && g.at >= 0 && (g.at !== g.current || g.astray) && html`<button class="btn wide" data-act="aimWear" data-arg="${g.at}" ${raw(g.busy ? "disabled" : "")}>${icon("check", "sm")}${t("a_wear")}</button>`}<div class="pair">${g.at !== null && g.at >= 0 ? html`<button class="btn" data-act="aimEdit" data-arg="${g.at}">${t("a_edit")}</button>` : ""}${g.undo && html`<button class="btn" data-act="aimUndo" ${raw(g.busy ? "disabled" : "")}>${t("a_undo")}</button>`}</div>
+    ${g.at !== null && g.at >= 0 && g.at !== g.current && html`<button class="btn wide" data-act="aimWear" data-arg="${g.at}" ${raw(g.busy ? "disabled" : "")}>${icon("check", "sm")}${t("a_wear")}</button>`}<div class="pair">${g.at !== null && g.at >= 0 ? html`<button class="btn" data-act="aimEdit" data-arg="${g.at}">${t("a_edit")}</button>` : ""}${g.undo && html`<button class="btn" data-act="aimUndo" ${raw(g.busy ? "disabled" : "")}>${t("a_undo")}</button>`}</div>
     ${!S.valorant.aimWait && html`<div class="muted small">${t("a_send_note")}</div>`}${g.last && html`<button class="row small muted" style="width:100%" data-act="aimGame"><span class="grow">${t("a_last_" + g.last)}${g.saved > 0 && ` · ${fmt.date(g.saved)}`}</span>${icon("refresh", "sm")}</button>`}</div>`;
 }
 function valAim() {
+  keepDraft();
   const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], line = Aim.outline(aim, at), two = ["P", "A"].some(x => Aim.outline(aim, x) !== "#000000"), custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
   return html`<div class="row"><button class="icon-btn" data-act="closeAim" aria-label="${t("back")}">${icon("back")}</button><h2 class="grow">${t("a_title")}</h2></div>
     <div class="aims stay">${["sky", "wall", "dark"].map(x => html`<span class="${x}">${Aim.picture(aim, at)}</span>`)}</div>
@@ -1116,7 +1124,7 @@ const ACTIONS = {
     const r = card.getBoundingClientRect();
     if (engine.native && engine.native.share) engine.native.share(r.x, r.y, r.width, r.height); else toast(t("s9_phone"));
   },
-  aim() { const first = (S.settings.crosshairs || [])[0]; ui.aim = first && aimOf(first) || Aim.parse("0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },
+  aim() { const first = S.settings.crosshairDraft || (S.settings.crosshairs || [])[0]; ui.aim = first && aimOf(first) || Aim.parse("0;P;c;5;0l;4;0o;2;0a;1;0f;0;1b;0"); ui.aimAt = "P"; show(`fold-valorant:${scope.valorant}`); },
   closeAim() { ui.aim = null; }, aimAt(v) { ui.aimAt = v; },
   aimSet(on, arg) { const [section, key] = arg.split("|"); if (section === "S" || section === "A") ui.aim[""].s = 1; ui.aim[section][key] = +on; },
   /** Aiming down sights with a crosshair of its own starts as a copy. */

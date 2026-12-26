@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -66,7 +67,7 @@ data class ValorantState(
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
     /** The game's crosshairs before each of the app's changes to them, the newest first, as Riot keeps them. */
-    val aimPast: List<String> = emptyList(),
+    @SerialName("aimHistory") val aimPast: List<String> = emptyList(),
     /** And as the last change left them: once the game has others, undoing would lose what was done there. */
     val aimAfter: String = "", val aimMark: String = "", val guard: AimGuard? = null,
     /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
@@ -556,8 +557,8 @@ class ValorantEngine internal constructor(
         "saved" to from.saved, "last" to (if (state.aimMark.isEmpty()) "" else if (state.aimMark == from.mark) "app" else "game"),
         "room" to (aims.aims.arr("profiles").size < MOST_AIMS), "current" to (aims.aims.int("currentProfile") ?: 0), "undo" to (state.aimPast.isNotEmpty() && sameAims(aims, GameSettings.Kept.of(state.aimAfter))),
         // the game keeps its own copy while open and may write it over ours
-        "astray" to aims.astray.isNotEmpty(), "lost" to (state.aimPast.firstOrNull().let { it != null && it != state.aimAfter && sameAims(aims, GameSettings.Kept.of(it)) }), "list" to aims.aims.arr("profiles").map(GameSettings::read))
-    private fun sameAims(a: GameSettings.Kept?, b: GameSettings.Kept?) = a != null && b != null && a.aims.int("currentProfile") == b.aims.int("currentProfile") && a.aims.arr("profiles").map(GameSettings::read) == b.aims.arr("profiles").map(GameSettings::read)
+        "lost" to (state.aimMark != from.mark && state.aimPast.firstOrNull().let { it != null && it != state.aimAfter && sameAims(aims, GameSettings.Kept.of(it)) }), "list" to aims.shown.arr("profiles").map(GameSettings::read))
+    private fun sameAims(a: GameSettings.Kept?, b: GameSettings.Kept?) = a != null && b != null && a.shown.int("currentProfile") == b.shown.int("currentProfile") && a.shown.arr("profiles").map(GameSettings::read) == b.shown.arr("profiles").map(GameSettings::read)
 
     suspend fun aims(): JsonElement = gameSettings().let { showAims(GameSettings.kept(GameSettings.open(it.data)) ?: throw IllegalStateException("aim_none"), it) }
 
@@ -568,7 +569,7 @@ class ValorantEngine internal constructor(
     suspend fun sendAim(spec: JsonObject, name: String, at: Int, was: String): JsonElement {
         val called = name.trim().take(100).ifEmpty { was.ifEmpty { "GameNap" } }
         val sent = changeAims("sent") { now ->
-            val aims = now.aims
+            val aims = now.shown // or the one in use now would go back to what the list says of it
             if (at >= 0 && aims.arr("profiles").getOrNull(at).let { it == null || it.str("profileName").orEmpty() != was }) throw IllegalStateException("aim_moved")
             now.wearing(place(aims, spec, called, at))
         }
@@ -614,7 +615,7 @@ class ValorantEngine internal constructor(
                         val at = if (g.at < 0) list.indexOfFirst { it.str("profileName") == g.name } else if (list.getOrNull(g.at).str("profileName").orEmpty() == g.was) g.at else list.indexOfFirst { it.str("profileName").orEmpty() == g.was }
                         closed = 0; turns = 0
                         change { s -> s.copy(guard = s.guard?.copy(again = g.again + 1)) }
-                        changeAims("the game wrote over it, sent again", { past, before -> listOf(before) + past.drop(1) }) { it.wearing(place(it.aims, g.aim, g.name, at)) }
+                        changeAims("the game wrote over it, sent again", { past, before -> listOf(before) + past.drop(1) }) { it.wearing(place(it.shown, g.aim, g.name, at)) }
                     } else if (now.mark != state.aimMark) { // the game's own copy has it: it was read
                         log.info("valorant", "crosshair: the game has it"); release(); break
                     } else if (closed >= 2) {
@@ -640,14 +641,14 @@ class ValorantEngine internal constructor(
     /** Lets the game do what it wants with it. */
     fun stopAim() { guarding?.cancel(); guarding = null; release() }
 
-    /** Makes the crosshair at [at], still called [was], the one in use, whole as it is in the list: also the cure for one the game shows otherwise. */
+    /** Makes the crosshair at [at], still called [was], the one in use. */
     suspend fun wearAim(at: Int, was: String): JsonElement {
         stopAim()
         var aim: JsonObject? = null
         val sent = changeAims("in use") { now ->
-            val chosen = now.aims.arr("profiles").getOrNull(at)?.takeIf { it.str("profileName").orEmpty() == was } ?: throw IllegalStateException("aim_moved")
+            val chosen = now.shown.arr("profiles").getOrNull(at)?.takeIf { it.str("profileName").orEmpty() == was } ?: throw IllegalStateException("aim_moved")
             aim = GameSettings.read(chosen)
-            now.wearing(JsonObject(now.aims + ("currentProfile" to JsonPrimitive(at))))
+            now.wearing(JsonObject(now.shown + ("currentProfile" to JsonPrimitive(at))))
         }
         return watched(sent, AimGuard(aim!!, was, at, was, System.currentTimeMillis()))
     }

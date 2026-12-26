@@ -745,7 +745,6 @@ class ValorantTest {
             ("floatSettings" to JsonArray(plain.arr("floatSettings") + set("Float", "CrosshairInnerLinesLineLength", 5) + set("Float", "CrosshairInnerLinesLineLengthVertical", 5) + set("Float", "CrosshairInnerLinesLineOffset", 0) + set("Float", "CrosshairInnerLinesOpacity", 1) + set("Float", "CrosshairOutlineOpacity", 1) + set("Float", "CrosshairSniperCenterDotOpacity", 0.75))))
         riot.game = screen(set("String", "CrosshairColor", "(R=127,G=255,B=0,A=255)"))
         val before = riot.game
-        assertEquals("all as the list says", "false", ask("aims").str("astray"))
 
         val spec = obj("" to obj("p" to 1), "P" to obj("c" to 0, "h" to 1, "0l" to 9), "A" to obj(), "S" to obj(), "k" to obj("P" to "FF0000"))
         ask("sendAim", "aim" to spec, "name" to "New", "at" to -1)
@@ -754,10 +753,15 @@ class ValorantTest {
         assertEquals("what isn't of a crosshair of the list stays", "false", loose()["ShowSpecatedPlayerCrosshair"])
         ask("undoAim"); assertEquals("undone: the document as it was, the screen too", whole(before), whole(riot.game))
 
-        // as the first version left it: green in the list, white on the screen
-        riot.game = screen(); assertEquals("true", ask("aims").str("astray"))
-        val right = ask("wearAim", "at" to 1, "was" to "Mine"); assertEquals(listOf("false", "1"), listOf(right.str("astray"), right.str("current"))); assertEquals("(R=127,G=255,B=0,A=255)", loose()["CrosshairColor"]); assertEquals("5", loose()["CrosshairInnerLinesLineLength"])
-        ask("wearAim", "at" to 0, "was" to "Main"); assertEquals(listOf("(R=0,G=255,B=255,A=255)", null), listOf("CrosshairColor", "CrosshairInnerLinesLineLength").map { loose()[it] })
+        // the other account of the test: the list stayed behind what the game shows (3 lines long there, 7 by 11 on the screen, with an outline)
+        val behind = JsonObject(green + ("primary" to JsonObject(green.obj("primary")!! + ("bHasOutline" to JsonPrimitive(false)) + ("innerLines" to JsonObject(green.obj("primary").obj("innerLines")!! + ("lineLength" to JsonPrimitive(3)))))))
+        riot.game = screen(set("String", "CrosshairColor", "(R=127,G=255,B=0,A=255)")).let { d -> JsonObject(d + ("stringSettings" to JsonArray(d.arr("stringSettings").map { if ("Saved" in it.str("settingEnum")!!) JsonObject(it as JsonObject + ("value" to JsonPrimitive(obj("currentProfile" to 1, "profiles" to listOf(riot.aim("Main"), behind)).toString()))) else it }))) }
+        val drifted = riot.game
+        ask("aims").arr("list")[1].obj("P").let { assertEquals("the app shows what the player sees", listOf("5", "1", "2"), listOf(it.str("0l"), it.str("h"), it.str("c"))) }
+        assertEquals("false", ask("wearAim", "at" to 0, "was" to "Main").str("lost")); assertEquals(listOf("(R=0,G=255,B=255,A=255)", null), listOf("CrosshairColor", "CrosshairInnerLinesLineLength").map { loose()[it] })
+        val kept = GameSettings.aims(riot.game)!!.arr("profiles")[1].obj("primary"); assertEquals("and keeps it that way when another one takes its place", listOf<Any?>(5, true), listOf(kept.obj("innerLines").int("lineLength"), kept.bool("bHasOutline")))
+        ask("wearAim", "at" to 1, "was" to "Mine"); assertEquals(listOf("(R=127,G=255,B=0,A=255)", "5"), listOf("CrosshairColor", "CrosshairInnerLinesLineLength").map { loose()[it] })
+        ask("undoAim"); ask("undoAim"); assertEquals(whole(drifted), whole(riot.game)); assertEquals("nothing was lost", "false", ask("aims").str("lost"))
         assertEquals("aim_moved", runCatching { ask("wearAim", "at" to 1, "was" to "Other") }.exceptionOrNull()?.message)
     }
 

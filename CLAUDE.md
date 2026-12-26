@@ -147,7 +147,8 @@ Valorant
   `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed. The game (its
   `ShooterGame.log`, 2026-12-26) reads the document only when it starts, and writes its copy in memory every time its Settings screen closes, not when it quits: with the
   game open, `watchAim` puts the crosshair back until the game closes. The crosshair in use is there twice: in the list and field by field (`CrosshairInnerLinesLineLength`…,
-  without those with their usual value), and the screen follows the fields: change both (`Kept.wearing`). A plain color that isn't one of the game's eight becomes white.
+  without those with their usual value), and the screen follows the fields: change both (`Kept.wearing`).
+  The list may stay behind the screen, so the one in use is read from the fields (`Kept.shown`) before another takes its place. A plain color that isn't one of the game's eight becomes white.
   All 68 field names were proven: the game loaded and saved them back unchanged. 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
 - Chat: the token goes only to a `*.riotgames.com` server whose certificate matches (`endpointIdentificationAlgorithm`). While connected, friends see the account online.
 - `CatalogData.NOW` goes up whenever the catalogue keeps something new, or phones keep the old file.

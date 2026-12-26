@@ -60,13 +60,26 @@ internal object GameSettings {
     fun aims(settings: JsonObject): JsonObject? = settings.arr("stringSettings").firstOrNull { it.str("settingEnum") == AIMS }.str("value")?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
 
     /**
-     * The crosshairs of a document: the list, and apart from it the one in use, field by field ([loose]). The game keeps both the same,
-     * but its screen follows the loose fields, and those with their usual value are left out.
+     * The crosshairs of a document: the list, and apart from it the one in use, field by field ([loose]), without those with their usual
+     * value. The screen of the game follows the loose fields, and the list may stay behind them (seen on a real account: 3 in the list, 7 on screen).
      */
     class Kept(val aims: JsonObject, val loose: JsonObject) {
         override fun toString() = obj("aims" to aims, "loose" to loose).toString()
 
         private val worn get() = aims.arr("profiles").getOrNull(aims.int("currentProfile") ?: 0)
+
+        /** The list as the player sees it: the one in use as it is on the screen. */
+        val shown: JsonObject by lazy {
+            val here = LISTS.flatMap { loose.arr(it) }.associate { it.str("settingEnum").orEmpty().substringAfter("::") to it.prim("value") }
+            val aim = worn as? JsonObject
+            if (aim == null || here["CrosshairProfileName"]?.content != aim.str("profileName").orEmpty()) return@lazy aims // of another one, or of none
+            val apart = here["CrosshairUsePrimaryCrosshairForADS"]?.content?.lowercase() == "false"
+            val seen = FIELDS.filter { apart || it.path[0] != "aDS" }.fold(aim) { all, f ->
+                val value = here[f.name] ?: f.usual?.takeIf { !f.quiet } ?: return@fold all
+                if (same(value) == same(f.of(all))) all else put(all, f.path, if (value.isString && value.content.startsWith("(")) painted(value.content) ?: return@fold all else value)
+            }
+            JsonObject(aims + ("profiles" to JsonArray(aims.arr("profiles").mapIndexed { i, old -> if (i == (aims.int("currentProfile") ?: 0)) seen else old })))
+        }
 
         /** With [list] instead, and its crosshair in use on the screen too. */
         fun wearing(list: JsonObject): Kept {
@@ -138,6 +151,10 @@ internal object GameSettings {
             }
         }
     }
+
+    private fun put(aim: JsonObject, path: List<String>, value: JsonElement): JsonObject =
+        JsonObject(aim + (path[0] to if (path.size == 1) value else put(aim.obj(path[0]) ?: JsonObject(emptyMap()), path.drop(1), value)))
+    private fun painted(unreal: String): JsonObject? = Regex("([RGBA])=(\\d{1,3})").findAll(unreal).associate { it.groupValues[1] to it.groupValues[2].toInt() }.takeIf { it.size == 4 }?.let { obj("r" to it["R"], "g" to it["G"], "b" to it["B"], "a" to it["A"]) }
 
     /** `(R=0,G=255,B=255,A=255)`, the way the engine of the game writes a color. */
     private fun unreal(c: JsonElement) = JsonPrimitive("(R=${c.int("r") ?: 0},G=${c.int("g") ?: 0},B=${c.int("b") ?: 0},A=${c.int("a") ?: 255})")

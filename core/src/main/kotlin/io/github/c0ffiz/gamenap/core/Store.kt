@@ -105,6 +105,8 @@ data class Settings(
     val accounts: List<AccountRef> = emptyList(),
     /** Crosshairs made in the app, as the codes the game imports. */
     val crosshairs: List<Crosshair> = emptyList(),
+    /** The one being made, or it would be lost whenever Android closes the app. */
+    val crosshairDraft: Crosshair? = null,
     /** What the user left open or closed on the screens. */
     val open: Map<String, Boolean> = emptyMap(),
 )
