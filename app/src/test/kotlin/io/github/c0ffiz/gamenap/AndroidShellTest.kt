@@ -285,8 +285,10 @@ class AndroidShellTest {
 
     @Test fun `the system wakes the app for the next visit, without a service in between`() {
         val jobs = app.getSystemService(android.app.job.JobScheduler::class.java)
-        StorePages(app).wakeAt(System.currentTimeMillis() + 3_600_000)
-        val job = jobs.allPendingJobs.single()
+        // the app's own engine, still starting in the background, may cancel it in the same instant: it has nothing to visit
+        var found: android.app.job.JobInfo? = null
+        waitFor("job") { StorePages(app).wakeAt(System.currentTimeMillis() + 3_600_000); found = jobs.allPendingJobs.singleOrNull(); found != null }
+        val job = found!!
         assertTrue(job.isPersisted && job.minLatencyMillis in 3_500_000..3_600_000)
         val service = Robolectric.buildService(StoreVisitService::class.java).create().get()
         assertEquals(StoreVisitService::class.java.name, job.service.className)
