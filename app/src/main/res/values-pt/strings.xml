@@ -35,6 +35,7 @@
     <string name="valorant_friend_on">VALORANT: amigo online</string>
     <string name="valorant_friend_message">VALORANT: mensagem nova</string>
     <string name="valorant_friend_ask">VALORANT: pedido de amizade</string>
+    <string name="valorant_aim_ready">VALORANT: sua mira está pronta, abra o jogo</string>
     <string name="valorant_match_found">VALORANT: partida encontrada</string>
     <string name="valorant_match_won">VALORANT: vitória</string>
     <string name="valorant_match_over">VALORANT: partida encerrada</string>

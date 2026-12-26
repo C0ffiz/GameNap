@@ -213,7 +213,7 @@ class MinerApp(
                 val s = steams.hosts.getValue(id).settings
                 seat.steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
                     seat.steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || seat.steam.hasQueue)
-            } || valorants.all.any { (id, v) -> v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends } }
+            } || valorants.all.any { (id, v) -> v.waiting || v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends } }
         )
 
     // ---------------------------------------------------------------- Host
@@ -348,7 +348,7 @@ class MinerApp(
             s.steam.summary()?.let { add(who(steams, id, "Steam") + ": $it") }
             if (s.dst.running) add(who(steams, id, "DST") + ": ${s.dst.snapshot().int("timed")}/${DstEngine.WEEKLY_GIFTS}")
         }
-        for ((id, v) in valorants.all) if (v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends }) add(who(valorants, id, "VALORANT"))
+        for ((id, v) in valorants.all) if (v.waiting || v.signedIn && valorants.hosts.getValue(id).settings.valorant.let { it.live || it.friends }) add(who(valorants, id, "VALORANT"))
     }.joinToString(" · ")
 
     /** Runs a UI command on the engines' dispatcher and returns its answer; throws with a readable message. */
@@ -448,6 +448,7 @@ class MinerApp(
             "valorant.aims" -> valorant.aims()
             "valorant.sendAim" -> valorant.sendAim(args.obj("aim")!!, args.str("name").orEmpty(), args.int("at") ?: -1, args.str("was").orEmpty())
             "valorant.undoAim" -> valorant.undoAim()
+            "valorant.stopAim" -> { valorant.stopAim(); JsonNull }
             "valorant.guide" -> valorant.guide()
             "valorant.leaderboard" -> valorant.leaderboard(args.int("from") ?: 0, args.str("query").orEmpty())
             "valorant.profile" -> valorant.profile(args.str("id")!!)

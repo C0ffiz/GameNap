@@ -690,6 +690,42 @@ class ValorantTest {
         assertEquals("one pass for all of it", 1, riot.asGame)
     }
 
+    @Test fun `with the game open a crosshair is kept until the game closes`() {
+        signIn(); runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
+        val spec = obj("" to obj("p" to 1), "P" to obj("c" to 5, "h" to 1), "A" to obj(), "S" to obj(), "k" to obj("P" to "FF0000"))
+        fun names() = GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") }
+        fun send(name: String, at: Int = -1, was: String = "") = ask("sendAim", "aim" to spec, "name" to name, "at" to at, "was" to was)
+        /** Closing its Settings screen, the game writes what it has had in memory since it started, and whatever was changed there. */
+        fun gameSaves(settings: JsonObject) { riot.game = settings; riot.modified += 30 }
+
+        riot.loop = "MENUS"; val memory = riot.game
+        assertEquals("true", send("Red").str("open")); waitFor("kept") { v.obj("aimWait").str("name") == "Red" }; waitFor("awake") { platform.activity.lastOrNull() == true }
+        val faster = JsonObject(memory + ("floatSettings" to toJson(listOf(obj("settingEnum" to "EAresFloatSettingName::MouseSensitivity", "value" to 0.5)))))
+        gameSaves(faster); waitFor("put back") { names() == listOf("Main", "Ranked", "Red") }
+        assertEquals("what the user changed in the game stays", "0.5", riot.game.arr("floatSettings").single().str("value"))
+        gameSaves(faster); waitFor("again") { names().size == 3 && v.obj("aimWait").int("again") == 2 }
+        assertTrue("nothing to say yet", platform.events.none { it.kind == "aim_ready" })
+        riot.loop = ""; waitFor("ready") { platform.events.any { it.kind == "aim_ready" && it.title == "Red" } }
+        waitFor("rest") { v.obj("aimWait") == null && platform.activity.last() == false }; assertEquals(listOf("Main", "Ranked", "Red"), names())
+        assertEquals("one step back is before it all", 2, ask("undoAim").arr("list").size)
+
+        // in the place of another; the game closes in the very moment it wrote its own
+        riot.loop = "MENUS"; send("Blue", 0, "Main"); waitFor("kept") { v.obj("aimWait") != null }
+        gameSaves(memory); riot.loop = ""; waitFor("ready") { platform.events.count { it.kind == "aim_ready" } == 2 }; assertEquals(listOf("Blue", "Ranked"), names())
+
+        // the game started again and has it: what it writes from now on is the user's business
+        riot.loop = "MENUS"; send("Green"); waitFor("kept") { v.obj("aimWait") != null }
+        gameSaves(settings(JsonObject(GameSettings.aims(riot.game)!!), 0.7)); waitFor("read") { v.obj("aimWait") == null }
+        gameSaves(memory); Thread.sleep(300); assertEquals(listOf("Main", "Ranked"), names())
+
+        // undoing, or stopping, leaves the game alone
+        send("Pink"); waitFor("kept") { v.obj("aimWait") != null }; ask("undoAim"); Thread.sleep(300); assertEquals(listOf("Main", "Ranked"), names())
+        send("Pink"); waitFor("kept") { v.obj("aimWait") != null }; runBlocking { app.call("valorant.stopAim", obj()) }; gameSaves(memory); Thread.sleep(300); assertEquals(listOf("Main", "Ranked"), names())
+        riot.loop = ""
+    }
+
+    private fun settings(aims: JsonObject, sensitivity: Double) = JsonObject(riot.settingsWith(aims) + ("floatSettings" to toJson(listOf(obj("settingEnum" to "EAresFloatSettingName::MouseSensitivity", "value" to sensitivity)))))
+
     @Test fun `sending a crosshair when things go wrong`() {
         signIn(); runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
         fun error(method: String, vararg args: Pair<String, Any?>) = runCatching { ask(method, *args) }.exceptionOrNull()?.message

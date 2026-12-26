@@ -624,6 +624,8 @@ function aimLines(section, n) {
 /** Making a crosshair: the game takes its code, so this works without touching the account. */
 /** A kept crosshair: its code, plus the outline colors the code can't carry. */
 const aimOf = x => { const aim = Aim.parse(x.code); if (aim) for (const [k, v] of [["P", x.outline], ["A", x.ads]]) if (v) aim.k[k] = v; return aim; };
+/** Sent with the game open: the app keeps it there until the game closes. */
+const aimWaitCard = () => html`<div class="card stack now"><div class="row">${icon("refresh", "sm")}<b class="grow clip">${t("a_wait", S.valorant.aimWait.name)}</b><button class="btn slim" data-act="aimStop">${t("a_wait_stop")}</button></div><div class="small">${t("a_wait_what")}</div>${S.valorant.aimWait.again > 0 && html`<div class="muted small">${t("a_wait_again", S.valorant.aimWait.again)}</div>`}</div>`;
 /** The crosshairs in the game, and where this one goes. */
 function aimGameSheet() {
   const g = ui.aimGame, close = html`<button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button>`, head = html`<div class="row"><div class="grow"><h2>${t("a_send")}</h2><div class="muted small clip">${S.valorant.name}#${S.valorant.tag}</div></div>${close}</div>`;
@@ -636,13 +638,13 @@ function aimGameSheet() {
     <form class="stack" data-submit="aimSend"><label class="stack tight"><span class="small">${t("name")}</span><input class="field" name="label" maxlength="100" value="${g.name}" autocomplete="off" data-keep data-key="n${g.at}"></label>
       <button class="btn primary wide" ${raw(g.busy || g.at === null ? "disabled" : "")}>${g.busy ? `${t("a_sending")}…` : g.at === null ? t("a_choose") : g.at < 0 ? t("a_add") : t("a_replace", g.list[g.at].name || t("v_none"))}</button></form>
     <div class="pair">${g.at !== null && g.at >= 0 ? html`<button class="btn" data-act="aimEdit" data-arg="${g.at}">${t("a_edit")}</button>` : ""}${g.undo && html`<button class="btn" data-act="aimUndo" ${raw(g.busy ? "disabled" : "")}>${t("a_undo")}</button>`}</div>
-    ${g.lost && html`<div class="note">${icon("alert", "sm")}<div>${t("a_lost")}</div></div>`}<div class="${g.open ? "" : "muted"} small">${t(g.open ? "a_sent_open" : "a_send_note")}</div>${g.last && html`<button class="row small muted" style="width:100%" data-act="aimGame"><span class="grow">${t("a_last_" + g.last)}${g.saved > 0 && ` · ${fmt.date(g.saved)}`}</span>${icon("refresh", "sm")}</button>`}</div>`;
+    ${S.valorant.aimWait ? aimWaitCard() : g.lost && html`<div class="note">${icon("alert", "sm")}<div>${t("a_lost")}</div></div>`}${!S.valorant.aimWait && html`<div class="muted small">${t("a_send_note")}</div>`}${g.last && html`<button class="row small muted" style="width:100%" data-act="aimGame"><span class="grow">${t("a_last_" + g.last)}${g.saved > 0 && ` · ${fmt.date(g.saved)}`}</span>${icon("refresh", "sm")}</button>`}</div>`;
 }
 function valAim() {
   const aim = ui.aim, at = ui.aimAt, code = Aim.code(aim), saved = S.settings.crosshairs || [], line = Aim.outline(aim, at), two = ["P", "A"].some(x => Aim.outline(aim, x) !== "#000000"), custom = Aim.get(aim, at, "c") === 8, own = at !== "A" || !Aim.get(aim, "", "p");
   return html`<div class="row"><button class="icon-btn" data-act="closeAim" aria-label="${t("back")}">${icon("back")}</button><h2 class="grow">${t("a_title")}</h2></div>
     <div class="aims stay">${["sky", "wall", "dark"].map(x => html`<span class="${x}">${Aim.picture(aim, at)}</span>`)}</div>
-    <button class="btn primary wide" data-act="aimGame">${icon("play", "sm")}${t("a_send")}</button>
+    ${S.valorant.aimWait && aimWaitCard()}<button class="btn primary wide" data-act="aimGame">${icon("play", "sm")}${t("a_send")}</button>
     <section class="card stack"><code class="small">${code}</code><div class="pair"><button class="btn" data-act="aimCopy">${t("a_copy")}</button><button class="btn" data-act="sheet" data-arg="aim">${t("a_paste")}</button></div><div class="muted small">${t(two ? "a_how_two" : "a_how")}</div></section>
     <div class="chips line">${saved.map((x, i) => { const a = aimOf(x); return a && html`<button class="chip aim ${Aim.same(a, aim) ? "on" : ""}" data-act="aimLoad" data-arg="${i}">${Aim.picture(a, "P", 2.4)}<span class="clip">${x.name}</span></button>`; })}<button class="chip" data-act="sheet" data-arg="aimSave">${icon("plus", "sm")}${t("save")}</button></div>
     ${seg("aimAt", at, [["P", t("a_main")], ["A", t("a_ads")], ["S", t("a_sniper")]])}
@@ -1128,6 +1130,7 @@ const ACTIONS = {
     try { const g = await engine.call("valorant.aims"); Object.assign(mine, g, { at: g.room ? -1 : null }); } catch (e) { mine.error = TEXT["x_" + e.message] ? t("x_" + e.message) : e.message; }
   },
   async aimAllow() { const go = keep(); await set({ valorant: { aim: true } }); return go(() => ACTIONS.aimGame()); },
+  async aimStop() { await engine.call("valorant.stopAim"); },
   aimPlace(i) { const g = ui.aimGame; g.at = +i; g.name = g.at < 0 ? "" : g.list[g.at].name; },
   aimEdit(i) { ui.aim = Aim.from(ui.aimGame.list[i]); ui.aimAt = "P"; ACTIONS.sheet(); },
   async aimSend(form) {

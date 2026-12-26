@@ -50,6 +50,7 @@ object Notifications {
             "friend_on" -> R.string.valorant_friend_on
             "friend_message" -> R.string.valorant_friend_message
             "friend_ask" -> R.string.valorant_friend_ask
+            "aim_ready" -> R.string.valorant_aim_ready
             "match_found" -> R.string.valorant_match_found
             "match_won" -> R.string.valorant_match_won
             "match_over" -> R.string.valorant_match_over

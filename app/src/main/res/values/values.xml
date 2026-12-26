@@ -36,6 +36,7 @@
     <string name="valorant_friend_on">VALORANT: a friend is online</string>
     <string name="valorant_friend_message">VALORANT: new message</string>
     <string name="valorant_friend_ask">VALORANT: friend request</string>
+    <string name="valorant_aim_ready">VALORANT: your crosshair is ready, open the game</string>
     <string name="valorant_match_found">VALORANT: match found</string>
     <string name="valorant_match_won">VALORANT: victory</string>
     <string name="valorant_match_over">VALORANT: match over</string>

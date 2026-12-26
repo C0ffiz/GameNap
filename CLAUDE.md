@@ -144,8 +144,9 @@ Valorant
   A buddy is a copy (`InstanceID`): one copy, one gun. Path v3; v2 is gone. Tests on a real account must be undone right after.
 - The web sign-in's token does mail, party, chat and penalties, but gets 403 from the game's settings. Those answer to a token asked as `client_id=riot-client` with the
   same cookies (`RiotSession.settings`, checked on a phone): only for accounts whose owner allowed it (`Settings.valorant.aim`), and only for the crosshairs.
-  `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed. Sending with the game open is
-  allowed, but it reads them only when it starts and may write its own over ours (`lost`). 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
+  `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed. The game (its
+  `ShooterGame.log`, 2026-12-26) reads the document only when it starts, and writes its copy in memory every time its Settings screen closes, not when it quits: with the
+  game open, `watchAim` puts the crosshair back until the game closes. 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
 - Chat: the token goes only to a `*.riotgames.com` server whose certificate matches (`endpointIdentificationAlgorithm`). While connected, friends see the account online.
 - `CatalogData.NOW` goes up whenever the catalogue keeps something new, or phones keep the old file.
 - Buying, the loadout, the party, friends, crosshairs and deleting mail are the only writes, each from a tap. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving

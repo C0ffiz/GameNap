@@ -42,6 +42,12 @@ import kotlin.random.Random
 @Serializable data class Letter(val id: String, val kind: String, val title: String, val text: String, val at: Long, val new: Boolean)
 @Serializable data class MissionState(val id: String, val done: Int, val complete: Boolean, val ends: Long)
 @Serializable data class PassState(val id: String, val level: Int, val xp: Int, val missions: List<MissionState>, val events: List<EventState> = emptyList())
+/**
+ * A crosshair being watched until the game starts again. The game reads its settings only when it starts, and writes the copy it has
+ * in memory whenever its Settings screen closes (seen in its own log, 2026-12-26): what was sent meanwhile would be lost.
+ * [open]: the game was seen open since; [again]: how many times it was put back.
+ */
+@Serializable data class AimGuard(val aim: JsonObject, val name: String, val at: Int, val was: String, val since: Long, val open: Boolean = false, val again: Int = 0)
 @Serializable data class EventState(val id: String, val level: Int, val xp: Int)
 
 @Serializable
@@ -62,7 +68,7 @@ data class ValorantState(
     /** The game's crosshairs before each of the app's changes to them, the newest first, as Riot keeps them. */
     val aimPast: List<String> = emptyList(),
     /** And as the last change left them: once the game has others, undoing would lose what was done there. */
-    val aimAfter: String = "", val aimMark: String = "",
+    val aimAfter: String = "", val aimMark: String = "", val guard: AimGuard? = null,
     /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
     val mapPresets: Map<String, String> = emptyMap(),
     /** Riot's messages to the account that weren't deleted. */
@@ -114,7 +120,7 @@ class ValorantEngine internal constructor(
 
     /** False while "Wi-Fi only" forbids the network. */
     var allowed = true
-        set(value) { field = value; live.allowed = value; live.update(); friends.allowed = value; friends.update() }
+        set(value) { field = value; live.allowed = value; live.update(); friends.allowed = value; friends.update(); if (value) watchAim() else { guarding?.cancel(); guarding = null } }
 
     private fun change(block: (ValorantState) -> ValorantState) { store.update(block); host.touch("valorant") }
 
@@ -134,7 +140,7 @@ class ValorantEngine internal constructor(
     }
 
     fun signOut() {
-        live.stop(); friends.stop(forget = true)
+        guarding?.cancel(); guarding = null; live.stop(); friends.stop(forget = true)
         riot.forget()
         pages?.forget(sites)
         change { ValorantState() }
@@ -336,7 +342,7 @@ class ValorantEngine internal constructor(
     private fun plain(answer: JsonElement) = answer.toString().replace(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"), "…").take(400)
 
     /** The account is gone from the app. */
-    fun close() { live.stop(); friends.stop(); loop?.cancel(); loop = null; nextAt(null) }
+    fun close() { guarding?.cancel(); guarding = null; live.stop(); friends.stop(); loop?.cancel(); loop = null; nextAt(null) }
 
     fun wish(id: String, on: Boolean) = wishes.set(id, on)
 
@@ -558,26 +564,95 @@ class ValorantEngine internal constructor(
 
     /**
      * Puts a crosshair of the editor in the game: in place of the one at [at], which is still called [was], or as a new one (-1).
-     * With the game open too, but it only looks at them when it starts, and may write its own over them: `open` says when that may be.
+     * With the game open too: then it is watched until the game closes ([watchAim]).
      */
-    suspend fun sendAim(spec: JsonObject, name: String, at: Int, was: String): JsonElement = changeAims("sent") { aims ->
-        val list = aims.arr("profiles")
-        val over = if (at < 0) list.getOrNull(aims.int("currentProfile") ?: 0) ?: list.firstOrNull() else list.getOrNull(at)?.takeIf { it.str("profileName").orEmpty() == was } ?: throw IllegalStateException("aim_moved")
-        if (over == null) throw IllegalStateException("aim_none")
-        if (at < 0 && list.size >= MOST_AIMS) throw IllegalStateException("aim_full")
-        val aim = GameSettings.write(over as JsonObject, spec, name.trim().take(100).ifEmpty { was.ifEmpty { "GameNap" } })
-        val place = if (at < 0) list.size else at
-        JsonObject(aims + ("profiles" to JsonArray(if (at < 0) list + aim else list.mapIndexed { i, old -> if (i == at) aim else old })) + ("currentProfile" to JsonPrimitive(place)))
+    suspend fun sendAim(spec: JsonObject, name: String, at: Int, was: String): JsonElement {
+        val called = name.trim().take(100).ifEmpty { was.ifEmpty { "GameNap" } }
+        val sent = changeAims("sent") { aims ->
+            if (at >= 0 && aims.arr("profiles").getOrNull(at).let { it == null || it.str("profileName").orEmpty() != was }) throw IllegalStateException("aim_moved")
+            place(aims, spec, called, at)
+        }
+        val open = runCatching { live.running() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+        change { it.copy(guard = AimGuard(spec, called, at, was, System.currentTimeMillis(), open)) }
+        watchAim()
+        return JsonObject(sent + ("open" to JsonPrimitive(open)))
     }
+
+    private fun place(aims: JsonObject, spec: JsonObject, name: String, at: Int): JsonObject {
+        val list = aims.arr("profiles")
+        val over = (list.getOrNull(if (at < 0) aims.int("currentProfile") ?: 0 else at) ?: list.firstOrNull()) as? JsonObject ?: throw IllegalStateException("aim_none")
+        if (at < 0 && list.size >= MOST_AIMS) throw IllegalStateException("aim_full")
+        val aim = GameSettings.write(over, spec, name)
+        return JsonObject(aims + ("profiles" to JsonArray(if (at < 0) list + aim else list.mapIndexed { i, old -> if (i == at) aim else old })) + ("currentProfile" to JsonPrimitive(if (at < 0) list.size else at)))
+    }
+
+    private var guarding: Job? = null
+    /** The game is open and hasn't read the crosshair yet: the app has to stay awake. */
+    val waiting get() = signedIn && state.guard?.open == true
+
+    /** Until the game closes, or shows it has read the crosshair, puts it back every time the game writes its old copy. */
+    private fun watchAim() {
+        if (state.guard == null || !signedIn || !allowed || guarding?.isActive == true) return
+        guarding = scope.launch {
+            var closed = 0
+            var turns = 0
+            while (true) {
+                delay(15 * second)
+                val g = state.guard ?: break
+                try {
+                    val open = live.running()
+                    if (open && !g.open) change { s -> s.copy(guard = s.guard?.copy(open = true)) }
+                    closed = if (open) 0 else closed + 1
+                    if (System.currentTimeMillis() - g.since > 12 * HOUR || g.again >= 60) { log.warn("valorant", "crosshair: gave up watching"); release(); break }
+                    // closed all along: there is nobody to write over it, and whoever changes it now means it
+                    if (!open && !g.open) { if (closed >= 2) { release(); break } else continue }
+                    // while it is open a look a minute will do; what counts is what Riot has once it closes
+                    if (open && turns++ % 4 != 0) continue
+                    val now = gameSettings()
+                    val aims = GameSettings.aims(GameSettings.open(now.data)) ?: break
+                    val ours = text(state.aimAfter)?.let { a -> a.arr("profiles").getOrNull(a.int("currentProfile") ?: 0) }?.let(GameSettings::read)
+                    if (aims.arr("profiles").none { GameSettings.read(it) == ours }) {
+                        val list = aims.arr("profiles")
+                        val at = if (g.at < 0) list.indexOfFirst { it.str("profileName") == g.name } else if (list.getOrNull(g.at).str("profileName").orEmpty() == g.was) g.at else list.indexOfFirst { it.str("profileName").orEmpty() == g.was }
+                        closed = 0; turns = 0
+                        change { s -> s.copy(guard = s.guard?.copy(again = g.again + 1)) }
+                        changeAims("the game wrote over it, sent again", { past, before -> listOf(before) + past.drop(1) }) { place(it, g.aim, g.name, at) }
+                    } else if (now.mark != state.aimMark) { // the game's own copy has it: it was read
+                        log.info("valorant", "crosshair: the game has it"); release(); break
+                    } else if (closed >= 2) {
+                        log.info("valorant", "crosshair: the game is closed, it will be there next time")
+                        if (g.open) host.event(Event(System.currentTimeMillis(), "valorant", "aim_ready", g.name, "", ""), record = false)
+                        release(); break
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    if (e.message == "aim_refused") continue // the game may write between our sending and our look at it: once more
+                    // no permission, no sign-in, no room: nothing more to do by itself
+                    log.warn("valorant", "crosshair: stopped watching, ${e.message}"); release(); break
+                } catch (e: Exception) {
+                    log.debug("valorant", "crosshair: ${e.message}") // the network: next time
+                }
+            }
+        }
+    }
+
+    private fun release() = change { it.copy(guard = null) }
+
+    /** Lets the game do what it wants with it. */
+    fun stopAim() { guarding?.cancel(); guarding = null; release() }
 
     /** The crosshairs as they were before the last change, and then before the one before it. Only while nobody else changed them. */
-    suspend fun undoAim(): JsonElement = changeAims("put back", { it.drop(1) }) { now ->
-        if (!sameAims(now, text(state.aimAfter))) throw IllegalStateException("aim_moved")
-        text(state.aimPast.firstOrNull().orEmpty()) ?: throw IllegalStateException("aim_none")
+    suspend fun undoAim(): JsonElement {
+        stopAim()
+        return changeAims("put back", { past, _ -> past.drop(1) }) { now ->
+            if (!sameAims(now, text(state.aimAfter))) throw IllegalStateException("aim_moved")
+            text(state.aimPast.firstOrNull().orEmpty()) ?: throw IllegalStateException("aim_none")
+        }
     }
 
-    /** [past]: what is left to undo after this; null: this one comes first. */
-    private suspend fun changeAims(what: String, past: ((List<String>) -> List<String>)? = null, edit: (JsonObject) -> JsonObject): JsonElement = aiming.withLock {
+    /** [past]: what there is to undo after this, from what there was and the crosshairs of now; null: these come first. */
+    private suspend fun changeAims(what: String, past: ((List<String>, String) -> List<String>)? = null, edit: (JsonObject) -> JsonObject): JsonObject = aiming.withLock {
         val packed = gameSettings()
         val settings = GameSettings.open(packed.data)
         val before = GameSettings.aims(settings) ?: throw IllegalStateException("aim_none")
@@ -586,7 +661,7 @@ class ValorantEngine internal constructor(
         File(dataDir, "game-settings.bak").writeText(packed.data) // everything, as it was: stays on the phone
         val was = state.aimPast to state.aimAfter
         // written down first: if the app dies in the middle, the way back is still there
-        change { it.copy(aimPast = past?.invoke(it.aimPast) ?: (listOf(before.toString()) + it.aimPast).take(10), aimAfter = after.toString()) }
+        change { it.copy(aimPast = past?.invoke(it.aimPast, before.toString()) ?: (listOf(before.toString()) + it.aimPast).take(10), aimAfter = after.toString()) }
         fun never(why: Exception): Nothing { change { it.copy(aimPast = was.first, aimAfter = was.second) }; throw why }
         var cut: IOException? = null
         try {
@@ -602,7 +677,7 @@ class ValorantEngine internal constructor(
         if (GameSettings.rest(GameSettings.open(kept.data)) == GameSettings.rest(settings)) log.info("valorant", "crosshair: keys, sensitivity and the rest are as they were") else log.warn("valorant", "crosshair: something else in the settings changed meanwhile")
         log.info("valorant", "crosshair: $what${if (stayed) "" else ", but Riot kept something else"}")
         if (!stayed) throw IllegalStateException("aim_refused")
-        JsonObject(showAims(after, kept) + ("open" to toJson(runCatching { live.running() }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false))))
+        showAims(after, kept)
     }
 
     /** One thing of the loadout: `weapon` with `skin`, `level`, `chroma` and/or `buddy` (empty: none); `slot` with `item`; `card`; `title`. */
@@ -818,6 +893,8 @@ class ValorantEngine internal constructor(
                 )
             },
             "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            // the crosshair being watched while the game is open
+            "aimWait" to s.guard?.takeIf { it.open }?.let { obj("name" to it.name, "again" to it.again) },
             "live" to JsonObject(live.snapshot(data) + ("score" to toJson(friends.score()?.toList()))),
             "friends" to friends.snapshot(data),
             "mapPresets" to data.maps.entries.filter { it.value.scale.size == 4 }.sortedBy { it.value.name }.map { (id, m) -> obj("id" to id, "name" to m.name, "image" to m.image, "preset" to s.mapPresets[id].orEmpty()) },
