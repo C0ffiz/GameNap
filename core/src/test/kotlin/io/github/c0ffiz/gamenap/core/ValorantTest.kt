@@ -680,6 +680,7 @@ class ValorantTest {
         val beforeTwo = riot.game
         riot.loop = "MENUS"; val open = ask("sendAim", "aim" to spec, "name" to "Two", "at" to -1); riot.loop = ""
         assertEquals(listOf("true", "false", "3"), listOf(open.str("open"), open.str("lost"), open.str("current")))
+        runBlocking { app.call("valorant.stopAim", obj()) } // or it would be put back before we look
         riot.game = beforeTwo; assertEquals("the game wrote its own over ours", listOf("true", "false"), ask("aims").let { listOf(it.str("lost"), it.str("undo")) })
 
         // somebody changed a crosshair in the game after us: undoing would lose it
@@ -716,6 +717,13 @@ class ValorantTest {
         // in the place of another; the game closes in the very moment it wrote its own
         riot.loop = "MENUS"; send("Blue", 0, "Main"); waitFor("kept") { v.obj("aimWait") != null }
         gameSaves(memory); riot.loop = ""; waitFor("ready") { platform.events.count { it.kind == "aim_ready" } == 2 }; assertEquals(listOf("Blue", "Ranked"), names())
+
+        // another one sent while the first is being watched: only the new one is kept from then on
+        riot.game = memory; riot.loop = "MENUS"; send("First"); waitFor("kept") { v.obj("aimWait") != null }
+        repeat(8) { gameSaves(memory); Thread.sleep(20L + it * 7); send("Second $it") }
+        gameSaves(memory); waitFor("the last one") { names() == listOf("Main", "Ranked", "Second 7") }; Thread.sleep(300); assertEquals(listOf("Main", "Ranked", "Second 7"), names())
+        assertEquals("a refusal leaves the watch as it was", "aim_moved", runCatching { send("Third", 0, "Nobody") }.exceptionOrNull()?.message); gameSaves(memory); waitFor("still watched") { names().last() == "Second 7" }
+        runBlocking { app.call("valorant.stopAim", obj()) }; gameSaves(riot.settingsWith(riot.aims("Blue", "Ranked")))
 
         // the game started again and has it: what it writes from now on is the user's business
         riot.loop = "MENUS"; send("Green"); waitFor("kept") { v.obj("aimWait") != null }

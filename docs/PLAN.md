@@ -4,8 +4,9 @@ Pedido do usuário em 25/12/2026: **fazer tudo o que falta do Statics** (lista a
 **criar a mira no app e mandar para o VALORANT**, como o [ValorantCC](https://github.com/weedeej/ValorantCC). As outras ideias (jogos grátis da
 Steam, widget geral) ficaram de fora por escolha dele.
 
-**Onde parou (26/12):** etapas 0 a 10 prontas e juntas na main como 2.5.0. Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, abrir uma conversa com amigo, a janela do sorteio e os widgets (a sessão do PC só faz os três últimos com o ok dele).
-Depois disso veio a 2.6.0: mira enviada direto (etapa 2). O resto está nas caixas vazias.
+**Onde parou (26/12):** etapas 0 a 10 na main como 2.5.0; mira enviada direto para o jogo, com duas cores, na main como 2.6.0 (provada no jogo).
+Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, abrir uma conversa com amigo, a janela do sorteio e os widgets.
+O resto está nas caixas vazias. O usuário não quer testar à mão: usar a sessão do PC, que pode navegar no menu do jogo, nunca iniciar partida.
 
 Como trabalhar: uma etapa por vez, na ordem. Cada uma termina com testes (`tools/dev.sh test`), capturas olhadas, commit e push no branch de
 desenvolvimento, e a caixa marcada aqui com o que ficou de fora. Main só com o usuário aprovando. Compra nunca é testada; mudança em conta

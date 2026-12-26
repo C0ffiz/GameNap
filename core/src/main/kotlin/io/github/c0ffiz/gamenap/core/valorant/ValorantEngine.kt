@@ -5,6 +5,7 @@ import io.github.c0ffiz.gamenap.core.stores.Pages
 import io.github.c0ffiz.gamenap.core.stores.SignedOut
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -568,11 +569,11 @@ class ValorantEngine internal constructor(
      */
     suspend fun sendAim(spec: JsonObject, name: String, at: Int, was: String): JsonElement {
         val called = name.trim().take(100).ifEmpty { was.ifEmpty { "GameNap" } }
-        val sent = changeAims("sent") { now ->
+        val sent = unwatched { changeAims("sent") { now ->
             val aims = now.shown // or the one in use now would go back to what the list says of it
             if (at >= 0 && aims.arr("profiles").getOrNull(at).let { it == null || it.str("profileName").orEmpty() != was }) throw IllegalStateException("aim_moved")
             now.wearing(place(aims, spec, called, at))
-        }
+        } }
         return watched(sent, AimGuard(spec, called, at, was, System.currentTimeMillis()))
     }
 
@@ -643,14 +644,19 @@ class ValorantEngine internal constructor(
 
     /** Makes the crosshair at [at], still called [was], the one in use. */
     suspend fun wearAim(at: Int, was: String): JsonElement {
-        stopAim()
         var aim: JsonObject? = null
-        val sent = changeAims("in use") { now ->
+        val sent = unwatched { changeAims("in use") { now ->
             val chosen = now.shown.arr("profiles").getOrNull(at)?.takeIf { it.str("profileName").orEmpty() == was } ?: throw IllegalStateException("aim_moved")
             aim = GameSettings.read(chosen)
             now.wearing(JsonObject(now.shown + ("currentProfile" to JsonPrimitive(at))))
-        }
+        } }
         return watched(sent, AimGuard(aim!!, was, at, was, System.currentTimeMillis()))
+    }
+
+    /** The watch over the crosshair before may be about to put it back, over the new one: it waits, and goes on if the new one fails. */
+    private suspend fun <T> unwatched(block: suspend () -> T): T {
+        guarding?.cancelAndJoin(); guarding = null
+        return try { block() } catch (e: Exception) { watchAim(); throw e }
     }
 
     /** With the game open, what was sent has to be kept until it closes. */
