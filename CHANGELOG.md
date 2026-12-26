@@ -6,13 +6,13 @@ up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the
 ## 2.6.0
 
 - VALORANT: send a crosshair straight to the game, with one color for the crosshair and another for the outline
-- With the game open, the app keeps your crosshair safe and tells you when it is ready: just start the game again
+- With the game open, the app keeps your crosshair safe and tells you when to start the game again
 - See the crosshairs already in the game, use one, open them in the editor, replace one, and undo
 
 **Português**
 
 - VALORANT: envie a mira direto para o jogo, com uma cor para a mira e outra para o contorno
-- Com o jogo aberto, o app guarda a mira e avisa quando ela estiver pronta: é só abrir o jogo de novo
+- Com o jogo aberto, o app guarda a mira e avisa quando você já pode abrir o jogo de novo
 - Veja as miras que já estão no jogo, use uma, abra no editor, substitua e desfaça
 
 ## 2.5.0
