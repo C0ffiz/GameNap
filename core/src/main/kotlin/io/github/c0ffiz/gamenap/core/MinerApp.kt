@@ -447,6 +447,7 @@ class MinerApp(
             "valorant.mapPreset" -> { valorant.mapPreset(args.str("map")!!, args.str("preset").orEmpty()); JsonNull }
             "valorant.aims" -> valorant.aims()
             "valorant.sendAim" -> valorant.sendAim(args.obj("aim")!!, args.str("name").orEmpty(), args.int("at") ?: -1, args.str("was").orEmpty())
+            "valorant.wearAim" -> valorant.wearAim(args.int("at") ?: -1, args.str("was").orEmpty())
             "valorant.undoAim" -> valorant.undoAim()
             "valorant.stopAim" -> { valorant.stopAim(); JsonNull }
             "valorant.guide" -> valorant.guide()

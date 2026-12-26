@@ -146,7 +146,8 @@ Valorant
   same cookies (`RiotSession.settings`, checked on a phone): only for accounts whose owner allowed it (`Settings.valorant.aim`), and only for the crosshairs.
   `GameSettings`: the document holds keys and sensitivity too, so read it fresh, change only the crosshair text, keep a copy, check that it stayed. The game (its
   `ShooterGame.log`, 2026-12-26) reads the document only when it starts, and writes its copy in memory every time its Settings screen closes, not when it quits: with the
-  game open, `watchAim` puts the crosshair back until the game closes. 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
+  game open, `watchAim` puts the crosshair back until the game closes. The crosshair in use is there twice: in the list and field by field (`CrosshairInnerLinesLineLength`…,
+  without those with their usual value), and the screen follows the fields: change both (`Kept.wearing`). A plain color that isn't one of the game's eight becomes white. 15 crosshairs at most. The outline's color exists only there, not in the crosshair codes.
 - Chat: the token goes only to a `*.riotgames.com` server whose certificate matches (`endpointIdentificationAlgorithm`). While connected, friends see the account online.
 - `CatalogData.NOW` goes up whenever the catalogue keeps something new, or phones keep the old file.
 - Buying, the loadout, the party, friends, crosshairs and deleting mail are the only writes, each from a tap. Riot bans accounts for instalock and stream-sniping tools (patch 13.05), so never add agent locking, leaving
