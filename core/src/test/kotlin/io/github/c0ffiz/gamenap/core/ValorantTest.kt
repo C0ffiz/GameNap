@@ -96,8 +96,8 @@ private class FakeRiot : Dispatcher() {
     @Volatile var putFails = ""
     fun aim(name: String, outline: Boolean = true): JsonObject {
         fun color(r: Int, g: Int, b: Int) = obj("b" to b, "g" to g, "r" to r, "a" to 255)
-        fun line(length: Int, offset: Int) = obj("lineThickness" to 2, "lineLength" to length, "lineLengthVertical" to length, "lineOffset" to offset, "bAllowVertScaling" to false, "bShowMovementError" to false, "bShowShootingError" to true, "bShowMinError" to true, "opacity" to 0.800000011920929, "bShowLines" to true, "firingErrorScale" to 1, "movementErrorScale" to 1)
-        val main = obj("color" to color(0, 255, 255), "colorCustom" to color(1, 2, 3), "bUseCustomColor" to false, "bHasOutline" to outline, "outlineThickness" to 1, "outlineColor" to color(0, 0, 0), "outlineOpacity" to 0.5, "centerDotSize" to 2, "centerDotOpacity" to 1, "bDisplayCenterDot" to false, "bFadeCrosshairWithFiringError" to true, "bShowSpectatedPlayerCrosshair" to true, "bHideCrosshair" to false, "bFixMinErrorAcrossWeapons" to false, "innerLines" to line(6, 3), "outerLines" to line(2, 10))
+        fun line(length: Int, offset: Int, opacity: Double, moving: Boolean) = obj("lineThickness" to 2, "lineLength" to length, "lineLengthVertical" to length, "lineOffset" to offset, "bAllowVertScaling" to false, "bShowMovementError" to moving, "bShowShootingError" to true, "bShowMinError" to true, "opacity" to opacity, "bShowLines" to true, "firingErrorScale" to 1, "movementErrorScale" to 1)
+        val main = obj("color" to color(0, 255, 255), "colorCustom" to color(1, 2, 3), "bUseCustomColor" to false, "bHasOutline" to outline, "outlineThickness" to 1, "outlineColor" to color(0, 0, 0), "outlineOpacity" to 0.5, "centerDotSize" to 2, "centerDotOpacity" to 1, "bDisplayCenterDot" to false, "bFadeCrosshairWithFiringError" to true, "bShowSpectatedPlayerCrosshair" to true, "bHideCrosshair" to false, "bFixMinErrorAcrossWeapons" to false, "innerLines" to line(6, 3, 0.800000011920929, false), "outerLines" to line(2, 10, 0.3499999940395355, true))
         return obj("primary" to main, "aDS" to main, "focusMode" to main, "sniper" to obj("centerDotColor" to color(255, 0, 0), "centerDotColorCustom" to color(255, 0, 0), "centerDotSize" to 1, "centerDotOpacity" to 0.75, "bDisplayCenterDot" to true, "bUseCustomCenterDotColor" to false), "bUsePrimaryCrosshairForADS" to true, "bUsePrimaryCrosshairForFocusMode" to true, "bUseCustomCrosshairOnAllPrimary" to false, "bUseAdvancedOptions" to false, "bScaleToResolution" to false, "profileName" to name)
     }
     fun aims(vararg names: String) = obj("currentProfile" to 1, "profiles" to names.map { aim(it) })
@@ -660,15 +660,17 @@ class ValorantTest {
         assertEquals(listOf(255, 0, 180) to listOf(0, 255, 0), listOf("r", "g", "b").map { sent.obj("primary").obj("colorCustom").int(it) } to listOf("r", "g", "b").map { sent.obj("primary").obj("outlineColor").int(it) })
         assertEquals(listOf(true, true, true), listOf(sent.obj("primary").bool("bUseCustomColor"), sent.bool("bUseAdvancedOptions"), sent.obj("primary").bool("bShowSpectatedPlayerCrosshair")))
         assertEquals("opacity can't be more than all of it", 1.0, sent.obj("primary").obj("innerLines").prim("opacity")!!.content.toDouble(), 0.0); assertEquals(false, sent.obj("primary").obj("outerLines").bool("bShowLines")); assertEquals(false, sent.obj("sniper").bool("bDisplayCenterDot"))
-        fun rest(settings: JsonObject) = JsonObject(settings - "stringSettings") to settings.arr("stringSettings").filter { "rosshair" !in it.str("settingEnum")!! }
+        fun rest(settings: JsonObject) = settings.mapValues { (_, v) -> if (v is JsonArray) v.filter { "rosshair" !in it.str("settingEnum").orEmpty() } else v }
         assertEquals("keys, sensitivity and the rest: to the letter", rest(before).toString(), rest(riot.game).toString())
-        assertEquals("the old color setting follows the one in use, and none is added", listOf("(R=255,G=0,B=180,A=255)", 3), listOf(riot.game.arr("stringSettings")[0].str("value"), riot.game.arr("stringSettings").size))
+        fun loose(name: String) = listOf("stringSettings", "boolSettings", "floatSettings").flatMap { riot.game.arr(it) }.filter { it.str("settingEnum")!!.endsWith("::$name") }.map { it.str("value") }
+        assertEquals("what the game shows is apart from the list: all of it is the new one's", listOf(listOf("Two colors"), listOf("(R=255,G=0,B=180,A=255)"), listOf("(R=0,G=255,B=0,A=255)"), listOf("true"), listOf("5"), listOf("false")),
+            listOf("CrosshairProfileName", "CrosshairColorCustom", "CrosshairOutlineColor", "CrosshairUseCustomColor", "CrosshairInnerLinesLineLength", "CrosshairOuterLinesShowLines").map(::loose))
 
         // in the place of another, which must still be there
         assertEquals("aim_moved", error("sendAim", "aim" to spec, "name" to "x", "at" to 0, "was" to "Other"))
         ask("sendAim", "aim" to spec, "name" to "", "at" to 0, "was" to "Main")
         assertEquals(listOf("Main", "Ranked", "Two colors"), GameSettings.aims(riot.game)!!.arr("profiles").map { it.str("profileName") })
-        assertEquals("true", ask("undoAim").str("undo")); assertEquals(aims, GameSettings.aims(riot.game)); assertEquals("nothing left to undo", "false", ask("undoAim").str("undo")); assertEquals("the very first ones, to the letter", before.toString(), riot.game.toString().replace(riot.game.arr("stringSettings")[0].str("value")!!, "(R=0,G=255,B=255,A=255)")); assertEquals("aim_none", error("undoAim"))
+        assertEquals("true", ask("undoAim").str("undo")); assertEquals(aims, GameSettings.aims(riot.game)); assertEquals("nothing left to undo", "false", ask("undoAim").str("undo")); assertEquals("the very first ones, whole", whole(before), whole(riot.game)); assertEquals("aim_none", error("undoAim"))
 
         // an old session is not an open game; with it open the crosshair goes too, and the app says so
         riot.game = riot.settingsWith(riot.aims("Main", "Ranked"))
@@ -702,7 +704,7 @@ class ValorantTest {
         assertEquals("true", send("Red").str("open")); waitFor("kept") { v.obj("aimWait").str("name") == "Red" }; waitFor("awake") { platform.activity.lastOrNull() == true }
         val faster = JsonObject(memory + ("floatSettings" to toJson(listOf(obj("settingEnum" to "EAresFloatSettingName::MouseSensitivity", "value" to 0.5)))))
         gameSaves(faster); waitFor("put back") { names() == listOf("Main", "Ranked", "Red") }
-        assertEquals("what the user changed in the game stays", "0.5", riot.game.arr("floatSettings").single().str("value"))
+        assertEquals("what the user changed in the game stays", "0.5", riot.game.arr("floatSettings").first { "Mouse" in it.str("settingEnum")!! }.str("value"))
         gameSaves(faster); waitFor("again") { names().size == 3 && v.obj("aimWait").int("again") == 2 }
         assertTrue("nothing to say yet", platform.events.none { it.kind == "aim_ready" })
         riot.loop = ""; waitFor("ready") { platform.events.any { it.kind == "aim_ready" && it.title == "Red" } }
@@ -722,6 +724,26 @@ class ValorantTest {
         send("Pink"); waitFor("kept") { v.obj("aimWait") != null }; ask("undoAim"); Thread.sleep(300); assertEquals(listOf("Main", "Ranked"), names())
         send("Pink"); waitFor("kept") { v.obj("aimWait") != null }; runBlocking { app.call("valorant.stopAim", obj()) }; gameSaves(memory); Thread.sleep(300); assertEquals(listOf("Main", "Ranked"), names())
         riot.loop = ""
+    }
+
+    /** A document whatever the order of its settings. */
+    private fun whole(settings: JsonObject) = settings.mapValues { (_, v) -> if (v is JsonArray) v.toSet() else v }
+
+    @Test fun `the crosshair in use is the one the game shows, not the one in the list`() {
+        signIn(); runBlocking { app.call("settings.set", obj("valorant" to obj("aim" to true))) }
+        // as on the phone on 2026-12-26: changed in the game after it was chosen, so the list still has the old white one
+        fun text(name: String, value: String) = obj("settingEnum" to "EAresStringSettingName::$name", "value" to value)
+        fun number(name: String, value: Double) = obj("settingEnum" to "EAresFloatSettingName::$name", "value" to value)
+        val plain = riot.settingsWith(riot.aims("Main", "Mine"))
+        riot.game = JsonObject(plain + ("stringSettings" to JsonArray(plain.arr("stringSettings").filter { "CrosshairColor" !in it.str("settingEnum")!! } + text("CrosshairColor", "(R=127,G=255,B=0,A=255)") + text("CrosshairProfileName", "Mine"))) + ("floatSettings" to JsonArray(plain.arr("floatSettings") + number("CrosshairInnerLinesLineLength", 4.0) + number("CrosshairInnerLinesLineOffset", 0.0))))
+        val before = riot.game
+        ask("aims").arr("list").let { assertEquals("only the one in use", listOf("5" to "6", "2" to "4"), it.map { a -> a.obj("P").str("c") to a.obj("P").str("0l") }) }
+
+        val spec = obj("" to obj("p" to 1), "P" to obj("c" to 0, "h" to 1, "0l" to 9), "A" to obj(), "S" to obj(), "k" to obj("P" to "FF0000"))
+        ask("sendAim", "aim" to spec, "name" to "New", "at" to -1)
+        val old = GameSettings.aims(riot.game)!!.arr("profiles")[1]
+        assertEquals("the old one keeps its green and its size in the list, or choosing it again would bring back the white one", listOf(127, 4, 0), listOf(old.obj("primary").obj("color").int("r"), old.obj("primary").obj("innerLines").int("lineLength"), old.obj("primary").obj("innerLines").int("lineOffset")))
+        ask("undoAim"); assertEquals("undone: the document as it was, the loose part too", whole(before), whole(riot.game))
     }
 
     private fun settings(aims: JsonObject, sensitivity: Double) = JsonObject(riot.settingsWith(aims) + ("floatSettings" to toJson(listOf(obj("settingEnum" to "EAresFloatSettingName::MouseSensitivity", "value" to sensitivity)))))
