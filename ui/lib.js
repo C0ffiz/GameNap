@@ -104,6 +104,7 @@ setInterval(() => {
   if (document.hidden) return;
   for (const e of document.querySelectorAll("[data-until]")) e.textContent = fmt.clock(e.dataset.until - Date.now());
   for (const e of document.querySelectorAll("[data-since]")) e.textContent = fmt.clock(Date.now() - e.dataset.since);
+  for (const e of document.querySelectorAll("[data-since]")) e.textContent = fmt.clock(Date.now() - e.dataset.since);
 }, 1000);
 
 // ---------------------------------------------------------------- icons (24px, stroke)

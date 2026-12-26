@@ -32,6 +32,9 @@
     <string name="widget_unranked">Sem patente</string>
     <string name="tile_shop">Loja do VALORANT</string>
     <string name="valorant_penalty">VALORANT: a conta recebeu uma punição</string>
+    <string name="valorant_match_found">VALORANT: partida encontrada</string>
+    <string name="valorant_match_won">VALORANT: vitória</string>
+    <string name="valorant_match_over">VALORANT: partida encerrada</string>
     <string name="valorant_penalty_over">VALORANT: a punição acabou</string>
     <string name="valorant_signed_out">Entre de novo no VALORANT</string>
     <string name="riot_stay_signed_in">Marque “Manter login” para o app checar a sua loja sozinho.</string>

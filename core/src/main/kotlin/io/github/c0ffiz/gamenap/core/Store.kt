@@ -72,9 +72,9 @@ data class SteamSettings(
 @Serializable
 data class DstSettings(val enabled: Boolean = false, val autoOpen: Boolean = true)
 
-/** What to be told about: the shop of the day, a wished skin in it, the night market. */
+/** What to be told about: the shop of the day, a wished skin in it, the night market. [live]: follow the game with the app closed. */
 @Serializable
-data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true)
+data class ValorantSettings(val daily: Boolean = true, val wishlist: Boolean = true, val night: Boolean = true, val live: Boolean = false)
 
 @Serializable
 data class StoreSettings(val autoClaim: Boolean = true)

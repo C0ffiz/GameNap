@@ -94,9 +94,9 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 ## 9. Partida ao vivo (conexão constante, gasta bateria: só enquanto ligado pelo usuário)
 
-- [ ] Grupo e fila: `parties/v1/players/{puuid}` → `parties/{id}`; fila, código, privacidade, pronto, tempo de fila, jogo personalizado.
-- [ ] Seleção e partida: `pregame/v1`, `core-game/v1`; patentes da sala, lado, servidor, quem usa uma skin da lista de desejos.
-- [ ] Avisos de partida encontrada e encerrada; conjunto por mapa.
+- [x] (`Live.kt`; falta ver com o jogo aberto) Grupo e fila: `parties/v1/players/{puuid}` → `parties/{id}`; fila, código, privacidade, pronto, tempo de fila, jogo personalizado.
+- [x] Seleção e partida: `pregame/v1`, `core-game/v1`; patentes da sala, lado, servidor, quem usa uma skin da lista de desejos.
+- [x] Avisos de partida encontrada e encerrada; conjunto por mapa (vestido quando a seleção começa).
 
 Servidor: `https://glz-{região}-1.{shard}.a.pvp.net`. Punição por excesso de consultas: no máximo uma a cada poucos segundos.
 

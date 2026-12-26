@@ -47,6 +47,9 @@ object Notifications {
             "night" -> R.string.valorant_night
             "penalty" -> R.string.valorant_penalty
             "penalty_over" -> R.string.valorant_penalty_over
+            "match_found" -> R.string.valorant_match_found
+            "match_won" -> R.string.valorant_match_won
+            "match_over" -> R.string.valorant_match_over
             else -> R.string.got_achievement
         }
         val text = listOf(event.title, event.detail, event.account).filter { it.isNotEmpty() }.joinToString(" · ")

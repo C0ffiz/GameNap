@@ -167,6 +167,7 @@ class MinerApp(
 
     fun visibilityChanged(visible: Boolean) = scope.launch {
         steams.all.values.forEach { it.steam.visible = visible }
+        valorants.all.values.forEach { it.live.visible = visible; it.live.update() }
         if (visible) launch { guarded(log, "app", "Looking for updates") { updates.check() } }
         // gifts earned by playing on the PC don't come through us
         if (visible) for ((id, s) in steams.all.toMap()) if (steams.hosts[id]?.settings?.dst?.enabled == true) guarded(log, "dst", "Klei account") { s.dst.refreshKlei(maxAge = 10 * 60_000) }
@@ -212,7 +213,7 @@ class MinerApp(
                 val s = steams.hosts.getValue(id).settings
                 seat.steam.signingIn || // approving in the Steam app puts us in the background: don't get frozen meanwhile
                     seat.steam.loggedIn && (s.dst.enabled || s.steam.cards || s.steam.hours || seat.steam.hasQueue)
-            }
+            } || valorants.all.any { (id, v) -> v.signedIn && valorants.hosts.getValue(id).settings.valorant.live }
         )
 
     // ---------------------------------------------------------------- Host
@@ -226,7 +227,7 @@ class MinerApp(
                 for (t in topics) push(t)
             }
         }
-        if (seatBase(topic) == "valorant") platform.valorantChanged(topic)
+        if (seatBase(topic) == "valorant") { platform.valorantChanged(topic); scope.launch { if (started) checkActive() } }
         if (seatBase(topic) in setOf("steam", "twitch")) scope.launch {
             if (seatBase(topic) == "steam") sameSteam(seatId(topic))
             if (started) { syncDst(); checkActive() } // e.g. the session expired: nothing left to keep alive
@@ -347,6 +348,7 @@ class MinerApp(
             s.steam.summary()?.let { add(who(steams, id, "Steam") + ": $it") }
             if (s.dst.running) add(who(steams, id, "DST") + ": ${s.dst.snapshot().int("timed")}/${DstEngine.WEEKLY_GIFTS}")
         }
+        for ((id, v) in valorants.all) if (v.signedIn && v.live.background) add(who(valorants, id, "VALORANT"))
     }.joinToString(" · ")
 
     /** Runs a UI command on the engines' dispatcher and returns its answer; throws with a readable message. */
@@ -437,6 +439,9 @@ class MinerApp(
             "valorant.usePreset" -> { valorant.usePreset(args.str("id")!!); JsonNull }
             "valorant.deletePreset" -> { valorant.deletePreset(args.str("id")!!); JsonNull }
             "valorant.deleteMail" -> { valorant.deleteMail(args.str("id")!!); JsonNull }
+            "valorant.live" -> { valorant.live.open = args.bool("on") == true; valorant.live.update(); JsonNull }
+            "valorant.party" -> { valorant.live.act(args.str("what")!!, args.str("value").orEmpty()); JsonNull }
+            "valorant.mapPreset" -> { valorant.mapPreset(args.str("map")!!, args.str("preset").orEmpty()); JsonNull }
             "valorant.guide" -> valorant.guide()
             "valorant.leaderboard" -> valorant.leaderboard(args.int("from") ?: 0, args.str("query").orEmpty())
             "valorant.profile" -> valorant.profile(args.str("id")!!)

@@ -63,6 +63,10 @@ private class FakeRiot : Dispatcher() {
     @Volatile var penalties: List<JsonObject> = emptyList()
     fun penalty(id: String, effect: String, hours: Int?, games: Int = 0) = obj("ID" to id, "Expiry" to (hours?.let(::at) ?: "0001-01-01T00:00:00Z"), "GamesRemaining" to games, "InfractionID" to "why-$id", "WarningEffect" to null, effect to obj("Reason" to "secret"))
     val deleted = CopyOnWriteArrayList<String>()
+    /** The game on the computer: "" (closed), MENUS, PREGAME, INGAME. */
+    @Volatile var loop = ""
+    @Volatile var searching = false
+    val party = CopyOnWriteArrayList<String>()
     val worn = CopyOnWriteArrayList<JsonObject>()
     /** What Riot does with a new loadout: ok, ignored (200, but nothing changes), refused. */
     @Volatile var wearing = "ok"
@@ -100,6 +104,34 @@ private class FakeRiot : Dispatcher() {
         },
         "kills" to listOf(kill(0, 9_000, ME, "rival", "VANDAL-GUN"), kill(1, 40_000, "", ME, "", "Bomb"), kill(1, 5_000, "rival", "friend", "VANDAL-GUN"), kill(2, 7_000, ME, "rival", "Ultimate", "Ability")),
     )
+
+    val glzPaths = CopyOnWriteArrayList<String>()
+    private fun glz(method: String, path: String, body: String): MockResponse {
+        glzPaths += path
+        fun identity(level: Int, hidden: Boolean) = obj("PlayerCardID" to "x", "AccountLevel" to level, "Incognito" to hidden, "HideAccountLevel" to hidden)
+        fun one(id: String, team: String, hidden: Boolean, agent: String = "AGENT-1") = obj("Subject" to id, "TeamID" to team, "CharacterID" to agent, "CharacterSelectionState" to "locked", "PlayerIdentity" to identity(99, hidden))
+        fun json(vararg of: Pair<String, Any?>) = MockResponse(body = obj(*of).toString())
+        val none = MockResponse(code = 404, body = """{"errorCode":"RESOURCE_NOT_FOUND"}""")
+        return when {
+            loop.isEmpty() -> none
+            path == "/session/v1/sessions/$ME" -> json("subject" to ME, "loopState" to loop)
+            path == "/parties/v1/players/$ME" -> json("CurrentPartyID" to "party-1")
+            path == "/parties/v1/parties/party-1" -> json(
+                "ID" to "party-1", "State" to if (searching) "MATCHMAKING" else "DEFAULT", "Accessibility" to "CLOSED", "InviteCode" to "ABC123", "QueueEntryTime" to "2023-11-14T22:13:20Z", "EligibleQueues" to listOf("competitive", "unrated"), "MatchmakingData" to obj("QueueID" to "competitive"),
+                "Members" to listOf(obj("Subject" to ME, "IsOwner" to true, "IsReady" to true, "CompetitiveTier" to 20, "PlayerIdentity" to identity(214, false)), obj("Subject" to "mate", "IsReady" to true, "CompetitiveTier" to 20, "PlayerIdentity" to identity(50, true))),
+            )
+            method != "GET" && path.startsWith("/parties/v1/") -> { party += "$method ${path.removePrefix("/parties/v1/parties/party-1").removePrefix("/parties/v1/players/")} $body"; if ("matchmaking" in path) searching = path.endsWith("join"); json("ID" to "party-1") }
+            path == "/pregame/v1/players/$ME" && loop == "PREGAME" -> json("MatchID" to "live-1")
+            path == "/pregame/v1/matches/live-1" -> json(
+                "ID" to "live-1", "MapID" to "/Game/Maps/Ascent/Ascent", "Mode" to "/Game/GameModes/Bomb/BombGameMode.BombGameMode_C", "QueueID" to "competitive", "GamePodID" to "aresriot.aws-rclusterprod-sae1-1.br-gp-saopaulo-1", "PhaseTimeRemainingNS" to 60_000_000_000L, "EnemyTeamSize" to 5, "EnemyTeamLockCount" to 2,
+                "AllyTeam" to obj("TeamID" to "Red", "Players" to listOf(one(ME, "Red", false), one("mate", "Red", true), one("stranger", "Red", true))),
+            )
+            path == "/core-game/v1/players/$ME" && loop == "INGAME" -> json("MatchID" to "live-1")
+            path == "/core-game/v1/matches/live-1" -> json("MatchID" to "live-1", "MapID" to "/Game/Maps/Ascent/Ascent", "ModeID" to "/Game/GameModes/Bomb/BombGameMode.BombGameMode_C", "MatchmakingData" to obj("QueueID" to "competitive"), "Players" to listOf(one(ME, "Red", false), one("mate", "Red", true), one("stranger", "Red", true), one("rival", "Blue", false)))
+            path == "/core-game/v1/matches/live-1/loadouts" -> json("Loadouts" to listOf(obj("CharacterID" to "agent-1", "Loadout" to obj("Subject" to "rival", "Items" to obj("vandal-gun" to obj("Sockets" to obj("bcef87d6-209b-46c6-8b19-fbe40bd95abc" to obj("Item" to obj("ID" to "a")))))))))
+            else -> none
+        }
+    }
 
     override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.url.encodedPath
@@ -150,6 +182,7 @@ private class FakeRiot : Dispatcher() {
             ).toString())
             path == "/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/product/valorant" -> MockResponse(body = if ("mail-1" in deleted) "[]" else toJson(listOf(obj("mailId" to "mail-1", "message" to """{"product":"valorant","category":"COMMS_ABUSE_TEXT","offenderRiotId":"Somebody#1"}""", "tags" to listOf("ga-reporter-feedback-notification"), "state" to "NEW", "createdAt" to now))).toString())
             path.startsWith("/usw2.pp.sgp.pvp.net/mailbox/v1/$ME/mail/") && request.method == "DELETE" -> { deleted += path.substringAfterLast('/'); MockResponse(code = 204) }
+            path.startsWith("/glz-br-1.na.a.pvp.net/") -> glz(request.method.orEmpty(), path.removePrefix("/glz-br-1.na.a.pvp.net"), request.body?.utf8().orEmpty())
             path == "/na/restrictions/v3/penalties" -> MockResponse(body = obj("Subject" to ME, "Penalties" to penalties, "Infractions" to penalties.map { obj("ID" to it.str("InfractionID"), "Name" to "QUEUE_DODGE") }, "Version" to 1).toString())
             path == "/na/store/v1/wallet/$ME" -> MockResponse(body = obj("Balances" to wallet).toString())
             path == "/na/store/v1/order/" -> order(request.body!!.utf8())
@@ -175,7 +208,7 @@ private class FakeRiot : Dispatcher() {
             path == "/na/match-details/v1/matches/m1" -> MockResponse(body = match("m1", 1).toString())
             path == "/na/match-details/v1/matches/older" -> MockResponse(body = match("older", 500).toString())
             path == "/na/match-details/v1/matches/m0" -> MockResponse(body = match("m0", 90).toString())
-            path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""))).toString())
+            path == "/na/name-service/v2/players" -> MockResponse(body = JsonArray(listOf(obj("Subject" to ME, "GameName" to "Coelho", "TagLine" to "BR1"), obj("Subject" to "rival", "GameName" to "Rival", "TagLine" to "X"), obj("Subject" to "friend", "GameName" to "", "TagLine" to ""), obj("Subject" to "mate", "GameName" to "Friend", "TagLine" to "Y"))).toString())
             path == "/na/contracts/v1/contracts/$ME" -> MockResponse(body = obj("Contracts" to listOf(obj("ContractDefinitionID" to "bp", "ProgressionLevelReached" to 1, "ProgressionTowardsNextLevel" to 500)), "Missions" to listOf(obj("ID" to "mis", "Objectives" to obj("o" to 5200), "Complete" to false, "ExpirationTime" to at(60)))).toString())
             path == "/na/store/v1/entitlements/$ME/e7c63390-eda7-46e0-bb7a-a6abdacd2433" -> MockResponse(body = obj("Entitlements" to (listOf("b-l1", "b-l2", "x") + (if (night) emptyList() else listOf("k-l1")) + bought).map { obj("ItemID" to it) }).toString())
             else -> MockResponse(code = 404, body = "{}")
@@ -400,6 +433,48 @@ class ValorantTest {
         val all = Career.summary(listOf(played(14, 14, false, 3), played(13, 5, true, 2), played(13, 9, true, 1)), "", CatalogData(), 10)
         assertEquals(listOf(3, 2, 2, 2), listOf("games", "decided", "won", "streak").map { all.int(it) })
         assertEquals(listOf(true, false, false), all.arr("matches").map { it.bool("draw") })
+    }
+
+    @Test fun `follows the party, agent select and the match`() {
+        signIn(); waitFor("rank") { v.obj("rank") != null }
+        val live = { v.obj("live") }
+        Thread.sleep(150)
+        assertEquals("nobody is looking: nothing is asked", "", live().str("phase")); assertEquals(0, riot.glzPaths.size)
+        ask("live", "on" to true)
+        waitFor("closed") { live().str("phase") == "off" }
+        riot.loop = "MENUS"
+        waitFor("party") { live().obj("party")?.arr("members").orEmpty().size == 2 && live().obj("party").arr("members").all { it.str("name") != "" } }
+        assertEquals(listOf("competitive", "true", "ABC123"), live().obj("party").let { listOf(it.str("queue"), it.str("owner"), it.str("code")) })
+        ask("party", "what" to "search", "value" to "true")
+        waitFor("queue") { live().str("phase") == "queue" }
+        assertEquals(1_700_000_000_000, live().obj("party").long("since"))
+        for ((what, value) in listOf("queue" to "unrated", "ready" to "false", "open" to "true", "code" to "false", "invite" to "Ana Lu#BR 1", "join" to "abc123")) ask("party", "what" to what, "value" to value)
+        assertEquals(listOf("POST /matchmaking/join {}", """POST /queue {"queueId":"unrated"}""", """POST /members/$ME/setReady {"ready":false}""", """POST /accessibility {"accessibility":"OPEN"}""", "DELETE /invitecode ", "POST /invites/name/Ana%20Lu/tag/BR%201 {}", "POST joinbycode/ABC123 {}"), riot.party.toList())
+        assertEquals("live_name", runCatching { ask("party", "what" to "invite", "value" to "nobody") }.exceptionOrNull()?.message)
+        assertEquals("live_code", runCatching { ask("party", "what" to "join", "value" to "../x") }.exceptionOrNull()?.message)
+
+        ask("savePreset", "name" to "Ascent look"); val preset = v.obj("loadout").arr("presets").single().str("id")!!
+        ask("mapPreset", "map" to "/Game/Maps/Ascent/Ascent", "preset" to preset)
+        riot.loop = "PREGAME"
+        waitFor("select") { live().str("phase") == "select" && live().obj("lobby").arr("players").let { it.size == 3 && it[0].str("rank") == "PLATINA 2" && it[1].str("name") == "Friend" } }
+        val lobby = live().obj("lobby")
+        assertEquals(listOf("Ascent", "competitive", "São Paulo", "true"), listOf("map", "queue", "server", "attacks").map { lobby.str(it) })
+        val players = lobby.arr("players")
+        assertEquals("who hides the name has none, unless they are in the party", listOf("Coelho", "Friend", ""), players.map { it.str("name") })
+        assertEquals(listOf("", "", ""), players.map { it.str("id") }.let { listOf(it[0], it[2], "") }); assertFalse("stranger" in live().toString())
+        assertEquals("Jett", players[0].str("agent")); assertEquals(0, players[2].int("level"))
+        waitFor("told") { platform.events.any { it.kind == "match_found" && it.title == "Ascent" } }
+
+        riot.loop = "INGAME"
+        waitFor("match") { live().str("phase") == "match" && live().obj("lobby").arr("players").size == 4 }
+        waitFor("skins") { live().obj("lobby").arr("players").any { it.arr("skins").isNotEmpty() } }
+        assertEquals(listOf(true, true, true, false), live().obj("lobby").arr("players").map { it.bool("ally") })
+        riot.loop = "MENUS"
+        waitFor("over") { live().str("phase") in setOf("menu", "queue") }
+        ask("live", "on" to false); val asked = run { Thread.sleep(100); riot.glzPaths.size }
+        Thread.sleep(200)
+        assertEquals("the screen closed: no more questions", asked, riot.glzPaths.size); assertEquals("", live().str("phase"))
+        assertTrue("never picks agents or leaves matches", riot.glzPaths.none { p -> listOf("/select/", "/lock/", "/quit", "/disassociate").any { it in p } })
     }
 
     @Test fun `the guide has the places of each map`() {

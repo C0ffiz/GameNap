@@ -30,7 +30,7 @@ engine.call = (method, args = {}) => {
 };
 const ui = { page: "home", sheet: null, sheetOf: "", sheetQuery: "", account: "", stores: "free", adding: null, buy: null, share: "", shareName: true };
 /** What each account's part of a page remembers: several can be open at once, each on its own tab. */
-const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, past: null, pastBy: "days", board: null, who: null, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
+const OWN = () => ({ twitch: "now", steam: "cards", val: "shop", filters: new Set(["active"]), query: "", open: null, shown: 30, ach: null, picked: new Set(), valWeapon: "", valOnly: "", valKind: "skin", aim: null, aimAt: "P", match: null, bundle: null, past: null, pastBy: "days", board: null, who: null, live: false, valMatches: 15, valQueue: "", valAll: "", older: false, matchTab: "board", round: 0, step: 0, playing: 0, sleep: 0 });
 const own = {}, box = () => own[here] || (own[here] = OWN());
 for (const field of Object.keys(OWN())) Object.defineProperty(ui, field, { get: () => box()[field], set: v => { box()[field] = v; } });
 
@@ -461,7 +461,8 @@ function valorantPage() {
     ${S.valorant.penalties.map(penaltyCard)}
     ${S.valorant.mail.some(m => m.new) && html`<button class="card row" style="width:100%" data-act="mail">${icon("mail")}<b class="grow">${t("m_new", S.valorant.mail.filter(m => m.new).length)}</b>${icon("chevron", "sm")}</button>`}
     ${S.valorant.problem && html`<div class="card note">${icon("alert", "sm")}<div>${valorantLine()}</div></div>`}
-    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}` }))}${addButton("addAccount", "valorant")}`;
+    ${ui.live ? onScreen.add(here) && ui.who ? valWho() : valLive() : html`<button class="card row ${LOUD.includes(S.valorant.live.phase) ? "now" : ""}" style="width:100%" data-act="live">${icon("play")}<span class="grow"><b>${t("e_title")}</b><span class="muted small clip">${LOUD.includes(S.valorant.live.phase) ? livePhase() : t("e_pitch")}</span></span>${icon("chevron", "sm")}</button>
+    ${seg("valTab", ui.val, [["shop", t("v_shop")], ["gear", t("v_gear")], ["career", t("v_career")], ["pass", t("v_pass")], ["skins", t("v_skins")]])}${{ shop: valShop, gear: valGear, career: valCareer, pass: valPass, skins: valSkins }[ui.val]()}`}` }))}${addButton("addAccount", "valorant")}`;
 }
 const shareButton = kind => html`<button class="icon-btn" data-act="share" data-arg="${kind}" aria-label="${t("share")}">${icon("share", "sm")}</button>`;
 const timed = (title, ends, right = "") => html`<div class="row"><h2 class="grow">${title}</h2>${right}<span class="timed muted small num">${icon("clock", "sm")}${until(ends)}</span></div>`;
@@ -718,6 +719,60 @@ function guideSheet() {
     ${x.damage && html`<img src="${x.image}" alt="" class="worn"><div class="card flush list">${line("u_cost", x.cost ? fmt.number(x.cost) : null)}${line("u_rate", x.rate && fmt.number(x.rate))}${line("u_magazine", x.magazine)}${line("u_reload", x.reload && `${fmt.number(x.reload)} s`)}${line("u_wall", TEXT["u_" + x.wall] ? t("u_" + x.wall) : null)}</div>
       ${x.damage.length > 0 && html`<div class="card flush list"><div class="row small muted"><span class="grow">${t("u_damage")}</span><span class="num">${t("u_parts")}</span></div>${x.damage.map(d => html`<div class="row small"><span class="grow num">${d[0]}–${d[1]} m</span><b class="num">${d[2]} · ${d[3]} · ${d[4]}</b></div>`)}</div>`}`}</div></div>`;
 }
+/** The game open on the computer: party, queue, agent select and match. */
+const LOUD = ["queue", "select", "match"];
+const livePhase = () => { const l = S.valorant.live; return html`${t("e_" + (l.phase || "wait"))}${l.lobby && l.lobby.map && ` · ${l.lobby.map}`}`; };
+function valLive() {
+  const l = S.valorant.live, s = S.settings.valorant, p = l.party, b = l.lobby;
+  return html`<div class="row"><button class="icon-btn" data-act="closeLive" aria-label="${t("back")}">${icon("back")}</button><div class="grow"><h2>${t("e_title")}</h2><div class="muted small">${livePhase()}</div></div>${l.phase === "queue" && p && p.since > 0 && html`<b class="num" data-since="${p.since}">${fmt.clock(Date.now() - p.since)}</b>`}${l.phase === "select" && b && b.ends > 0 && html`<b class="num">${until(b.ends)}</b>`}</div>
+    ${l.problem && html`<div class="card note">${icon("alert", "sm")}<div>${t("shop_error")}</div></div>`}
+    ${!l.phase ? empty("refresh", t("loading")) : l.phase === "off" && html`${empty("controller", t("e_off_hint"))}`}
+    ${b && liveLobby(b)}${p && !b && liveParty(p, l.phase)}
+    <section class="stack"><h2>${t("e_maps")}</h2>${S.valorant.loadout && S.valorant.loadout.presets.length ? html`<div class="muted small">${t("e_maps_hint")}</div><div class="card flush list">${S.valorant.mapPresets.map(m => { const on = S.valorant.loadout.presets.find(x => x.id === m.preset); return html`<button class="row" style="width:100%" data-key="q${m.id}" data-act="mapSheet" data-arg="${m.id}"><img class="cover" src="${m.image}" alt="" loading="lazy"><span class="grow"><b class="clip">${m.name}</b><span class="muted small clip">${on ? on.name : t("e_as_is")}</span></span>${icon("chevron", "sm")}</button>`; })}</div>` : html`<div class="muted small">${t("e_maps_none")}</div>`}</section>
+    <section class="card flush list">${setting(t("e_follow"), t("e_follow_hint"), toggle(s.live, "set", t("e_follow"), "valorant.live"))}</section>`;
+}
+const liveFace = (x, i) => html`<div class="row small" data-key="m${i}">${x.face ? html`<img class="face" src="${x.face}" alt="">` : html`<span class="face"></span>`}<span class="grow clip"><b>${x.me ? t("you") : x.name || "…"}</b>${x.owner && html` <span class="muted">${t("e_owner")}</span>`}</span>${x.ready ? icon("check", "sm") : html`<span class="muted small">${t("e_not_ready")}</span>`}${x.rank && html`<img class="face" style="background:none" src="${x.rank}" alt="">`}</div>`;
+function liveParty(p, phase) {
+  const searching = phase === "queue", off = raw(ui.partyBusy ? "disabled" : "");
+  return html`<section class="card stack"><div class="row"><h2 class="grow">${t("e_party", p.members.length)}</h2><b class="small">${queue(p.queue)}</b></div>${p.members.map(liveFace)}
+      ${p.waits > 0 && html`<div class="bad small">${t("e_waits", fmt.clock(p.waits * 1000))}</div>`}
+      ${p.owner && !searching && p.queues.length > 1 && html`<div class="chips line">${p.queues.map(q => html`<button class="chip ${q === p.queue ? "on" : ""}" aria-pressed="${q === p.queue}" data-act="party" data-arg="queue|${q}" ${off}>${queue(q)}</button>`)}</div>`}
+      ${p.owner && html`<button class="btn wide ${searching ? "" : "primary"}" data-act="party" data-arg="search|${String(!searching)}" ${off}>${t(searching ? "e_stop" : "e_start")}</button>`}
+      ${p.members.length > 1 && html`<button class="btn wide" data-act="party" data-arg="ready|${String(!p.ready)}" ${off}>${t(p.ready ? "e_unready" : "e_ready")}</button>`}</section>
+    <section class="card stack"><h2>${t("e_invite")}</h2>
+      <form class="row" data-submit="partyInvite"><input class="field grow" name="label" placeholder="${t("e_name")}" maxlength="40" autocomplete="off" data-keep><button class="btn" ${off}>${t("e_send")}</button></form>
+      ${p.code ? html`<div class="row"><b class="grow num">${p.code}</b><button class="btn slim" data-act="partyCopy">${t("a_copy")}</button>${p.owner && html`<button class="btn slim" data-act="party" data-arg="code|false" ${off}>${t("e_code_off")}</button>`}</div>` : p.owner && html`<button class="btn wide" data-act="party" data-arg="code|true" ${off}>${t("e_code")}</button>`}
+      ${p.owner && setting(t("e_open"), t("e_open_hint"), toggle(p.open, "partyOpen", t("e_open")))}</section>
+    <section class="card stack"><form class="row" data-submit="partyJoin"><input class="field grow" name="label" placeholder="${t("e_join")}" maxlength="12" autocapitalize="characters" autocomplete="off" data-keep><button class="btn" ${off}>${t("e_enter")}</button></form>
+      ${p.members.length > 1 && html`<button class="btn wide danger" data-act="party" data-arg="leave|" ${off}>${t("e_leave")}</button>`}</section>`;
+}
+function liveLobby(b) {
+  const who = x => html`<button class="row small ${x.me ? "on" : ""}" style="width:100%" data-key="w${x.key}" data-act="liveWho" data-arg="${x.key}">${x.agentImage ? img(x.agentImage, "face") : html`<span class="face"></span>`}<span class="grow"><b class="clip">${x.mate && html`<i class="party" style="background:var(--good)"></i>`}${x.me ? t("you") : x.name || x.agent || t("r_hidden")}</b><span class="muted small clip">${[x.agent && (x.name || x.me) ? x.agent : "", x.level > 0 && t("v_level", x.level), x.games > 0 && t("v_wins", `${x.wins}/${x.games}`)].filter(Boolean).join(" · ")}</span></span>
+      ${x.wished.length > 0 && html`<span class="off">${icon("heart", "sm fill")}</span>`}${x.agent && !x.locked && b.ends > 0 && html`<span class="muted small">${t("e_thinking")}</span>`}<span style="text-align:right">${x.rankIcon ? html`<img class="face" style="background:none" src="${x.rankIcon}" alt="${x.rank}">` : html`<span class="muted small">…</span>`}</span></button>`;
+  const team = (title, players) => players.length > 0 && html`<section class="stack"><h2>${title}</h2><div class="card flush list">${players.map(who)}</div></section>`;
+  return html`<section class="vcard">${b.mapImage && html`<img src="${b.mapImage}" alt="">`}<div class="row"><div class="grow"><h2>${b.map || "…"}</h2><div class="muted small">${[queue(b.queue), b.server].filter(Boolean).join(" · ")}</div></div>${b.attacks !== null && html`<b class="small">${t(b.attacks ? "e_attack" : "e_defend")}</b>`}</div></section>
+    ${team(t("e_allies"), b.players.filter(x => x.ally))}${b.ends > 0 && b.enemies > 0 && html`<div class="muted small">${t("e_enemy_locks", `${b.enemiesLocked}/${b.enemies}`)}</div>`}${team(t("e_enemies"), b.players.filter(x => !x.ally))}`;
+}
+/** One player of the match: rank and what they are carrying. */
+function liveSheet() {
+  const b = S.valorant.live.lobby, x = b && b.players.find(p => p.key === ui.liveOf);
+  if (!x) return html`<div role="dialog" aria-label="${t("e_title")}">${empty("search", t("no_match"))}<button class="btn wide" data-act="sheet">${t("close")}</button></div>`;
+  return html`<div role="dialog" aria-label="${x.name || x.agent}"><div class="row">${x.agentImage && img(x.agentImage, "thumb")}<div class="grow"><h2 class="clip">${x.me ? t("you") : x.name || x.agent || t("r_hidden")}</h2><div class="muted small">${[x.rank && `${x.rank} · ${x.rr} RR`, x.peak && `${t("v_peak")}: ${x.peak}`].filter(Boolean).join(" · ")}</div></div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
+    ${x.id && html`<button class="btn wide" data-act="liveProfile" data-arg="${x.id}">${t("e_profile")}</button>`}
+    <div class="scroll">${x.skins.length ? html`<div class="minis">${x.skins.map((k, i) => html`<div class="mini ${x.wished.includes(k.name) ? "on" : ""}" ${tierStyle(k.tier)} data-key="z${i}"><img src="${k.image}" alt="" loading="lazy"><span class="clip2">${k.name}</span></div>`)}</div>` : html`<div class="muted small">${t("e_no_skins")}</div>`}</div></div>`;
+}
+function mapSheet() {
+  const m = S.valorant.mapPresets.find(x => x.id === ui.mapOf), row = (id, name) => html`<button class="row" style="width:100%" data-act="mapPreset" data-arg="${id}" aria-pressed="${m.preset === id}"><b class="grow clip">${name}</b>${m.preset === id && icon("check", "sm")}</button>`;
+  return html`<div role="dialog" aria-label="${m.name}"><div class="row"><h2 class="grow">${m.name}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll"><div class="list">${row("", t("e_as_is"))}${S.valorant.loadout.presets.map(p => row(p.id, p.name))}</div></div></div>`;
+}
+/** Tells each engine whether its live screen is being looked at: it only asks Riot's servers then. */
+const watching = {}, onScreen = new Set();
+function watchLive() {
+  for (const a of accounts("valorant")) {
+    const on = onScreen.has(a.key);
+    if (!!watching[a.key] !== on) { watching[a.key] = on; within(a.key, () => { engine.call("valorant.live", { on }).catch(() => {}); }); }
+  }
+}
 /** The game's inbox. */
 const mailSheet = () => html`<div role="dialog" aria-label="${t("m_title")}"><div class="row"><h2 class="grow">${t("m_title")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll">${S.valorant.mail.length ? html`<div class="list">${S.valorant.mail.map(m => html`<div class="row top" data-key="l${m.id}"><div class="grow"><b>${m.title || m.kind}</b>${m.text && html`<div class="small">${m.text}</div>`}<div class="muted small">${[m.title && m.kind, fmt.date(m.at)].filter(Boolean).join(" · ")}</div></div><button class="btn slim" data-act="deleteMail" data-arg="${m.id}">${t("delete")}</button></div>`)}</div>` : empty("mail", t("m_none"))}</div></div>`;
 /** The region's best players of this act. */
@@ -819,6 +874,8 @@ function sheetView() {
   if (ui.sheet === "share") return shareSheet();
   if (ui.sheet === "guide") return guideSheet();
   if (ui.sheet === "mail") return mailSheet();
+  if (ui.sheet === "live") return liveSheet();
+  if (ui.sheet === "map") return mapSheet();
   if (ui.sheet === "preset") return presetSheet();
   if (ui.sheet === "aim" || ui.sheet === "aimSave") { const save = ui.sheet === "aimSave"; return html`<div role="dialog" aria-label="${t(save ? "save" : "a_paste")}"><div class="row"><h2 class="grow">${t(save ? "a_save" : "a_paste")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div>
     <form class="stack" data-submit="${save ? "aimSave" : "aimPaste"}"><label class="stack tight"><span>${t(save ? "name" : "a_code")}</span><input class="field" name="label" maxlength="${save ? 24 : 600}" placeholder="${save ? "" : "0;P;c;5;h;0;…"}" autocomplete="off" autocapitalize="off" data-keep></label><button class="btn primary wide">${t(save ? "save" : "a_use")}</button></form>
@@ -959,6 +1016,13 @@ const ACTIONS = {
   closeMatch() { ui.match = null; },
   async skin(id) { const known = ((skinLists[here] || {}).skins || []).find(x => x.id === id) || { id, name: "" }; const mine = ui.skin = { ...known }; ui.look = 0; ui.level = 0; openSheet("skin"); render(); Object.assign(mine, await engine.call("valorant.skin", { id })); },
   async past() { ui.past = {}; ui.query = ""; ui.shown = 30; const again = keep(); render(); show(`fold-valorant:${scope.valorant}`); const x = await engine.call("valorant.past"); again(() => { if (ui.past) ui.past = x; }); },
+  live() { ui.live = true; show(`fold-valorant:${scope.valorant}`); }, closeLive() { ui.live = false; ui.who = null; },
+  liveWho(key) { ui.liveOf = +key; openSheet("live"); }, liveProfile(id) { ACTIONS.sheet(); return ACTIONS.profile(id); },
+  mapSheet(id) { ui.mapOf = id; openSheet("map"); }, async mapPreset(preset) { await engine.call("valorant.mapPreset", { map: ui.mapOf, preset }); ACTIONS.sheet(); },
+  async party(arg) { const [what, value] = arg.split("|"); if (what === "leave" && !confirm(t("e_leave") + "?")) return; ui.partyBusy = true; render(); try { await engine.call("valorant.party", { what, value }); } finally { ui.partyBusy = false; } },
+  partyOpen(on) { return ACTIONS.party(`open|${on}`); }, partyCopy() { copy(S.valorant.live.party.code); },
+  async partyInvite(form) { await engine.call("valorant.party", { what: "invite", value: form.label.value }); form.reset(); toast(t("e_invited")); },
+  async partyJoin(form) { await engine.call("valorant.party", { what: "join", value: form.label.value }); form.reset(); },
   mail() { openSheet("mail"); }, async deleteMail(id) { await engine.call("valorant.deleteMail", { id }); toast(t("m_deleted")); },
   guide(id) { ui.guide = skinLists[`${here} ${ui.valKind}`].skins.find(x => x.id === id); openSheet("guide"); },
   async board() { const mine = ui.board = {}; render(); show(`fold-valorant:${scope.valorant}`); try { Object.assign(mine, await engine.call("valorant.leaderboard", { from: 0, query: "" })); } catch (e) { mine.players = []; mine.total = 0; throw e; } },
@@ -1099,8 +1163,8 @@ window.openPage = key => {
   if (ALL.settings) run(...(page === "valorant" && accounts(page).length ? ["account", `valorant|${idOf(key)}`] : ["go", page]));
 };
 window.goBack = () => {
-  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim || mine.past || mine.board || mine.who);
-  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { if (inside.who) inside.who = null; else inside.ach = inside.match = inside.aim = inside.past = inside.board = null; inside.picked.clear(); }
+  const inside = Object.values(own).find(mine => mine.ach || mine.match || mine.aim || mine.past || mine.board || mine.who || mine.live);
+  if (ALL.update.show) ACTIONS.closeUpdate(); else if (ui.sheet) ACTIONS.sheet(); else if (inside && (ui.page === "steam" || ui.page === "games")) { if (inside.who) inside.who = null; else inside.ach = inside.match = inside.aim = inside.past = inside.board = null, inside.live = false; inside.picked.clear(); }
   else if (ui.adding) ACTIONS.stopAdding(); else if (ui.page !== "home") ACTIONS.go("home"); else return false;
   render(); return true;
 };
@@ -1147,12 +1211,14 @@ function render() {
   const root = document.documentElement;
   root.dataset.theme = S.settings.theme; root.lang = lang();
   const any = (service, on) => accounts(service).some(a => within(a.key, on));
-  const live = { twitch: any("twitch", () => S.twitch.running && S.twitch.channel), steam: any("steam", () => S.steam.playing.kind !== "none"), games: any("steam", () => S.dst.status.code === "running") };
+  const live = { twitch: any("twitch", () => S.twitch.running && S.twitch.channel), steam: any("steam", () => S.steam.playing.kind !== "none"), games: any("steam", () => S.dst.status.code === "running") || any("valorant", () => LOUD.includes(S.valorant.live.phase)) };
   patch(document.getElementById("nav"), String(html`${Object.keys(PAGES).map(p => html`<button data-act="go" data-arg="${p}" class="${p === ui.page ? "on" : ""} ${live[p] ? "live" : ""}" ${color(p)} ${raw(p === ui.page ? 'aria-current="page"' : "")}>${icon(PAGES[p])}<span>${TITLES[p] || t(p)}</span></button>`)}`));
   const page = document.getElementById("page");
   page.style.setProperty("--c", COLORS[ui.page] ? `var(--${COLORS[ui.page]})` : "var(--accent)");
   if (lastPage !== ui.page) { page.textContent = ""; lastPage = ui.page; }
+  onScreen.clear();
   patch(page, String(VIEWS[ui.page]()));
+  watchLive();
   const sheet = document.getElementById("sheet");
   sheet.hidden = !ui.sheet;
   if (ui.sheet && ui.sheetOf) sheet.dataset.acc = ui.sheetOf; else delete sheet.dataset.acc;

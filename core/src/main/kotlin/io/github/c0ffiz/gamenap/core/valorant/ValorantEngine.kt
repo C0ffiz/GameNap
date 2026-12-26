@@ -55,6 +55,8 @@ data class ValorantState(
     val weeks: Map<String, List<String>> = emptyMap(),
     /** Riot's own document, the one before our last change (to undo it), what can be worn and the presets of this phone. */
     val loadout: JsonObject? = null, val before: JsonObject? = null, val items: Items? = null, val presets: List<Preset> = emptyList(),
+    /** The preset to wear on each map, put on when agent select begins (only while the game is followed). */
+    val mapPresets: Map<String, String> = emptyMap(),
     /** Riot's messages to the account that weren't deleted. */
     val mail: List<Letter> = emptyList(),
     val penalties: List<Penalty> = emptyList(), /** Over, newest first. */ val served: List<Penalty> = emptyList(),
@@ -76,6 +78,10 @@ class ValorantEngine internal constructor(
     private val log get() = host.log
     private val store = Store(File(dataDir, "valorant.json"), ValorantState.serializer(), ValorantState())
     private val riot = RiotSession(host, pages, urls, catalog::clientVersion)
+    internal val live = Live(host, scope, riot, catalog, wishes, second, onMap = { map -> state.mapPresets[map]?.takeIf { id -> state.presets.any { it.id == id } }?.let { usePreset(it) } }, onOver = { id ->
+        part("career") { readCareer() }
+        state.matches.firstOrNull { it.id == id && !it.partial }
+    })
     private val turn = Mutex()
     private val buying = Mutex()
     private val dressing = Mutex()
@@ -99,6 +105,7 @@ class ValorantEngine internal constructor(
 
     /** False while "Wi-Fi only" forbids the network. */
     var allowed = true
+        set(value) { field = value; live.allowed = value; live.update() }
 
     private fun change(block: (ValorantState) -> ValorantState) { store.update(block); host.touch("valorant") }
 
@@ -118,6 +125,7 @@ class ValorantEngine internal constructor(
     }
 
     fun signOut() {
+        live.stop()
         riot.forget()
         pages?.forget(sites)
         change { ValorantState() }
@@ -319,7 +327,7 @@ class ValorantEngine internal constructor(
     private fun plain(answer: JsonElement) = answer.toString().replace(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"), "…").take(400)
 
     /** The account is gone from the app. */
-    fun close() { loop?.cancel(); loop = null; nextAt(null) }
+    fun close() { live.stop(); loop?.cancel(); loop = null; nextAt(null) }
 
     fun wish(id: String, on: Boolean) = wishes.set(id, on)
 
@@ -572,7 +580,8 @@ class ValorantEngine internal constructor(
     }
 
     fun renamePreset(id: String, name: String) = change { s -> s.copy(presets = s.presets.map { if (it.id == id && name.isNotBlank()) it.copy(name = name.trim().take(24)) else it }) }
-    fun deletePreset(id: String) = change { s -> s.copy(presets = s.presets.filter { it.id != id }) }
+    fun deletePreset(id: String) = change { s -> s.copy(presets = s.presets.filter { it.id != id }, mapPresets = s.mapPresets.filterValues { it != id }) }
+    fun mapPreset(map: String, preset: String) = change { s -> s.copy(mapPresets = if (preset.isEmpty()) s.mapPresets - map else s.mapPresets + (map to preset)) }
     suspend fun usePreset(id: String) = state.presets.first { it.id == id }.let { restore("preset", it.loadout) }
 
     /** What can go on one place: a weapon's id, or `buddy`, `expression`, `card`, `title`. */
@@ -712,6 +721,8 @@ class ValorantEngine internal constructor(
                 )
             },
             "owned" to s.owned.toList(), "wishlist" to wishes.ids.toList(), "value" to s.owned.sumOf { data.skins[it]?.let { skin -> standardPrice(skin, data) } ?: 0 },
+            "live" to live.snapshot(data),
+            "mapPresets" to data.maps.entries.filter { it.value.scale.size == 4 }.sortedBy { it.value.name }.map { (id, m) -> obj("id" to id, "name" to m.name, "image" to m.image, "preset" to s.mapPresets[id].orEmpty()) },
             "mail" to s.mail.map { obj("id" to it.id, "kind" to readable(it.kind.removeSuffix("-notification").replace('-', ' ')), "title" to readable(it.title), "text" to it.text, "at" to it.at, "new" to it.new) },
             "penalties" to s.penalties.filter { it.active(now) }.map { show(it, now) }, "served" to s.served.map { show(it, now) },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
@@ -730,7 +741,7 @@ class ValorantEngine internal constructor(
             Triple("settings", "player-preferences-usw2.pp.sgp.pvp.net", "/playerPref/v3/getPreference/Ares.PlayerSettings"),
             Triple("mail", "{cluster}.pp.sgp.pvp.net", "/mailbox/v1/{me}/product/valorant"), Triple("party", "glz-{region}-1.{shard}.a.pvp.net", "/parties/v1/players/{me}"),
             Triple("chat", "riot-geo.pas.si.riotgames.com", "/pas/v1/service/chat"), Triple("penalties", "pd.{shard}.a.pvp.net", Penalties.PATH),
-        )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + if (name == "settings") "; with more permissions: ${riot.probe(server, path, MORE)}" else "" }
+        )) d.check("Valorant reach: $name") { if (!signedIn) throw Skip("not signed in"); riot.probe(server, path) + (if (name == "penalties") "; ${Penalties.shape(riot.call("GET", path))}" else "") + if (name == "settings") "; with more permissions: ${riot.probe(server, path, MORE)}" else "" }
         d.check("Valorant reach: ban") { if (!signedIn) throw Skip("not signed in"); riot.banned(MORE) }
         d.check("Valorant pass") { if (!signedIn) throw Skip("not signed in"); riot.call("GET", "/contracts/v1/contracts/{me}").let { "${it.arr("Contracts").size} contracts, ${it.arr("Missions").size} missions" } }
     }

@@ -33,6 +33,9 @@
     <string name="widget_unranked">Unranked</string>
     <string name="tile_shop">VALORANT shop</string>
     <string name="valorant_penalty">VALORANT: this account got a penalty</string>
+    <string name="valorant_match_found">VALORANT: match found</string>
+    <string name="valorant_match_won">VALORANT: victory</string>
+    <string name="valorant_match_over">VALORANT: match over</string>
     <string name="valorant_penalty_over">VALORANT: the penalty is over</string>
     <string name="valorant_signed_out">Sign in to VALORANT again</string>
     <string name="riot_stay_signed_in">Tick “Stay signed in” so the app can check your shop by itself.</string>
