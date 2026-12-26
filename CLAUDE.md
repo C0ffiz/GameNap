@@ -44,7 +44,8 @@ ask before uploading APKs anywhere, and never let it read or send tokens, names 
   `engine` bridge), `app.js` screens, `i18n.js` pt-BR + en (add both), `style.css`.
 - `app/` — `MinerApplication` owns the `MinerApp`; `MainActivity` WebView + `window.Native`; `MinerService` only
   keeps the process alive; `TwitchLoginActivity`; `KeystoreSecrets`; `StorePages.kt` = the shops' web pages: hidden
-  (on a private virtual display, so animations run), on screen (`StoreActivity`) and the wake-ups (`StoreVisitService`).
+  (on a private virtual display, so animations run), on screen (`StoreActivity`) and the wake-ups (`StoreVisitService`); `Widgets.kt` = home screen
+  widgets, quick settings button and icon shortcuts of VALORANT, drawn from the engine's snapshot (`valorantGlance`).
 - `dev/` — desktop server: same UI over HTTP + SSE.
 - `tools/make_icon.mjs` — draws the icon (launcher, themed, status bar, splash, docs/icon.png). Edit it, not the images.
 - `legacy/` — the 1.x Python/Kivy app, for reference only. Not built.

@@ -48,6 +48,9 @@ interface Platform {
     /** Opens the system's installer on a downloaded update of this app; null if it can't be updated that way. */
     val installUpdate: ((File) -> Unit)? get() = null
 
+    /** A VALORANT account (`valorant@2`) has news for what is outside of the app's screens: widgets and shortcuts. Any thread. */
+    fun valorantChanged(seat: String) {}
+
     /** Something is being farmed or stopped being: keep the process alive (foreground service) or let it go. */
     fun activityChanged(active: Boolean) {}
 }
@@ -100,7 +103,7 @@ class MinerApp(
     private val catalog = ValorantCatalog(this, dataDir, riotEndpoints.catalog) // one for everybody: it is big
     private val wishes = Wishes(dataDir) { valorants.all.keys.forEach { touch(seat("valorant", it)) } }
     private val valorants: Seats<ValorantEngine> = seats("valorant", { it.signedIn }, { it.state.name }, { it.puuid }) { h ->
-        ValorantEngine(h, scope, h.dir, platform.pages?.of(seat("valorant", h.id)), catalog, wishes, riotEndpoints, claimSecond, nextAt = { wakeAt(seat("valorant", h.id), it) })
+        ValorantEngine(h, scope, h.dir, platform.pages?.of(seat("valorant", h.id)), catalog, wishes, { widgets }, riotEndpoints, claimSecond, nextAt = { wakeAt(seat("valorant", h.id), it) })
     }
     private val services = listOf(twitches, steams, epics, gogs, valorants).associateBy { it.service }
     private fun service(name: String?) = services[name] ?: throw IllegalArgumentException("unknown service")
@@ -123,6 +126,10 @@ class MinerApp(
     private var metered = false
     private var started = false
     private var held = false
+
+    /** Something on the phone's home screen shows VALORANT: its shop is read every day even without notices. */
+    var widgets = false
+        set(value) { if (field != value) { field = value; valorants.all.values.forEach { it.update() } } }
 
     /** Null when unknown (computer); the UI offers to lift battery restrictions when false. */
     var batteryExempt: Boolean? = null
@@ -219,6 +226,7 @@ class MinerApp(
                 for (t in topics) push(t)
             }
         }
+        if (seatBase(topic) == "valorant") platform.valorantChanged(topic)
         if (seatBase(topic) in setOf("steam", "twitch")) scope.launch {
             if (seatBase(topic) == "steam") sameSteam(seatId(topic))
             if (started) { syncDst(); checkActive() } // e.g. the session expired: nothing left to keep alive
@@ -264,6 +272,15 @@ class MinerApp(
 
     /** For the system's wake-up: returns when the visits (and claims) that are due are done. */
     suspend fun visits() = onEngine { stores.check(); valorants.all.values.toList().forEach { it.check() } }
+
+    /** Signed-in VALORANT accounts: seat and name. */
+    fun valorantAccounts(): List<Pair<String, String>> = valorants.all.filter { it.value.signedIn }.keys.map { seat("valorant", it) to valorants.name(it) }
+
+    /** What a widget shows of an account: its snapshot, with names and pictures ready even right after the app started. */
+    suspend fun valorantGlance(seat: String): JsonElement = onEngine { valorants.all[seatId(seat)]?.let { it.prepare(); it.snapshot() } ?: JsonNull }
+
+    /** Reads what is old in every account; returns when done. */
+    suspend fun valorantFreshen() = onEngine { valorants.all.values.toList().forEach { it.freshen() } }
 
     /** Pages where the user signs in: a shop's (`epic`, `epic@2`), or `valorant`. */
     fun signInPage(site: String): String = if (seatBase(site) == "valorant") valorant.loginUrl else stores.loginUrl(site)

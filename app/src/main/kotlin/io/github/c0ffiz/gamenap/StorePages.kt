@@ -164,7 +164,7 @@ class StoreVisitService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         val miner = (application as MinerApplication).miner
         visit = miner.scope.launch {
-            runCatching { miner.visits() } // also schedules the next one
+            runCatching { if (params.jobId == Widgets.JOB) miner.valorantFreshen() else miner.visits() } // a visit also schedules the next one
             jobFinished(params, false)
         }
         return true

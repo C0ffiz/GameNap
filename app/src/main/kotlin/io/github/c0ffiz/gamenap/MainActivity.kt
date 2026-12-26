@@ -30,7 +30,9 @@ import io.github.c0ffiz.gamenap.core.json
 import io.github.c0ffiz.gamenap.core.obj
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -258,11 +260,15 @@ class MainActivity : Activity() {
             if (width * scale < 1 || height * scale < 1 || width * scale > 4096 || height * scale > 4096) return@runOnUiThread
             val picture = Bitmap.createBitmap((width * scale).toInt(), (height * scale).toInt(), Bitmap.Config.ARGB_8888)
             Canvas(picture).apply { translate((-x * scale).toFloat() - web.scrollX, (-y * scale).toFloat() - web.scrollY) }.let(web::draw)
-            val file = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }.let { File(it, "GameNap.png") }
-            file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.share", file)
-            val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) }
-            startActivity(Intent.createChooser(send, null))
+            app.miner.scope.launch {
+                val uri = withContext(Dispatchers.IO) {
+                    val file = File(cacheDir, "share").apply { deleteRecursively(); mkdirs() }.let { File(it, "GameNap.png") }
+                    file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    FileProvider.getUriForFile(this@MainActivity, "$packageName.share", file)
+                }
+                val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply { clipData = ClipData.newRawUri(null, uri) }
+                runOnUiThread { if (!isDestroyed) startActivity(Intent.createChooser(send, null)) }
+            }
         }
 
         @SuppressLint("BatteryLife")

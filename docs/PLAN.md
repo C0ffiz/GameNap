@@ -76,7 +76,8 @@ Conta banida costuma falhar já no `entitlements`/login: tratar essa resposta ta
 
 ## 6. Fora do app
 
-- [ ] Widgets: loja, Mercado Noturno, patente, última partida, passe, saldo. Botão rápido (loja) e atalhos do ícone (uma conta cada).
+- [x] Widgets (`Widgets.kt`): loja, patente com a última partida, passe com saldo; ⇄ troca a conta. Botão rápido (loja) e atalhos do ícone (uma
+      conta cada). Falta ver no celular. Mercado Noturno não tem widget próprio.
 - [ ] Correio do jogo: `https://{cluster}.pp.sgp.pvp.net/mailbox/v1/{puuid}/product/valorant`, apagar com `DELETE …/mail/{id}`.
 - [ ] Passe de evento (contratos do valorant-api com `relationType` = `Event`).
 

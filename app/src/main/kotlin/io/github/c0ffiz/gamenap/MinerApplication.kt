@@ -59,6 +59,7 @@ open class MinerApplication : Application() {
                 // the debug app is another package: a release can't replace it
                 override val installUpdate: ((File) -> Unit)? = if (BuildConfig.DEBUG) null else { apk -> AppUpdate.install(this@MinerApplication, apk) }
                 override val pages = StorePages(this@MinerApplication)
+                override fun valorantChanged(seat: String) = Widgets.soon(this@MinerApplication)
                 override fun activityChanged(active: Boolean) {
                     main.post { MinerService.sync(this@MinerApplication, active) }
                 }
@@ -72,6 +73,7 @@ open class MinerApplication : Application() {
         )
         createChannels()
         watchNetwork()
+        miner.widgets = Widgets.any(this)
         miner.start()
     }
 

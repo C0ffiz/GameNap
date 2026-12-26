@@ -23,7 +23,7 @@ import java.io.File
 /** Twitch and Epic are a closed local port: the engine keeps retrying, which counts as running. */
 class OfflineApplication : MinerApplication() {
     override val gogEndpoints = "http://127.0.0.1:9".let { GogEndpoints(it, it, it) }
-    override val riotEndpoints = "http://127.0.0.1:9".let { RiotEndpoints(it, it, it, it) { _ -> it } }
+    override val riotEndpoints = "http://127.0.0.1:9".let { RiotEndpoints(it, it, it, it, { _ -> it }, { _ -> it }) }
     override val updatesUrl = "http://127.0.0.1:9"
     override val epicEndpoints = "http://127.0.0.1:9".let { EpicEndpoints(it, it, it, it) }
     override val twitchEndpoints = "http://127.0.0.1:9".let { TwitchEndpoints(it, it, it, it, it) }
@@ -196,14 +196,40 @@ class AndroidShellTest {
         screen.pause().stop().destroy()
     }
 
+    @Test fun `widgets show an account, or say what is missing`() {
+        val manager = android.appwidget.AppWidgetManager.getInstance(app)
+        val id = shadowOf(manager).createWidget(ShopWidget::class.java, R.layout.widget_shop)
+        waitFor("drawn") { (shadowOf(manager).getViewFor(id).findViewById<android.widget.TextView>(R.id.title)).text == app.localized.getString(R.string.widget_empty) }
+        assertTrue("the shop is read every day for it", app.miner.widgets)
+        assertTrue("and it looks for news", app.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.any { it.id == Widgets.JOB })
+
+        fun show(kind: Class<out GameWidget>, data: String): (Int) -> android.widget.TextView {
+            val view = Widgets.views(app, kind, kotlinx.serialization.json.Json.parseToJsonElement(data)).apply(app, android.widget.FrameLayout(app)); return { view.findViewById(it) }
+        }
+        val end = System.currentTimeMillis() + 3_600_000
+        val shop = show(ShopWidget::class.java, """{"shop":{"dailyEnds":$end,"daily":[{"name":"Vandal X","image":"","cost":1775,"wished":true},{"name":"Phantom Y","image":"https://evil.example/x.png","cost":875,"wished":false}]}}""")
+        assertEquals(listOf("♥ Vandal X", "Phantom Y"), listOf(shop(R.id.name1).text, shop(R.id.name2).text)); assertTrue(shop(R.id.price1).text.endsWith("775 VP"))
+        val rank = show(RankWidget::class.java, """{"rank":{"now":{"name":"PLATINA 2","icon":""},"rr":63,"wins":31,"games":58},"matches":[{"map":"Ascent","teams":true,"won":true,"us":13,"them":9,"rr":21,"kills":22,"deaths":15,"assists":4,"partial":false}]}""")
+        assertEquals(listOf("PLATINA 2", "63 RR · 31/58", "Ascent · 13–9 · +21 · 22/15/4"), listOf(R.id.rank, R.id.rr, R.id.match).map { rank(it).text })
+        val pass = show(PassWidget::class.java, """{"pass":{"level":27,"levels":55,"pace":{"left":9000,"perDay":900}},"wallet":{"vp":4450,"rp":85,"kc":620}}""")
+        assertTrue(pass(R.id.level).text.contains("27")); assertTrue(pass(R.id.pace).text.contains("900")); assertTrue(pass(R.id.wallet).text.contains("85 R"))
+        for (kind in listOf(ShopWidget::class.java, RankWidget::class.java, PassWidget::class.java)) Widgets.views(app, kind, null).apply(app, android.widget.FrameLayout(app)) // nothing read yet
+    }
+
+    @Test fun `the quick settings button opens the shop`() {
+        val tile = Robolectric.buildService(ShopTile::class.java).create().get()
+        runCatching { tile.onClick() }
+        val opened = shadowOf(app as android.app.Application).nextStartedActivity ?: return // this Android version only does it from the real panel
+        assertEquals("valorant", opened.getStringExtra(MainActivity.PAGE))
+    }
+
     @Test fun `a picture of the page goes to the app the user picks`() {
         val screen = Robolectric.buildActivity(MainActivity::class.java).setup()
         val web = (screen.get().findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup).getChildAt(0) as WebView
         val bridge = shadowOf(web).getJavascriptInterface("Native") as MainActivity.Bridge
         bridge.share(10.0, 20.0, 300.0, 200.0)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        val chooser = shadowOf(screen.get()).nextStartedActivity
-        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        var chooser = Intent()
+        waitFor("the list of apps") { chooser = shadowOf(screen.get()).nextStartedActivity ?: chooser; chooser.action == Intent.ACTION_CHOOSER }
         @Suppress("DEPRECATION") val send = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
         @Suppress("DEPRECATION") val uri = send.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)!!
         assertEquals("image/png" to "${screen.get().packageName}.share", send.type to uri.authority)

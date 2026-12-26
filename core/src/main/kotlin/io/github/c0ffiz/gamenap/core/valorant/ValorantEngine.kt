@@ -66,7 +66,7 @@ data class ValorantState(
  */
 class ValorantEngine internal constructor(
     private val host: Host, private val scope: CoroutineScope, private val dataDir: File, private val pages: Pages?,
-    private val catalog: ValorantCatalog, private val wishes: Wishes, private val urls: RiotEndpoints = RiotEndpoints(), private val second: Long = 1_000,
+    private val catalog: ValorantCatalog, private val wishes: Wishes, /** A widget shows this account. */ private val shown: () -> Boolean, private val urls: RiotEndpoints = RiotEndpoints(), private val second: Long = 1_000,
     /** Tells when the shop should be read again; null: never. */
     private val nextAt: (Long?) -> Unit = {},
 ) {
@@ -124,7 +124,7 @@ class ValorantEngine internal constructor(
 
     // ---------------------------------------------------------------- schedule
 
-    private val alerts get() = host.settings.valorant.let { it.daily || it.wishlist || it.night }
+    private val alerts get() = host.settings.valorant.let { it.daily || it.wishlist || it.night } || shown()
 
     fun update() {
         if (loop == null) loop = scope.launch {
@@ -158,6 +158,17 @@ class ValorantEngine internal constructor(
         if (due("skins", HOUR)) scope.launch { part("skins") { readOwned() } }
         if (due("penalties", 5 * MINUTE)) scope.launch { part("penalties") { readPenalties() } }
         if ((gear || "gear" in readAt) && due("gear", 5 * MINUTE)) scope.launch { part("gear") { readItems() } }
+    }
+
+    suspend fun prepare() { runCatching { catalog.ready() } }
+
+    /** For the widgets: waits for what [refresh] would only start, at most once in half an hour. */
+    suspend fun freshen() {
+        if (!signedIn || !allowed) return
+        val now = System.currentTimeMillis()
+        if ((state.shop?.dailyEnds ?: 0) < now) part("shop") { readShop() }
+        if (now - (readAt["career"] ?: 0) > 30 * MINUTE) part("career") { readCareer() }
+        if (now - (readAt["pass"] ?: 0) > 30 * MINUTE) part("pass") { readPass() }
     }
 
     /** Null if this answer is missing: the page shows the rest. A session that is over still counts. */

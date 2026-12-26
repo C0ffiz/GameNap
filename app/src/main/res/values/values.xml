@@ -21,6 +21,17 @@
     <string name="valorant_shop">VALORANT: today\'s shop</string>
     <string name="valorant_wish">VALORANT: a wished item is in your shop</string>
     <string name="valorant_night">VALORANT: the Night Market is open</string>
+    <string name="widget_shop">VALORANT shop</string>
+    <string name="widget_rank">VALORANT rank and last match</string>
+    <string name="widget_pass">VALORANT pass and balance</string>
+    <string name="widget_next">Next account</string>
+    <string name="widget_empty">Sign in to VALORANT in GameNap</string>
+    <string name="widget_loading">Loading…</string>
+    <string name="widget_level">Pass: level %1$s of %2$s</string>
+    <string name="widget_pace">%1$s XP a day to finish</string>
+    <string name="widget_done">Pass complete</string>
+    <string name="widget_unranked">Unranked</string>
+    <string name="tile_shop">VALORANT shop</string>
     <string name="valorant_penalty">VALORANT: this account got a penalty</string>
     <string name="valorant_penalty_over">VALORANT: the penalty is over</string>
     <string name="valorant_signed_out">Sign in to VALORANT again</string>
