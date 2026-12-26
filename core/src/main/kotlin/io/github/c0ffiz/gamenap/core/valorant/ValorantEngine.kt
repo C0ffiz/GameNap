@@ -536,7 +536,7 @@ class ValorantEngine internal constructor(
         })
     }
 
-    private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to p.kind, "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "blocks" to p.blocks, "since" to p.since)
+    private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to p.kind, "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "queues" to p.queues, "blocks" to p.blocks, "since" to p.since)
 
     private fun showLoadout(loadout: JsonObject, data: CatalogData): JsonObject {
         fun thing(id: String?) = data.things[id].let { obj("id" to id.orEmpty(), "name" to it?.name.orEmpty(), "image" to it?.image.orEmpty(), "kind" to it?.kind.orEmpty()) }

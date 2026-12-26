@@ -308,6 +308,14 @@ class ValorantTest {
         assertTrue("still there, not a sign-in problem", v.bool("loggedIn")!! && v.str("problem") == null)
     }
 
+    @Test fun `a penalty says which modes it is about`() {
+        fun one(effect: String, inside: JsonObject) = Penalties.parse(obj("Penalties" to listOf(obj("ID" to "x", "Expiry" to at(5), effect to inside))), now).single()
+        assertEquals("ban" to true, one("GameBanEffect", obj("Reason" to "x")).let { it.kind to it.blocks })
+        assertEquals("a suspension of one mode isn't of the account", Triple("queue", listOf("competitive"), true), one("GameBanEffect", obj("Queues" to listOf("competitive"))).let { Triple(it.kind, it.queues, it.blocks) })
+        for (way in listOf(one("PremierRestrictionEffect", obj()), one("QueueRestrictionEffect", obj("QueueIDs" to listOf("premier"))))) assertEquals("Premier only: plays everything else", "premier" to false, way.kind to way.blocks)
+        assertEquals("not known to stop anybody", "riot" to false, one("RiotRestrictionEffect", obj("Type" to "x")).let { it.kind to it.blocks })
+    }
+
     @Test fun `the self-test tells what the sign-in may do, without what it says`() {
         signIn()
         val lines = (runBlocking { app.call("diagnose", obj()) }).str("report")!!.lines().filter { "Valorant reach" in it }

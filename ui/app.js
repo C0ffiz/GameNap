@@ -421,7 +421,7 @@ function valorantLine() {
   if (blocked) return html`<span class="bad">${penaltyName(blocked)}${blocked.ends > 0 && !blocked.permanent && html` · ${until(blocked.ends)}`}</span>`;
   return wished.length ? t("v_wish_in_shop", wished[0].name) : v.rank && v.rank.now.name ? html`${v.rank.now.name} · ${v.rank.rr} RR` : v.shop ? html`${t("v_new_shop")} ${until(v.shop.dailyEnds)}` : t("loading");
 }
-const penaltyName = p => t(p.kind === "ban" && p.permanent ? "p_ban_forever" : "p_" + p.kind);
+const penaltyName = p => p.kind === "queue" && p.queues.length ? t("p_queue_of", p.queues.map(queue).join(", ")) : t(p.kind === "ban" && p.permanent ? "p_ban_forever" : "p_" + p.kind);
 /** What keeps the account from playing: nothing else on the page matters as much. */
 const penaltyCard = p => html`<section class="card stack ${p.blocks ? "alarm" : ""}" data-key="p${p.id}"><div class="row">${icon(p.blocks ? "lock" : "alert")}<div class="grow"><b>${penaltyName(p)}</b><div class="muted small">${[p.why && t("p_why", p.why), p.games > 0 && t("p_games", p.games)].filter(Boolean).join(" · ") || t("p_no_reason")}</div></div>
       ${p.ends > 0 && !p.permanent && html`<div style="text-align:right"><b class="num">${until(p.ends)}</b><div class="muted small num">${fmt.date(p.ends)}</div></div>`}</div></section>`;

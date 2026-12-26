@@ -45,6 +45,8 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
 
 - [x] Por conta, no VALORANT e no Início: se está impedida de jogar (fila, ranqueada, chat ou voz) ou banida, com motivo, quando acaba e contagem
       regressiva; aviso quando uma punição nova aparece e quando termina. Histórico guardado só no celular.
+- [x] A punição diz a que modos se aplica: suspensão só do Premier (visto pelo usuário) não é conta impedida. Os modos são procurados dentro do
+      efeito, porque o formato não está documentado; conferir quando houver uma de verdade (a linha "penalties:" dos Registros mostra os campos).
 - [ ] Conta banida: ver no autoteste ("Valorant reach: ban") se o login informa o banimento quando pede a permissão `ban`; se sim, pedir essa
       permissão no login normal e mostrar por aí também, porque os endereços do jogo podem recusar uma conta banida.
 - [ ] Ideia futura, **não fazer agora**: saber de erros e punições de outros usuários para desligar uma função para todos. Precisa de servidor,
