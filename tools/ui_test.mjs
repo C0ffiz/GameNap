@@ -158,7 +158,10 @@ const jobs = [
     const gap = await page.evaluate(() => document.querySelector('[data-key="fold-lib:steam"] > .row').getBoundingClientRect().top - document.getElementById("page").getBoundingClientRect().top); check(gap >= -1, `the account's name stays in view while its games scroll, got ${gap}`);
     const big = await open({ change: s => { s.storeLibrary = Array.from({ length: 1500 }, (_, i) => ({ shop: "epic", id: "b" + i, title: "Game " + i, image: "", minutes: 0, added: 0 })); } });
     await go(big, "stores"); await big.click("[data-act=storesTab][data-arg=library]"); const slow = await big.context().newCDPSession(big); await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-    await fold(big, "lib:epic"); const cost = await big.evaluate(() => { within("lib-epic", () => { ui.shown = 2000; }); render(); document.body.offsetHeight; const t0 = performance.now(); render(); return Math.round(performance.now() - t0); }); console.log(`1500 games on screen, CPU 6x slower: update ${cost} ms`); check(cost < 700, `updating 1500 games took ${cost} ms`);
+    await fold(big, "lib:epic"); const cost = await big.evaluate(() => { within("lib-epic", () => { ui.shown = 2000; }); render(); document.body.offsetHeight; const all = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); render(); all.push(Math.round(performance.now() - t0)); } return all; }).then(all => {
+      console.log(`1500 games on screen, CPU 6x slower: updates ${all.join(", ")} ms`); // one alone varies three times over with the machine's mood: the middle one counts
+      return all.sort((a, b) => a - b)[2];
+    }); check(cost < 700, `updating 1500 games took ${cost} ms`);
     await page.fill("[data-input=query]", "witcher"); check(String(await page.locator("#page .fold h2").allInnerTexts()) === "conta_gog,Conta Teste" && await page.locator(".fold .inside").count() === 2, "search opens the accounts that have it and hides the others");
     const signedOut = s => { for (const shop of s.stores.shops) { Object.assign(shop, { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); shop.offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); } s.storeLibrary = []; };
     const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
