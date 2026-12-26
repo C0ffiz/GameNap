@@ -40,6 +40,11 @@ async function called(match, what, from = 0) {
   for (let i = 0; i < 100; i++) { if (calls.slice(from).some(([m, a]) => match(m, a))) return; await new Promise(r => setTimeout(r, 20)); }
   failures.push(what);
 }
+/** Runs in the page: times [work] five times, each beside a fixed piece of similar work, and tells how many times that one it costs.
+ *  Milliseconds alone say more about the machine than about us: GitHub's vary by half from one day to the next. */
+const weigh = work => { const reference = () => { const t = performance.now(), box = document.createElement("div"); box.innerHTML = Array.from({ length: 3000 }, (_, i) => `<div class="row" data-key="r${i}"><b class="clip">Game ${i}</b><span class="muted small">${i} h</span></div>`).join(""); document.body.append(box); box.offsetHeight; let n = 0; for (const e of box.querySelectorAll("*")) for (const a of e.attributes) n += a.value.length; box.remove(); return performance.now() - t; };
+  const middle = all => all.sort((a, b) => a - b)[2], runs = Array.from({ length: 5 }, () => { const before = reference(), t = performance.now(); work(); const cost = performance.now() - t; return [cost, cost / ((before + reference()) / 2)]; });
+  return { ms: Math.round(middle(runs.map(r => r[0]))), times: +middle(runs.map(r => r[1])).toFixed(2) }; };
 const check = (ok, what) => { if (!ok) failures.push(what); };
 
 async function open({ width = 390, height = 844, change = () => {}, native = false } = {}) {
@@ -88,9 +93,10 @@ const jobs = [
     // the 1.x app froze ~15 s here: re-rendering every campaign must stay cheap even on a slow phone
     await page.click("[data-arg=campaigns]");
     const cdp = await page.context().newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-    const ms = await page.evaluate(() => { within("twitch", () => { ui.filters.clear(); ui.shown = 1000; }); const t0 = performance.now(); render(); document.body.offsetHeight; const first = performance.now() - t0; const t1 = performance.now(); render(); return [first, performance.now() - t1].map(Math.round); });
-    console.log(`170 campaigns at once, CPU 6x slower: first render ${ms[0]} ms, update ${ms[1]} ms`);
-    check(ms[0] < 1500, `rendering 170 campaigns took ${ms[0]} ms`);
+    await page.evaluate(() => { within("twitch", () => { ui.filters.clear(); ui.shown = 1000; }); render(); });
+    const first = await page.evaluate(`(${weigh})(() => { document.getElementById("page").textContent = ""; render(); document.body.offsetHeight; })`), again = await page.evaluate(`(${weigh})(render)`);
+    console.log(`170 campaigns at once, CPU 6x slower: from nothing ${first.ms} ms (${first.times}x the reference), update ${again.ms} ms (${again.times}x)`);
+    check(first.times < 1.4, `drawing 170 campaigns took ${first.times} times the reference`);
   },
   async () => {
     const page = await open();
@@ -158,10 +164,9 @@ const jobs = [
     const gap = await page.evaluate(() => document.querySelector('[data-key="fold-lib:steam"] > .row').getBoundingClientRect().top - document.getElementById("page").getBoundingClientRect().top); check(gap >= -1, `the account's name stays in view while its games scroll, got ${gap}`);
     const big = await open({ change: s => { s.storeLibrary = Array.from({ length: 1500 }, (_, i) => ({ shop: "epic", id: "b" + i, title: "Game " + i, image: "", minutes: 0, added: 0 })); } });
     await go(big, "stores"); await big.click("[data-act=storesTab][data-arg=library]"); const slow = await big.context().newCDPSession(big); await slow.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-    await fold(big, "lib:epic"); const cost = await big.evaluate(() => { within("lib-epic", () => { ui.shown = 2000; }); render(); document.body.offsetHeight; const all = []; for (let i = 0; i < 5; i++) { const t0 = performance.now(); render(); all.push(Math.round(performance.now() - t0)); } return all; }).then(all => {
-      console.log(`1500 games on screen, CPU 6x slower: updates ${all.join(", ")} ms`); // one alone varies three times over with the machine's mood: the middle one counts
-      return all.sort((a, b) => a - b)[2];
-    }); check(cost < 700, `updating 1500 games took ${cost} ms`);
+    await fold(big, "lib:epic"); await big.evaluate(() => { within("lib-epic", () => { ui.shown = 2000; }); render(); document.body.offsetHeight; });
+    const cost = await big.evaluate(`(${weigh})(render)`); console.log(`1500 games on screen, CPU 6x slower: update ${cost.ms} ms (${cost.times}x the reference)`);
+    check(cost.times < 1.2, `updating 1500 games took ${cost.times} times the reference`);
     await page.fill("[data-input=query]", "witcher"); check(String(await page.locator("#page .fold h2").allInnerTexts()) === "conta_gog,Conta Teste" && await page.locator(".fold .inside").count() === 2, "search opens the accounts that have it and hides the others");
     const signedOut = s => { for (const shop of s.stores.shops) { Object.assign(shop, { loggedIn: false, user: "", games: 0, nextCheck: 0, checkedAt: 0 }); shop.offers.forEach(o => o.state !== "upcoming" && (o.state = "free")); } s.storeLibrary = []; };
     const half = await open({ native: true, change: s => { Object.assign(s.stores.shops[1], { loggedIn: false, user: "", games: 0, offers: [] }); } });
