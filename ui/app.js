@@ -561,7 +561,7 @@ function valCareer() {
       ${c.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
     ${v.mail.length > 0 && html`<button class="btn wide" data-act="mail">${icon("mail", "sm")}${t("m_title")} · ${v.mail.length}</button>`}
     <section class="stack"><h2>${t("p_title")}</h2>${v.penalties.length ? v.penalties.map(penaltyCard) : html`<div class="card row">${icon("check")}<span class="grow">${t("p_none")}</span></div>`}
-      ${v.served.length > 0 && html`<div class="muted small">${t("p_served")}</div><div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? t("p_over", fmt.date(p.ends)) : ""}</span></div>`)}</div>`}</section>`;
+      ${v.served.length > 0 && html`<div class="muted small">${t("p_served")}</div><div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip2">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? t("p_over", fmt.date(p.ends)) : ""}</span></div>`)}</div>`}</section>`;
 }
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 /** Who queued together has the same color. */

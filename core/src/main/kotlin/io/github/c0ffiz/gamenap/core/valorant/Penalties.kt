@@ -16,6 +16,8 @@ data class Penalty(
     val ends: Long, val games: Int = 0, val automatic: Boolean = false, val since: Long = 0,
     /** The modes it is about; empty: it doesn't say. */
     val queues: List<String> = emptyList(),
+    /** 0: kept by a test version that called every restriction of Riot's a suspension. */
+    val format: Int = 0,
 ) {
     /** The account can't play, or not everything; being out of Premier alone keeps nobody from playing. */
     val blocks get() = kind == "ban" || kind == "queue"
@@ -46,7 +48,7 @@ internal object Penalties {
             val ends = runCatching { Instant.parse(p.str("Expiry")).toEpochMilli() }.getOrDefault(0).coerceAtLeast(0) // year 1: none
             Penalty(
                 p.str("ID").orEmpty(), kind, reasons[p.str("InfractionID")].orEmpty(),
-                ends, p.int("GamesRemaining") ?: 0, p.bool("IsAutomatedDetection") == true, p.long("IssuingGameStartUnixMillis") ?: now, queues,
+                ends, p.int("GamesRemaining") ?: 0, p.bool("IsAutomatedDetection") == true, p.long("IssuingGameStartUnixMillis") ?: now, queues, format = 1,
             )
         }
     }

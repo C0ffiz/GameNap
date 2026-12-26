@@ -626,7 +626,7 @@ class ValorantEngine internal constructor(
             "acts" to r.acts.map { a -> obj("name" to a.name, "rank" to rank(a.byTier.keys.maxOrNull() ?: a.tier), "end" to rank(a.tier), "rr" to a.rr, "wins" to a.wins, "games" to a.games, "place" to a.place, "colors" to a.byTier.entries.sortedByDescending { it.key }.flatMap { (tier, n) -> List(minOf(n, 49)) { data.ranks[tier]?.color.orEmpty() } }.take(49)) })
     }
 
-    private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to p.kind, "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "queues" to p.queues, "blocks" to p.blocks, "since" to p.since)
+    private fun show(p: Penalty, now: Long) = obj("id" to p.id, "kind" to (if (p.kind == "ban" && p.format == 0) "other" else p.kind), "why" to readable(p.why), "ends" to p.ends, "permanent" to p.permanent(now), "games" to p.games, "queues" to p.queues, "blocks" to p.blocks, "since" to p.since)
 
     private fun showLoadout(loadout: JsonObject, data: CatalogData): JsonObject {
         fun thing(id: String?) = data.things[id].let { obj("id" to id.orEmpty(), "name" to it?.name.orEmpty(), "image" to it?.image.orEmpty(), "kind" to it?.kind.orEmpty()) }
