@@ -442,7 +442,9 @@ class ValorantEngine internal constructor(
         val new = current.filter { p -> before.none { it.id == p.id } }
         val over = before.filter { p -> current.none { it.id == p.id } }
         if (new.isNotEmpty()) log.info("valorant", "penalties: ${new.joinToString { "${it.kind} ${it.why}" }} [${Penalties.shape(answer)}]")
-        change { it.copy(penalties = current, served = (over + it.served).take(30)) }
+        // Riot's own word on what is over first: an older version may have kept it under another name
+        val past = Penalties.all(answer, now).filter { !it.active(now) }
+        change { s -> s.copy(penalties = current, served = (past + over + s.served).distinctBy { it.id }.filter { p -> current.none { it.id == p.id } }.sortedByDescending { it.ends }.take(30)) }
         for (p in new) host.event(Event(now, "valorant", "penalty", readable(p.why).ifEmpty { "VALORANT" }, if (p.ends > 0 && !p.permanent(now)) DAY_AND_HOUR.format(Instant.ofEpochMilli(p.ends).atZone(java.time.ZoneId.systemDefault())) else ""))
         for (p in over.filter { it.kind != "warning" }) host.event(Event(now, "valorant", "penalty_over", readable(p.why).ifEmpty { "VALORANT" }, ""))
         current.filter { it.ends > now }.minOfOrNull { it.ends }?.let { nextCheck = minOf(nextCheck, it + MINUTE) }
@@ -733,7 +735,7 @@ class ValorantEngine internal constructor(
             "live" to JsonObject(live.snapshot(data) + ("score" to toJson(friends.score()?.toList()))),
             "friends" to friends.snapshot(data),
             "mapPresets" to data.maps.entries.filter { it.value.scale.size == 4 }.sortedBy { it.value.name }.map { (id, m) -> obj("id" to id, "name" to m.name, "image" to m.image, "preset" to s.mapPresets[id].orEmpty()) },
-            "mail" to s.mail.map { obj("id" to it.id, "kind" to readable(it.kind.removeSuffix("-notification").replace('-', ' ')), "title" to readable(it.title), "text" to it.text, "at" to it.at, "new" to it.new) },
+            "mail" to s.mail.map { obj("id" to it.id, "kind" to it.kind.removePrefix("ga-").removeSuffix("-notification").replace('-', '_'), "title" to readable(it.title), "text" to it.text, "at" to it.at, "new" to it.new) },
             "penalties" to s.penalties.filter { it.active(now) }.map { show(it, now) }, "served" to s.served.map { show(it, now) },
             "loadout" to s.loadout?.takeIf { data.weapons.isNotEmpty() }?.let { showLoadout(it, data) },
             "days" to s.days.size,

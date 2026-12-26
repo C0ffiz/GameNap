@@ -7,7 +7,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -116,6 +118,10 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
     private var talking = ""
 
     private var problem = ""
+    /** Connected without being seen by friends, who then aren't seen either. */
+    private var quiet = false
+    /** The fields of a friend, without their values: for the self-test. */
+    private var fields = ""
     private var job: Job? = null
     private var socket: Socket? = null
     private val writing = Mutex()
@@ -139,6 +145,7 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive() // hanging up closes the line under whoever is reading it
                     problem = e.message ?: e.javaClass.simpleName
                     if (failures < 2) host.log.warn("valorant", "friends: ${e.message ?: e.javaClass.simpleName}")
                 }
@@ -158,14 +165,16 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
         if (phase.isNotEmpty()) { phase = ""; host.touch("valorant") }
     }
 
-    /** For the self-test: connects, unless it already is, and tells how it went. */
+    /** For the self-test: connects, unless it already is, and tells how it went. Friends don't see it. */
     suspend fun test(): String {
         val was = open to visible
+        if (phase != "on") { stop(); quiet = true }
         open = true; visible = true; update()
         try {
             withTimeoutOrNull(30_000) { while (phase == "connecting" || phase.isEmpty()) delay(100) }
-            return if (phase == "on") "connected to $domain, ${friends.size} friends, ${friends.keys.count { state(it).state != "off" }} online" else throw IOException(problem.ifEmpty { "no answer" })
+            return if (phase == "on") "connected to $domain, ${friends.size} friends; $fields" else throw IOException(problem.ifEmpty { "no answer" })
         } finally {
+            if (quiet) { stop(); quiet = false }
             open = was.first; visible = was.second; update()
         }
     }
@@ -209,7 +218,7 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
                 runCatching { ask("""<rxcep xmlns="urn:riotgames:rxep"><last-online-state enabled="true"/></rxcep>""") }.onFailure { if (it is CancellationException) throw it }
                 ask("""<session xmlns="urn:ietf:params:xml:ns:xmpp-session"/>""")
                 roster(ask("""<query xmlns="$ROSTER" last_state="true"/>""", "get").find("query"), all = true)
-                write("<presence/>")
+                if (!quiet) write("<presence/>")
                 phase = "on"; news = System.currentTimeMillis() + 15 * second
                 host.log.info("valorant", "friends: ${friends.size}")
                 host.touch("valorant")
@@ -257,7 +266,7 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
 
     private fun roster(query: Node?, all: Boolean) {
         if (query == null || query["xmlns"] != ROSTER) return
-        if (all) { friends.clear(); asks.clear() }
+        if (all) { friends.clear(); asks.clear(); fields = query.nodes.flatMap { it.nodes }.map { it.name }.distinct().joinToString() }
         for (item in query.nodes.filter { it.name == "item" }) {
             val jid = item["jid"] ?: item["puuid"]?.let { "$it@$domain" } ?: continue
             val id = who(jid).ifEmpty { continue }
@@ -277,8 +286,10 @@ internal class Friends(private val host: Host, private val scope: CoroutineScope
         val id = who(from).ifEmpty { return }
         val place = from.substringAfter('/', "")
         val before = state(id).state
+        // somebody who isn't there may come as a phone that is "absent", with when they left
+        time(node.find("last_online")?.text).takeIf { it > 0 }?.let { at -> friends[id]?.let { friends[id] = Friend(it.id, it.jid, it.name, it.tag, it.note, maxOf(at, it.last)) } }
         val places = doing.getOrPut(id) { HashMap() }
-        if (node["type"] == "unavailable") places.remove(place) else places[place] = doing(node)
+        if (node["type"] == "unavailable" || node.find("platform")?.text == "absent") places.remove(place) else places[place] = doing(node)
         val now = state(id)
         if (id != riot.puuid && before in AWAY && now.state !in AWAY && System.currentTimeMillis() > news && id in host.settings.valorant.tell) friends[id]?.let { tell("friend_on", it.name, "") }
         host.touch("valorant")

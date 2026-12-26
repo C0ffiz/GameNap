@@ -32,7 +32,11 @@ internal object Penalties {
         "QueueDelayEffect" to "delay", "RankedRatingPenaltyEffect" to "rr", "XPMultiplierEffect" to "xp", "WarningEffect" to "warning",
     )
 
-    fun parse(answer: JsonElement, now: Long): List<Penalty> {
+    /** The ones that count now, the worst first. */
+    fun parse(answer: JsonElement, now: Long) = all(answer, now).filter { it.active(now) }.sortedBy { p -> EFFECTS.indexOfFirst { it.second == p.kind }.let { if (it < 0) 99 else it } }
+
+    /** Riot also lists what is already over, for a while. */
+    fun all(answer: JsonElement, now: Long): List<Penalty> {
         val reasons = answer.arr("Infractions").associate { it.str("ID") to it.str("Name").orEmpty() }
         return answer.arr("Penalties").map { p ->
             val effect = EFFECTS.firstOrNull { (field, _) -> p.obj(field) != null }
@@ -44,7 +48,7 @@ internal object Penalties {
                 p.str("ID").orEmpty(), kind, reasons[p.str("InfractionID")].orEmpty(),
                 ends, p.int("GamesRemaining") ?: 0, p.bool("IsAutomatedDetection") == true, p.long("IssuingGameStartUnixMillis") ?: now, queues,
             )
-        }.filter { it.active(now) }.sortedBy { p -> EFFECTS.indexOfFirst { it.second == p.kind }.let { if (it < 0) 99 else it } }
+        }
     }
 
     private val QUEUES = setOf("competitive", "unrated", "swiftplay", "spikerush", "deathmatch", "hurm", "ggteam", "onefa", "snowball", "premier", "skirmish2v2", "custom")

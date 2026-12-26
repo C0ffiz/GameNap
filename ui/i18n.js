@@ -98,6 +98,8 @@ const TEXT = {
   f_follow: ["Receber mensagens com o app fechado", "Get messages with the app closed"], f_follow_hint: ["Fica conectado ao chat da Riot. Gasta mais bateria.", "Stays connected to Riot's chat. Uses more battery."], f_note: ["Enquanto conectado, seus amigos veem você online.", "While connected, your friends see you online."],
   x_friends_offline: ["O chat ainda não conectou.", "The chat isn't connected yet."], x_friends_refused: ["A Riot recusou. Confira o nome e a TAG.", "Riot refused. Check the name and TAG."],
   v_all_too: ["Mostrar as que não tenho", "Show the ones I don't have"], v_only_mine: ["Mostrar só as minhas", "Show only mine"], v_shuffle_hint: ["Escolhe uma skin sua para cada arma. Marque raridades para sortear só entre elas.", "Picks one of your skins for each weapon. Choose rarities to shuffle only among them."], v_shuffle_do: ["Sortear", "Shuffle"],
+  cards_left_1: ["% carta restante", "% card left"], in_games_1: ["em % jogo", "in % game"], card_n_1: ["% carta", "% card"], changed_n_1: ["% conquista alterada", "% achievement changed"], free_n_1: ["% jogo para resgatar", "% game to claim"], game_n_1: ["% jogo", "% game"], n_accounts_1: ["% conta", "% account"], v_items_1: ["Ver % item", "See % item"], v_wins_1: ["% vitória", "% win"], c_kills_1: ["% abate", "% kill"], confirm_unlock_1: ["Alterar % conquista agora? A data fica registrada no seu perfil público.", "Change % achievement now? The date is recorded on your public profile."],
+  n_games_1: ["% partida", "% match"], c_winning_1: ["% vitória", "% win"], c_losing_1: ["% derrota", "% loss"], c_from_1: ["Somando % partida desde", "Adding up % match since"], p_served: ["Já encerradas", "Already over"], p_over: ["acabou em %", "ended %"], ml_reporter_feedback: ["Resposta da sua denúncia", "Report feedback"], ml_warning: ["Advertência", "Warning"],
   share: ["Compartilhar", "Share"], h9_days: ["Por dia", "By day"], h9_skins: ["Por skin", "By skin"], h9_until: ["até %", "until %"], s9_shop: ["Minha loja de hoje", "My shop today"], s9_rate: ["aproveitamento", "win rate"], s9_won: ["Vitória", "Victory"], s9_lost: ["Derrota", "Defeat"], s9_name: ["Mostrar meu nick", "Show my name"], s9_phone: ["O compartilhamento funciona no celular.", "Sharing works on the phone."],
   a_title: ["Mira", "Crosshair"], a_pitch: ["Crie e leve para o jogo", "Make one and take it to the game"], a_copy: ["Copiar", "Copy"], a_paste: ["Colar código", "Paste code"], a_code: ["Código da mira", "Crosshair code"], a_use: ["Usar", "Use"], a_save: ["Salvar mira", "Save crosshair"], a_delete: ["Excluir esta mira", "Delete this crosshair"], a_bad: ["Este código não é de uma mira do VALORANT.", "This isn't a VALORANT crosshair code."],
   a_how: ["No jogo: Configurações > Mira > Importar código de perfil.", "In the game: Settings > Crosshair > Import profile code."], a_main: ["Principal", "Primary"], a_ads: ["Mirando", "Aiming"], a_sniper: ["Sniper", "Sniper"], a_same: ["Igual à principal", "Same as primary"], a_color: ["Cor", "Color"], a_custom: ["Outra cor", "Another color"],
@@ -135,7 +137,7 @@ const lang = () => {
   return window.S && S.settings && S.settings.language === "pt-BR" ? "pt-BR" : "en";
 };
 const t = (key, arg) => {
-  const entry = TEXT[key];
+  const entry = +arg === 1 && TEXT[key + "_1"] || TEXT[key];
   if (!entry) return key;
   const s = entry[lang() === "pt-BR" ? 0 : 1];
   return arg === undefined ? s : s.replace("%", arg);

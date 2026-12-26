@@ -48,7 +48,9 @@ Fatos (MIT: windowsedd/ValoUtils `crosshair_code.rs`, weedeej/ValorantCC; dar cr
 - [x] Por conta, no VALORANT e no Início: se está impedida de jogar (fila, ranqueada, chat ou voz) ou banida, com motivo, quando acaba e contagem
       regressiva; aviso quando uma punição nova aparece e quando termina. Histórico guardado só no celular.
 - [x] A punição diz a que modos se aplica: suspensão só do Premier (visto pelo usuário) não é conta impedida. Os modos são procurados dentro do
-      efeito, porque o formato não está documentado; conferir quando houver uma de verdade (a linha "penalties:" dos Registros mostra os campos).
+      efeito, porque o formato não está documentado; visto em 26/12: fora do Premier = `QueueRestrictionEffect(QueueIDs, RecordID, ExpireAtSeasonEnd)` + `PremierRestrictionEffect(RestrictionType,
+      SeasonID, Source)`; XP = `XPMultiplierEffect(XPMultiplier)`; RR = `RankedRatingPenaltyEffect(ClientVersion, Penalty)`; aviso = `WarningEffect(WarningType,
+      WarningTier, …)`. A Riot segue listando por um tempo as que já acabaram: vão para o histórico, com o nome que ela dá.
 - [ ] Conta banida: o login com a permissão `ban` não diz nada (contas sem banimento). Se uma conta banida der erro de login, ver o que os
       Registros mostram.
 - [ ] Ideia futura, **não fazer agora**: saber de erros e punições de outros usuários para desligar uma função para todos. Precisa de servidor,
@@ -102,5 +104,5 @@ Servidor: `https://glz-{região}-1.{shard}.a.pvp.net`. Punição por excesso de 
 
 ## 10. Amigos
 
-- [x] (`Chat.kt`; falta ver no celular, linha "Valorant friends" do autoteste) XMPP: quem está online e em quê, mensagens, pedidos, convites, aviso de
+- [x] (`Chat.kt`; no celular em 26/12: conecta nas 6 contas com o login da web, lista e estados certos; falta conferir uma conversa e o "visto em") XMPP: quem está online e em quê, mensagens, pedidos, convites, aviso de
       amigo online. Conectado, a conta aparece online: a tela avisa. Placar da partida ao vivo vem da presença da própria conta.

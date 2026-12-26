@@ -4,6 +4,7 @@ import io.github.c0ffiz.gamenap.core.stores.Page
 import io.github.c0ffiz.gamenap.core.stores.Pages
 import io.github.c0ffiz.gamenap.core.valorant.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -396,6 +397,13 @@ class ValorantTest {
         waitFor("over") { platform.events.any { it.kind == "penalty_over" } }
         assertEquals("a warning that expires is not news", 1, platform.events.count { it.kind == "penalty_over" })
         assertEquals(setOf("q", "w"), v.arr("served").map { it.str("id") }.toSet())
+        // what Riot still lists after it is over goes to the history, without a notice
+        val told = platform.events.size
+        riot.penalties = listOf(riot.penalty("x", "XPMultiplierEffect", -5), riot.penalty("w", "RankedRatingPenaltyEffect", -9))
+        app.valorant.refresh(force = true)
+        waitFor("history") { v.arr("served").size == 3 }
+        assertEquals("and Riot's word replaces an old label", mapOf("x" to "xp", "w" to "rr"), v.arr("served").associate { it.str("id") to it.str("kind") }.filterKeys { it != "q" })
+        assertEquals(told, platform.events.size); assertTrue(v.arr("penalties").isEmpty())
         riot.penalties = listOf(riot.penalty("b", "GameBanEffect", 24 * 365 * 100))
         app.valorant.refresh(force = true)
         waitFor("banned") { v.arr("penalties").singleOrNull()?.bool("permanent") == true }
@@ -474,7 +482,7 @@ class ValorantTest {
     @Test fun `reads the game's mail, without other people's names, and deletes on request`() {
         signIn()
         waitFor("mail") { v.arr("mail").size == 1 }
-        assertEquals(listOf("Comms abuse text", "Ga reporter feedback", "true"), v.arr("mail").single().let { listOf(it.str("title"), it.str("kind"), it.str("new")) })
+        assertEquals(listOf("Comms abuse text", "reporter_feedback", "true"), v.arr("mail").single().let { listOf(it.str("title"), it.str("kind"), it.str("new")) })
         assertFalse("Somebody" in v.toString())
         ask("deleteMail", "id" to "mail-1")
         assertEquals(listOf("mail-1") to 0, riot.deleted.toList() to v.arr("mail").size)
@@ -566,10 +574,18 @@ class ValorantTest {
         app.visibilityChanged(false); riot.chat.say("<presence from='ana@br1.pvp.net/RC-1' type='unavailable'/>")
         waitFor("gone") { ana().str("state") == "off" }
         Thread.sleep(100); riot.chat.say(arrives("ana", p)); waitFor("told") { platform.events.any { it.kind == "friend_on" && it.title == "Ana & Lú" } }
+        riot.chat.say("<presence from='bia@br1.pvp.net/M' type='available'><platform>absent</platform><show>mobile</show><last_online>2026-12-01 06:50:07.245</last_online></presence>")
+        waitFor("absent") { friends().arr("list").first { it.str("id") == "bia" }.let { it.str("state") == "off" && it.long("last") == Instant.parse("2026-12-01T06:50:07.245Z").toEpochMilli() } }
         riot.chat.drop(); waitFor("again") { riot.chat.visits == 2 && friends().str("phase") == "on" }
         app.visibilityChanged(true); ask("friends", "on" to false); assertEquals("on", friends().str("phase"))
         runBlocking { app.call("settings.set", obj("valorant" to obj("friends" to false))) }
         waitFor("hangs up") { friends().str("phase") == "" }
+        assertTrue("hanging up is no problem", app.snapshot("log").toString().let { "Socket closed" !in it && "connection abort" !in it })
+
+        // the self-test connects without friends seeing it
+        val seen = riot.chat.heard.count { "<presence" in it }
+        assertEquals("connected to br1.pvp.net, 2 friends; state, last_online, id, note", runBlocking { withContext(app.scope.coroutineContext) { app.valorant.friends.test() } })
+        assertEquals(seen, riot.chat.heard.count { "<presence" in it }); waitFor("hangs up again") { friends().str("phase") == "" }
     }
 
     @Test fun `an event's pass comes beside the act's`() {

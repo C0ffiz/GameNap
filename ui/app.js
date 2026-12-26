@@ -407,7 +407,7 @@ function gamesPage() {
     const wished = id === "valorant" && list.map(a => ({ a, x: within(a.key, wishedNow)[0] })).find(w => w.x);
     // the header stays on top while an account scrolls: with one open, say which
     const open = isOpen("game:" + id) ? list.filter(a => isOpen(`${id}:${a.id}`)) : [];
-    return open.length === 1 ? open[0].name : wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
+    return open.length ? open.map(a => a.name).join(", ") : wished ? `${t("v_wish_in_shop", wished.x.name)} · ${wished.a.name}` : t("n_accounts", list.length);
   };
   return html`${pageHead(t("games"))}${networkNote()}${Object.keys(GAMES).map(id => fold("game:" + id, { badge: gameBadge(id), title: GAMES[id], line: about(id), attrs: color(id), body: body[id] }))}`;
 }
@@ -561,7 +561,7 @@ function valCareer() {
       ${c.matches.some(m => m.partial) && html`<div class="muted small">${t("v_partial")}</div>`}</section>`}
     ${v.mail.length > 0 && html`<button class="btn wide" data-act="mail">${icon("mail", "sm")}${t("m_title")} · ${v.mail.length}</button>`}
     <section class="stack"><h2>${t("p_title")}</h2>${v.penalties.length ? v.penalties.map(penaltyCard) : html`<div class="card row">${icon("check")}<span class="grow">${t("p_none")}</span></div>`}
-      ${v.served.length > 0 && html`<div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? fmt.date(p.ends) : ""}</span></div>`)}</div>`}</section>`;
+      ${v.served.length > 0 && html`<div class="muted small">${t("p_served")}</div><div class="card flush list">${v.served.map(p => html`<div class="row" data-key="s${p.id}"><span class="grow"><b class="clip">${penaltyName(p)}</b><span class="muted small clip">${p.why}</span></span><span class="muted small num">${p.ends > 0 ? t("p_over", fmt.date(p.ends)) : ""}</span></div>`)}</div>`}</section>`;
 }
 const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 /** Who queued together has the same color. */
@@ -718,13 +718,24 @@ function valGuide(kind, all) {
   const q = ui.query.trim().toLowerCase(), list = all.filter(x => !q || x.name.toLowerCase().includes(q));
   return html`<div class="searchbox">${icon("search")}<input class="field" type="search" placeholder="${t("search")}" value="${ui.query}" data-input="query" data-keep></div>
     ${!list.length ? empty("search", t("no_match")) : kind === "rank" ? html`<div class="minis">${list.map(x => html`<div class="mini" data-key="r${x.id}">${x.image && html`<img src="${x.image}" alt="" loading="lazy">`}<span>${x.name}</span></div>`)}</div>`
-    : html`<div class="card flush list">${list.map(x => html`<button class="row" style="width:100%" data-key="g${x.id}" data-act="guide" data-arg="${x.id}">${kind === "agent" ? img(x.image, "thumb") : html`<img class="cover" style="${kind === "gun" ? "object-fit:contain;background:none" : ""}" src="${x.image}" alt="" loading="lazy">`}<span class="grow"><b class="clip">${x.name}</b><span class="muted small clip">${kind === "gun" ? `${TEXT["g_" + x.kind] ? t("g_" + x.kind) : x.kind}${x.cost ? ` · ${fmt.number(x.cost)}` : ""}` : x.note}</span></span>${icon("chevron", "sm")}</button>`)}</div>`}`;
+    : html`<div class="card flush list">${list.map(x => html`<button class="row" style="width:100%" data-key="g${x.id}" data-act="guide" data-arg="${x.id}">${kind === "agent" ? img(x.image, "thumb") : html`<img class="cover" style="${kind === "gun" ? "object-fit:contain;background:none" : ""}" src="${x.image}" alt="" loading="lazy">`}<span class="grow"><b class="clip">${x.name}</b><span class="muted small clip2">${kind === "gun" ? `${TEXT["g_" + x.kind] ? t("g_" + x.kind) : x.kind}${x.cost ? ` · ${fmt.number(x.cost)}` : ""}` : x.note}</span></span>${icon("chevron", "sm")}</button>`)}</div>`}`;
+}
+/** Names on a map, moved down where they would cover one another; sizes are parts of the smallest map on a phone. */
+function placed(places) {
+  const done = [], high = 15 / 320, wide = name => (name.length * 5.2 + 8) / 320;
+  for (const [name, x, y] of [...places].sort((a, b) => a[2] - b[2])) {
+    let at = +y;
+    for (const [other, ox, oy] of done) if (Math.abs(oy - at) < high && Math.abs(ox - x) < (wide(name) + wide(other)) / 2) at = oy + high;
+    done.push([name, +x, Math.min(at, .985)]);
+    done.sort((a, b) => a[2] - b[2]);
+  }
+  return done;
 }
 function guideSheet() {
   const x = ui.guide, line = (k, v) => v != null && v !== "" && html`<div class="row small"><span class="grow">${t(k)}</span><b class="num">${v}</b></div>`;
   return html`<div role="dialog" aria-label="${x.name}"><div class="row"><div class="grow"><h2 class="clip">${x.name}</h2>${x.note && html`<div class="muted small">${x.note}</div>`}</div><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll stack">
     ${x.text && html`<p class="small">${x.text}</p>`}${x.parts && x.parts.map(p => html`<div class="row top"><img class="ability" src="${p.image}" alt=""><div class="grow"><b>${p.name}</b><div class="muted small">${p.text}</div></div></div>`)}
-    ${x.mini && html`<div class="minimap"><img src="${x.mini}" alt="">${x.places.map(([name, px, py]) => html`<i class="place" ${raw(`style="left:${(+px * 100).toFixed(1)}%;top:${(+py * 100).toFixed(1)}%"`)}>${name}</i>`)}</div>`}
+    ${x.mini && html`<div class="minimap"><img src="${x.mini}" alt="">${placed(x.places).map(([name, px, py]) => html`<i class="place" ${raw(`style="left:${(+px * 100).toFixed(1)}%;top:${(+py * 100).toFixed(1)}%"`)}>${name}</i>`)}</div>`}
     ${x.damage && html`<img src="${x.image}" alt="" class="worn"><div class="card flush list">${line("u_cost", x.cost ? fmt.number(x.cost) : null)}${line("u_rate", x.rate && fmt.number(x.rate))}${line("u_magazine", x.magazine)}${line("u_reload", x.reload && `${fmt.number(x.reload)} s`)}${line("u_wall", TEXT["u_" + x.wall] ? t("u_" + x.wall) : null)}</div>
       ${x.damage.length > 0 && html`<div class="card flush list"><div class="row small muted"><span class="grow">${t("u_damage")}</span><span class="num">${t("u_parts")}</span></div>${x.damage.map(d => html`<div class="row small"><span class="grow num">${d[0]}–${d[1]} m</span><b class="num">${d[2]} · ${d[3]} · ${d[4]}</b></div>`)}</div>`}`}</div></div>`;
 }
@@ -776,7 +787,7 @@ function mapSheet() {
   const m = S.valorant.mapPresets.find(x => x.id === ui.mapOf), row = (id, name) => html`<button class="row" style="width:100%" data-act="mapPreset" data-arg="${id}" aria-pressed="${m.preset === id}"><b class="grow clip">${name}</b>${m.preset === id && icon("check", "sm")}</button>`;
   return html`<div role="dialog" aria-label="${m.name}"><div class="row"><h2 class="grow">${m.name}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll"><div class="list">${row("", t("e_as_is"))}${S.valorant.loadout.presets.map(p => row(p.id, p.name))}</div></div></div>`;
 }
-const doorway = (act, symbol, title, line, loud) => html`<button class="card row ${loud ? "now" : ""}" data-act="${act}">${icon(symbol)}<span class="grow"><b class="clip">${title}</b><span class="muted small clip">${line}</span></span></button>`;
+const doorway = (act, symbol, title, line, loud) => html`<button class="card row ${loud ? "now" : ""}" data-act="${act}">${icon(symbol)}<span class="grow"><b class="clip">${title}</b><span class="muted small clip2">${line}</span></span></button>`;
 /** Riot's friends: who is online, doing what, and the conversations. */
 const present = f => !["off", "mobile"].includes(f.state);
 const friendLine = f => f.state === "off" ? f.last ? t("f_last", fmt.date(f.last)) : t("f_off") : [TEXT["f_" + f.state] ? t("f_" + f.state) : "", ["queue", "select", "match", "menu"].includes(f.state) && f.queue ? queue(f.queue) : "", f.map, f.state === "match" && f.ours + f.theirs > 0 ? `${f.ours}–${f.theirs}` : "", f.party > 1 ? `${f.party}/${f.most}` : ""].filter(Boolean).join(" · ");
@@ -809,8 +820,9 @@ function watchLive() {
     if (!!watching[key] !== on) { watching[key] = on; within(a.key, () => { engine.call("valorant." + what, { on }).catch(() => {}); }); }
   }
 }
+const mailKind = m => TEXT["ml_" + m.kind] ? t("ml_" + m.kind) : m.kind.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 /** The game's inbox. */
-const mailSheet = () => html`<div role="dialog" aria-label="${t("m_title")}"><div class="row"><h2 class="grow">${t("m_title")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll">${S.valorant.mail.length ? html`<div class="list">${S.valorant.mail.map(m => html`<div class="row top" data-key="l${m.id}"><div class="grow"><b>${m.title || m.kind}</b>${m.text && html`<div class="small">${m.text}</div>`}<div class="muted small">${[m.title && m.kind, fmt.date(m.at)].filter(Boolean).join(" · ")}</div></div><button class="btn slim" data-act="deleteMail" data-arg="${m.id}">${t("delete")}</button></div>`)}</div>` : empty("mail", t("m_none"))}</div></div>`;
+const mailSheet = () => html`<div role="dialog" aria-label="${t("m_title")}"><div class="row"><h2 class="grow">${t("m_title")}</h2><button class="icon-btn" data-act="sheet" aria-label="${t("close")}">${icon("close")}</button></div><div class="scroll">${S.valorant.mail.length ? html`<div class="list">${S.valorant.mail.map(m => html`<div class="row top" data-key="l${m.id}"><div class="grow"><b>${m.title || mailKind(m)}</b>${m.text && html`<div class="small">${m.text}</div>`}<div class="muted small">${[m.title && mailKind(m), fmt.date(m.at)].filter(Boolean).join(" · ")}</div></div><button class="btn slim" data-act="deleteMail" data-arg="${m.id}">${t("delete")}</button></div>`)}</div>` : empty("mail", t("m_none"))}</div></div>`;
 /** The region's best players of this act. */
 function valBoard() {
   const b = ui.board;
