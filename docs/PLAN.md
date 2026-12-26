@@ -4,8 +4,9 @@ Pedido do usuário em 25/12/2026: **fazer tudo o que falta do Statics** (lista a
 **criar a mira no app e mandar para o VALORANT**, como o [ValorantCC](https://github.com/weedeej/ValorantCC). As outras ideias (jogos grátis da
 Steam, widget geral) ficaram de fora por escolha dele.
 
-**Onde parou (25/12, 17h):** etapas 0, 1 e 3 prontas e a 2 pronta sem o envio direto. Próximo: instalar um APK de teste, rodar o autoteste no
-celular (linhas "Valorant reach"), decidir o envio da mira, e seguir para a etapa 4. A versão em `gradle.properties` já é a 2.5.0.
+**Onde parou (26/12):** etapas 0 a 10 prontas e juntas na main como 2.5.0. Falta ver de verdade, com o usuário: Ao vivo com o jogo aberto, importar no
+jogo um código de mira, abrir uma conversa com amigo, a janela do sorteio e os widgets (a sessão do PC só faz os três últimos com o ok dele).
+Falta decidir: entrar como Riot Client para enviar a mira direto (etapa 2). O resto está nas caixas vazias.
 
 Como trabalhar: uma etapa por vez, na ordem. Cada uma termina com testes (`tools/dev.sh test`), capturas olhadas, commit e push no branch de
 desenvolvimento, e a caixa marcada aqui com o que ficou de fora. Main só com o usuário aprovando. Compra nunca é testada; mudança em conta
