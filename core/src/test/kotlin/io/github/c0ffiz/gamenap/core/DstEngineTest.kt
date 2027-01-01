@@ -21,6 +21,7 @@ class DstEngineTest {
     private val calls = CopyOnWriteArrayList<String>()
     @Volatile private var unopened = true
     @Volatile private var acceptTicketWithoutPlaying = true
+    @Volatile private var giveGifts = true
     private val server = MockWebServer().apply {
         dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -30,7 +31,7 @@ class DstEngineTest {
                 return MockResponse(body = when (name) {
                     "builds.json" -> """{"release":["111","222"]}"""
                     "LoginViaSteam" -> if (body.str("SteamTicket") == "PLAYING" || acceptTicketWithoutPlaying) """{"Token":"klei","UserID":"KU_1","Error":false}""" else """{"Error":true,"ErrorCode":"E_INVALID_TICKET"}"""
-                    "Tick" -> { assertEquals("klei", body.str("Token")); if (unopened) """{"Error":true,"ErrorCode":"E_UNOPENED_ITEMS"}""" else """{"Error":false,"GiftReceived":true,"Key":1,"ItemType":"BODY_BUTTONS_BLUE_SKY"}""" }
+                    "Tick" -> { assertEquals("klei", body.str("Token")); if (unopened) """{"Error":true,"ErrorCode":"E_UNOPENED_ITEMS"}""" else if (!giveGifts) """{"Error":false,"GiftReceived":false}""" else """{"Error":false,"GiftReceived":true,"Key":1,"ItemType":"BODY_BUTTONS_BLUE_SKY"}""" }
                     "DailyGift" -> """{"Error":false,"GiftReceived":false}"""
                     "GetAllItems" -> """{"Error":false,"Items":[{"ItemID":7,"ItemType":"HAT_X","Context":${if (unopened) 2 else 1}}]}"""
                     "SetItemOpened" -> { assertEquals(7, body.int("ItemID")); unopened = false; """{"Error":false}""" }
@@ -56,6 +57,8 @@ class DstEngineTest {
         override var online = true
         override val loggedIn = true
         override var needed = false
+        @Volatile var gameOpen = false
+        override suspend fun openElsewhere(app: Int) = gameOpen
         override suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (String) -> T) = use(if (showPlaying) "PLAYING" else "PLAIN")
     }
     private val dst = DstEngine(host, scope, steam, tempDir(), loginUrl = server.url("/LoginViaSteam").toString(), itemsUrl = server.url("/DST/").toString(), buildsUrl = server.url("/builds.json").toString(), tickEvery = 60)
@@ -123,6 +126,43 @@ class DstEngineTest {
         dst.start()
         waitFor("gift") { events.isNotEmpty() }
         assertEquals(2, calls.count { it == "LoginViaSteam" })
+    }
+
+    @Test fun `says nothing to Klei while the game is open on the PC, and goes on when it closes`() {
+        unopened = false
+        steam.gameOpen = true
+        dst.start()
+        waitFor("the pause") { dst.status.code == "game_open" }
+        Thread.sleep(300)
+        assertEquals("a sign-in would end the game's", emptyList<String>(), calls.toList())
+        assertTrue("connected, to know when it closes", steam.needed || steam.online)
+        steam.gameOpen = false
+        dst.poke()
+        waitFor("gift") { events.isNotEmpty() }
+    }
+
+    @Test fun `opening the game in the middle of the farming stops the signals`() {
+        unopened = false
+        giveGifts = false
+        dst.start()
+        waitFor("signals") { calls.count { it == "Tick" } >= 2 }
+        steam.gameOpen = true
+        waitFor("the pause") { dst.status.code == "game_open" }
+        val before = calls.size
+        Thread.sleep(300)
+        assertEquals(before, calls.size)
+        steam.gameOpen = false
+        dst.poke()
+        waitFor("a new sign-in") { calls.count { it == "LoginViaSteam" } == 2 && calls.last() == "Tick" }
+    }
+
+    @Test fun `with only the daily gift missing, an open game frees the connection`() {
+        assertTrue(dst.kleiPage(page(8)))
+        steam.gameOpen = true
+        dst.start()
+        waitFor("the pause") { dst.status.code == "game_open" }
+        assertFalse(steam.needed)
+        assertEquals(emptyList<String>(), calls.toList())
     }
 
     @Test fun `week starts on thursday 21h40 utc`() {

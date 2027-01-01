@@ -680,3 +680,12 @@ Wear OS, console.
 - Tried on the phone with both real accounts: every weapon, buddy and color shows; one expression was changed and undone, and the rest stayed as it was.
 - Left for later: presets per map (needs the live match, item 6 above), level borders, favorites ("random favorite" is shown if worn, not offered).
 - The same test's logs showed that GOG answers 201 to a new claim: 2.3.0 took it for an error, though the game was claimed.
+
+### 2027-01-01 — 2.6.1: DST pauses while the game is open
+
+- The user's game kept losing its Klei session from Thursday 18:40 (Brasília) on, and the caves ended in a black screen. Cause: Klei keeps one
+  session per account, and `DstEngine.login()` (`LoginViaSteam`) ended the game's within 6 minutes, every time. The game's own logs match the
+  6 minute signals in 28 out of 28 intervals. Opening a second copy of the game does the same to the first, so it is Klei's rule, not the app's request.
+- Now `DstEngine` asks `TicketSource.openElsewhere(322330)` before anything that talks to Klei: Steam's `PlayingSessionState` says what the account
+  plays on other devices, and arrives a moment after signing in, so the first question waits up to 5 s. Status `game_open`; MinerApp pokes it when the game closes.
+- Not seen yet on the phone with the real game.

@@ -120,6 +120,7 @@ class SteamEngine(
     var status = Status("signed_out"); private set
     val online get() = status.code == "online"
     val loggedIn get() = host.secrets.get("steam.token") != null
+    private var onlineSince = 0L
     private var pump: Thread? = null
     @Volatile private var closed = false
     private var refusals = 0
@@ -268,6 +269,7 @@ class SteamEngine(
         refusals = 0
         steamId = callback.clientSteamID!!.convertToUInt64()
         host.secrets.set("steam.id", "$steamId")
+        onlineSince = System.currentTimeMillis()
         setStatus("online")
         applyPersona()
         friends.requestFriendInfo(SteamID(steamId))
@@ -672,6 +674,16 @@ class SteamEngine(
     }
 
     // ---------------------------------------------------------------- tickets (DST)
+
+    /** True while [app] is open on another device (or Steam doesn't say which game is). */
+    fun isOpenElsewhere(app: Int) = blockedBy == app || blockedBy == -1
+
+    /** The same, but just after signing in waits for Steam's message about it. */
+    suspend fun openElsewhere(app: Int): Boolean {
+        val wait = onlineSince + 5_000 - System.currentTimeMillis()
+        if (!isOpenElsewhere(app) && wait > 0) delay(wait)
+        return isOpenElsewhere(app)
+    }
 
     suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (String) -> T): T {
         val before = playing

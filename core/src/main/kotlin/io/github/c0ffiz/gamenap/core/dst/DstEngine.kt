@@ -17,6 +17,9 @@ interface TicketSource {
     val loggedIn: Boolean
     var needed: Boolean
 
+    /** Whether this account has [app] open on another device. Just after connecting, waits for Steam to say so. */
+    suspend fun openElsewhere(app: Int): Boolean
+
     /** Hex auth ticket for the game; [showPlaying] first tells Steam the game is running. */
     suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (hex: String) -> T): T
 }
@@ -32,6 +35,9 @@ data class DstState(val ticks: Int = 0, val lastTick: Long = 0, val items: Int =
  * time from a heartbeat every 6 minutes ("Tick"). Protocol documented by oddstab/dst-gift-bot (MIT).
  *
  * 8 timed gifts a week (reset: Thursday 21:40 UTC) plus one a day.
+ *
+ * Klei keeps one session per account: a sign-in here ends the one of the game open on the PC, which then
+ * can't go to the caves or back (black screen). So nothing talks to Klei while the game is open there.
  */
 class DstEngine(
     private val host: Host,
@@ -55,6 +61,7 @@ class DstEngine(
     private var tokenTime = 0L
     private var build: String? = null
     private var showPlaying = false
+    private var gameWasOpen = false
     private var nextTick = 0L
     private var nextDaily = 0L
     private var nextInventory = 0L
@@ -135,6 +142,10 @@ class DstEngine(
     /** One round; returns how long to wait before the next. */
     private suspend fun step(): Long {
         val now = System.currentTimeMillis()
+        if (steam.loggedIn && steam.online) {
+            if (steam.openElsewhere(APP)) return paused(now)
+            if (gameWasOpen) { gameWasOpen = false; nextKlei = 0 } // the total now has the gifts earned in the game
+        }
         if (now >= nextKlei) guarded(log, "dst", "Klei account") { refreshKlei(maxAge = 60_000) }
         val weekDone = earned() >= limit
         val dailyDue = now - state.lastDaily > 20 * 3_600_000L && now >= nextDaily
@@ -146,6 +157,7 @@ class DstEngine(
         if (!steam.loggedIn) { set("needs_steam"); return 600_000 }
         steam.needed = true
         if (!steam.online) { set("waiting_steam"); return 30_000 }
+        if (steam.openElsewhere(APP)) return paused(now) // opened while the page was being read
         if (now < nextTick && !dailyDue) return nextTick - now
         if (token == null || now - tokenTime > 600_000) login()
 
@@ -171,6 +183,18 @@ class DstEngine(
         }
         set("running")
         return (nextTick - System.currentTimeMillis()).coerceIn(1_000, tickEvery)
+    }
+
+    /** The game on the PC earns the same gifts, so nothing is lost. [poke] comes as soon as it closes. */
+    private fun paused(now: Long): Long {
+        token = null // the game's sign-in ended ours
+        gameWasOpen = true
+        if (earned() >= limit) { // only the daily gift is missing: look again later, without holding the connection
+            nextDaily = now + 3_600_000
+            steam.needed = false
+        }
+        set("game_open")
+        return PAUSE
     }
 
     private suspend fun login() {
@@ -237,6 +261,7 @@ class DstEngine(
     suspend fun diagnose(d: Diagnostics, owned: Boolean) = d.check("DST gifts") {
         if (!steam.loggedIn) throw Skip("needs Steam")
         if (!owned) throw Skip("game not in the library")
+        if (steam.online && steam.openElsewhere(APP)) throw Skip("the game is open on another device")
         val before = status
         try {
             if (token == null) login()
@@ -258,6 +283,7 @@ class DstEngine(
     companion object {
         const val APP = 322330
         const val WEEKLY_GIFTS = 8
+        private const val PAUSE = 600_000L
         private const val KLEI_EVERY = 3 * 3_600_000L
         const val WEEK = 7 * 86_400_000L
         const val WEEK_ANCHOR = 1_767_303_600_000L // a Thursday 21:40 UTC

@@ -3,6 +3,14 @@
 The section of a version becomes the text of its GitHub release and of the update window in the app:
 up to 5 short lines, in English and in Portuguese. `UpdatesTest` checks that the current version has one.
 
+## 2.6.1
+
+- Don't Starve Together: the gifts pause by themselves while the game is open on your PC. Before, the app's sign-in ended the game's, and going to the caves stopped on a black screen
+
+**Português**
+
+- Don't Starve Together: os presentes pausam sozinhos enquanto o jogo está aberto no PC. Antes, o app derrubava a sessão do jogo, e ir para as cavernas parava em tela preta
+
 ## 2.6.0
 
 - VALORANT: send a crosshair straight to the game, with one color for the crosshair and another for the outline

@@ -139,6 +139,7 @@ class MinerApp(
         override val online get() = steam.online
         override val loggedIn get() = steam.loggedIn
         override var needed by steam::neededByOthers
+        override suspend fun openElsewhere(app: Int) = steam.openElsewhere(app)
         override suspend fun <T> withTicket(app: Int, showPlaying: Boolean, use: suspend (String) -> T): T = steam.withTicket(app, showPlaying, use)
     }
 
@@ -231,7 +232,10 @@ class MinerApp(
         if (seatBase(topic) in setOf("steam", "twitch")) scope.launch {
             if (seatBase(topic) == "steam") sameSteam(seatId(topic))
             if (started) { syncDst(); checkActive() } // e.g. the session expired: nothing left to keep alive
-            for (s in steams.all.values) if (s.steam.online && s.dst.status.code in setOf("waiting_steam", "needs_steam")) s.dst.poke()
+            for (s in steams.all.values) {
+                val closed = s.dst.status.code == "game_open" && !s.steam.isOpenElsewhere(DstEngine.APP)
+                if (s.steam.online && (closed || s.dst.status.code in setOf("waiting_steam", "needs_steam"))) s.dst.poke()
+            }
         }
     }
 

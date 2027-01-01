@@ -23,7 +23,7 @@ Formerly TwitchDropsMiner for Android.
 - **Achievements**: see, unlock or lock them, or queue them to unlock one at a time at random intervals. Achievements protected by the game's own servers are read-only.
 - Pauses by itself while you play on another device. Appear invisible, online or offline.
 
-**Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing.
+**Don't Starve Together**: collects the 8 weekly timed gifts and the daily one without opening (or installing) the game. The Steam account must own it. Connect your Klei account to see the real weekly total, including gifts earned by playing. Pauses by itself while the game is open on your PC.
 
 **VALORANT**: your daily shop, night market, bundles, accessories and wallet; a full career with every round on the map, the region's leaderboard, battle pass, loadout with presets, a crosshair editor that sends to the game (even with two colors), in-game mail and penalties. Wish for an item and get a notification the day it shows up on any of your accounts. You can buy from the shop with your balance: nothing is ordered before you confirm the price. With the game open on the PC, follow the party, the queue and the match, and talk to friends. No agent locking, no hidden names, nothing faked.
 
